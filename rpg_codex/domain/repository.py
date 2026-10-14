@@ -179,6 +179,10 @@ class Repository:
                     ScenarioPosition.child_type == value.type, ScenarioPosition.position == value.data["position"])).first()
                 if existing is not None and existing.entity_id != exclude_id:
                     raise DomainError("conflict")
+        if value.type in ("npc", "item"):
+            reference = value.data.get("rules_ref") if value.type == "item" else value.data.get("stat_block", {}).get("base")
+            if reference is not None and reference["edition_id"] != self._universe(session, value.universe_id).edition_id:
+                raise DomainError("validation_error")
         if value.type == "scene":
             if value.data.get("location_id"):
                 reference(value.data["location_id"], "location")

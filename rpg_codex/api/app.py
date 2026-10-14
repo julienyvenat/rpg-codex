@@ -15,7 +15,7 @@ from rpg_codex.mcp.server import create_mcp
 def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso_transport=None) -> FastAPI:
     from rpg_codex.config import Settings
     from rpg_codex.core.auth import IdentityVerifier
-    from rpg_codex.core.observability import configure_logging, LOGGER
+    from rpg_codex.core.observability import configure_logging, LOGGER, REQUEST_ID
     configure_logging()
     settings = settings or Settings.from_env()
     identity = IdentityVerifier(settings, transport=identity_transport)
@@ -43,11 +43,14 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         except ValueError:
             ident = str(uuid4())
         request.state.request_id = ident
+        context_token = REQUEST_ID.set(ident)
         try:
             response = await call_next(request)
         except Exception:
             response = JSONResponse({'error': {'code': 'internal_error', 'message': 'Request failed', 'details': []},
                                      'request_id': ident}, status_code=500)
+        finally:
+            REQUEST_ID.reset(context_token)
         response.headers['X-Request-ID'] = ident
         response.headers['Cache-Control'] = 'no-store'
         LOGGER.info('HTTP request completed', extra={'event': 'http_request', 'request_id': ident,

@@ -19,6 +19,7 @@ from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.database import current_version, make_engine, migrate
 from rpg_codex.domain.models import Revelation
 from rpg_codex.domain.repository import DomainError, Repository
+from tests.rules_fixture import RulesFixture
 from rpg_codex.domain.schemas import EntityCreate, EntityPatch, RelationCreate, UniverseCreate
 
 
@@ -85,7 +86,7 @@ def engine(request, tmp_path):
 def setup(engine, actors):
     migrate(engine)
     membership = Membership()
-    access = AccessService(Repository(engine), membership)
+    access = AccessService(Repository(engine), membership, RulesFixture())
     owner = actors()
     for slug in ("coast", "island"):
         access.create_universe(owner, UniverseCreate(id="universe/"+slug, owner_sub=owner.sub,
@@ -125,7 +126,7 @@ def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, 
     assert migrate(engine) == 3 and migrate(engine) == 3
     assert current_version(engine) == 3
     membership = Membership()
-    access = AccessService(Repository(engine), membership)
+    access = AccessService(Repository(engine), membership, RulesFixture())
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"
     assert "codex_revelation" in inspect(engine).get_table_names()
 

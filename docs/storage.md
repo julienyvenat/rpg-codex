@@ -1,4 +1,4 @@
-# Stockage codex — socle tickets 02–04
+# Stockage codex — socle tickets 02–05
 
 Le stockage métier est interne : aucune nouvelle route ni outil n'expose les
 méthodes `raw_*` du repository. `AccessService` applique le contrôle d’accès
@@ -46,7 +46,8 @@ transactions avec BEGIN IMMEDIATE. Les ids supprimés restent réservés.
 
 Le socle 02 valide les données narratives location/npc/faction/item/lore.
 Les scénarios structurés sont livrés au ticket 04 ; la résolution des
-statistiques rules reste au ticket 05. Les
+statistiques rules et les objets référencés sont livrés au ticket 05
+([contrat et configuration](rules-links.md)). Les
 accords/révélations et la politique d’accès sont livrés au ticket 03. Aucune autorisation
 n'est déduite de ces méthodes de stockage internes.
 

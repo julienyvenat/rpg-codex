@@ -10,18 +10,20 @@ from sqlmodel import select
 from rpg_codex.core.actor import VerifiedActor
 from rpg_codex.core.identity import InvalidIdentity, SERVICE_NAMES
 from rpg_codex.core.membership import UnavailableMembership
+from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant
 from .repository import DomainError, PARENTS, Repository
-from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, SLUG, UniverseCreate, UniversePatch
+from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
 
 class AccessService:
-    def __init__(self, repository: Repository, membership=None):
+    def __init__(self, repository: Repository, membership=None, rules=None):
         if current_version(repository.engine) not in (2, 3):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
+        self.rules = rules or UnavailableRules()
 
     @staticmethod
     def _actor(actor, operation):
@@ -184,8 +186,17 @@ class AccessService:
                 fields["data"] = data
         # Licensed provenance is derived from the visible content, not copied wholesale.
         sources = []
+        def rule_refs(value):
+            if isinstance(value, dict):
+                return {(value["ref"], value["edition_id"])} if isinstance(value.get("ref"), str) and value["ref"].startswith("rules:") and isinstance(value.get("edition_id"), str) else set().union(*(rule_refs(child) for child in value.values()), set())
+            if isinstance(value, list):
+                return set().union(*(rule_refs(child) for child in value), set())
+            return set()
+        exposed_rule_refs = rule_refs(fields.get("data", {}))
         for source in values.get("sources", []):
             path = source.get("field_path")
+            if path in ("data.stat_block.base", "data.rules_ref", "data.creatures") and source.get("edition_id") and (source.get("ref"), source["edition_id"]) not in exposed_rule_refs:
+                continue
             if path is None and visible_paths.intersection({"name", "body", "data"}) or path in visible_paths:
                 sources.append(deepcopy(source))
         if sources:
@@ -195,7 +206,7 @@ class AccessService:
     @staticmethod
     def _localize(value, lang):
         if isinstance(value, dict):
-            if set(value) == {"en", "fr"}:
+            if set(value) == {"en", "fr"} and all(child is None or isinstance(child, str) for child in value.values()):
                 if value[lang] is not None:
                     return {"text": value[lang], "content_lang": lang}
                 if lang == "fr" and value["en"] is not None:
@@ -281,16 +292,88 @@ class AccessService:
             self._context(session, actor, universe_id, campaign_ref, "write")
             return self.repository.update_universe(universe_id, patch).model_dump()
 
+    @staticmethod
+    def _rules_bindings(entity_type, data):
+        if entity_type == "npc" and data.get("stat_block"):
+            return [(data["stat_block"]["base"], "data.stat_block.base")]
+        if entity_type == "item" and data.get("rules_ref"):
+            return [(data["rules_ref"], "data.rules_ref")]
+        if entity_type == "encounter":
+            return [(entry["rules_ref"], "data.creatures") for entry in data.get("creatures", [])]
+        return []
+
+    @staticmethod
+    def _rules_signature(entity_type, data):
+        key = {"npc": "stat_block", "item": "rules_ref", "encounter": "creatures"}.get(entity_type)
+        return deepcopy(data.get(key)) if key else None
+
+    def _prepare_rules(self, session, value, current=None):
+        bindings = self._rules_bindings(value.type, value.data)
+        old_bindings = self._rules_bindings(current.type, current.data) if current is not None else []
+        if not bindings and not old_bindings:
+            return value
+        universe = self.repository._universe(session, value.universe_id)
+        if any(reference["edition_id"] != universe.edition_id for reference, _ in bindings):
+            raise DomainError("validation_error")
+        changed = current is None or self._rules_signature(value.type, value.data) != self._rules_signature(current.type, current.data)
+        bound_refs = {reference["ref"] for reference, _ in bindings + old_bindings}
+        managed_paths = {"data.stat_block.base", "data.rules_ref", "data.creatures"}
+        sources = [source.model_dump() for source in value.sources if source.field_path not in managed_paths]
+        if not changed:
+            sources.extend(deepcopy(source) for source in current.sources
+                           if source.get("ref") in bound_refs and source.get("field_path") in managed_paths)
+        else:
+            unique = {(reference["ref"], reference["edition_id"], path): reference for reference, path in bindings}
+            for (_, _, path), reference in sorted(unique.items()):
+                loaded = self.rules.load(reference)
+                if value.type == "npc":
+                    for lang in ("en", "fr"):
+                        apply_overrides(loaded, value.data["stat_block"].get("overrides", {}), lang=lang)
+                sources.extend({**source, "field_path": path} for source in loaded["sources"])
+        return EntityCreate.model_validate({**value.model_dump(), "sources": sources})
+
+    def _resolve_rules(self, projection, entity_type, lang):
+        data = projection.get("data", {})
+        if entity_type == "npc":
+            stat_block = data.get("stat_block")
+            if not isinstance(stat_block, dict):
+                return projection
+            reference = stat_block.get("base")
+            overrides = stat_block.get("overrides", {})
+        elif entity_type == "item":
+            reference, overrides = data.get("rules_ref"), None
+        else:
+            return projection
+        if not isinstance(reference, dict) or set(reference) != {"ref", "edition_id"}:
+            return projection
+        loaded = self.rules.load(reference)
+        if entity_type == "npc":
+            resolved = apply_overrides(loaded, overrides, lang=lang)
+        else:
+            source_lang = lang if loaded["entities"][lang].get("localized") is not None else "en"
+            entity = loaded["entities"][source_lang]
+            resolved = {"ref": reference["ref"], "edition_id": reference["edition_id"],
+                        "data": deepcopy(entity["data"]), "localized": deepcopy(entity.get("localized")),
+                        "content_lang": source_lang, "sources": [deepcopy(source) for source in loaded["sources"] if source["lang"] == source_lang]}
+        return {**projection, "resolved_rules": resolved}
+
     def create_entity(self, actor, value: EntityCreate, *, campaign_ref=None):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
+            value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
             return self.repository.create_entity(value).model_dump()
 
     def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
+            current = self.repository._resource(session, Entity, universe_id, entity_id)
+            original = {key: getattr(current, key) for key in EntityCreate.model_fields}
+            changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
+            prepared = self._prepare_rules(session, EntityCreate.model_validate({**original, **changes}), current)
+            if self._rules_bindings(current.type, current.data) or self._rules_bindings(prepared.type, prepared.data):
+                patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "sources": [source.model_dump() for source in prepared.sources]})
             return self.repository.update_entity(universe_id, entity_id, patch).model_dump()
 
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
@@ -304,7 +387,7 @@ class AccessService:
                 self._delete_revelation(session, revelation)
             self.repository.delete_entity(universe_id, entity_id, expected_revision)
 
-    def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False):
+    def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False, resolve_rules=False):
         self._actor(actor, "read")
         self._lang(lang)
         with self.repository.transaction() as session:
@@ -313,7 +396,7 @@ class AccessService:
             projection = self._project_entity(session, resource, mode, campaign_ref, lang, bilingual)
             if projection is None:
                 raise DomainError("not_found")
-            return projection
+            return self._resolve_rules(projection, resource.type, lang) if resolve_rules else projection
 
     def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0):
         self._actor(actor, "read")
@@ -584,3 +667,18 @@ class AccessService:
             values = [projected for value in resources
                       if (projected := self._project_entity(session, value, mode, campaign_ref, lang)) is not None]
             return self._page(values, limit, offset, lang)
+
+
+    def get_npc(self, actor, universe_id, npc_id, *, campaign_ref=None, lang="en", bilingual=False):
+        self._actor(actor, "read")
+        if not isinstance(npc_id, str) or not npc_id.startswith("npc/"):
+            raise DomainError("validation_error")
+        return self.get_entity(actor, universe_id, npc_id, campaign_ref=campaign_ref, lang=lang,
+                               bilingual=bilingual, resolve_rules=True)
+
+    def get_item(self, actor, universe_id, item_id, *, campaign_ref=None, lang="en", bilingual=False):
+        self._actor(actor, "read")
+        if not isinstance(item_id, str) or not item_id.startswith("item/"):
+            raise DomainError("validation_error")
+        return self.get_entity(actor, universe_id, item_id, campaign_ref=campaign_ref, lang=lang,
+                               bilingual=bilingual, resolve_rules=True)

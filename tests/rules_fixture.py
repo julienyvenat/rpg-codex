@@ -1,0 +1,32 @@
+"""Server-side test provider; production uses the bounded HTTP RulesProvider."""
+from copy import deepcopy
+
+from rpg_codex.domain.repository import DomainError
+
+
+class RulesFixture:
+    def __init__(self):
+        self.calls = []
+        self.unavailable = False
+
+    def load(self, reference):
+        self.calls.append(deepcopy(reference))
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        type, slug = reference["ref"].removeprefix("rules:").split("/", 1)
+        if slug == "missing":
+            raise DomainError("validation_error")
+        if type == "monster":
+            data = {"hp": {"average": 11, "formula": "2d8 + 2"}, "damage_resistances": [], "action_counts": {"actions": 1}}
+            schema = {"type": "object", "additionalProperties": False, "required": ["hp", "damage_resistances", "action_counts"], "properties": {
+                "hp": {"type": "object", "properties": {"average": {"type": "integer", "minimum": 1}, "formula": {"type": "string"}}, "required": ["average", "formula"], "additionalProperties": False},
+                "damage_resistances": {"type": "array", "items": {"enum": ["fire", "cold", "poison"]}},
+                "action_counts": {"type": "object", "properties": {"actions": {"type": "integer", "minimum": 0}}, "required": ["actions"], "additionalProperties": False}}}
+        else:
+            data = {"category": "adventuring_gear"} if type == "equipment" else {"item_type": "wondrous_item"}
+            schema = {"type": "object", "properties": {key: {"type": "string"} for key in data}, "required": list(data), "additionalProperties": False}
+        entities = {lang: {"id": type+"/"+slug, "type": type, "edition_id": reference["edition_id"], "name": slug,
+                    "data": deepcopy(data), "localized": {"hp": "11", "resistances": "None", "actions": [{"name": "Bite", "text_md": "Original bite."}]}} for lang in ("en", "fr")}
+        sources = [{"ref": reference["ref"], "edition_id": reference["edition_id"], "lang": lang, "license": "CC-BY-4.0",
+                    "attribution": "Original legal text "+lang, "modifications": None} for lang in ("en", "fr")]
+        return {"reference": deepcopy(reference), "schema": schema, "entities": entities, "sources": sources}

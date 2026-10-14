@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from contextvars import ContextVar
 import json
 import logging
 from logging.config import dictConfig
 
 LOGGER = logging.getLogger("rpg.codex")
+REQUEST_ID = ContextVar("codex_request_id", default=None)
 
 
 class JsonFormatter(logging.Formatter):

@@ -1,0 +1,175 @@
+"""Bounded rules HTTP adapter; no local duplicate stat block is persisted."""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+from .observability import REQUEST_ID
+
+import httpx
+from jsonschema import Draft202012Validator, ValidationError as SchemaError
+from pydantic import ValidationError
+
+from rpg_codex.domain.repository import DomainError
+from rpg_codex.domain.schemas import ItemReference, MonsterOverrides, MonsterReference, RulesAction
+
+
+class UnavailableRules:
+    def load(self, reference):
+        raise DomainError("service_unavailable")
+
+
+class RulesProvider:
+    def __init__(self, origin, *, development=False, transport=None, timeout=5, max_bytes=1048576):
+        url = urlsplit(origin)
+        try:
+            url.port
+        except ValueError:
+            raise ValueError("Invalid rules origin") from None
+        if (not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
+                or url.scheme != "https" and not (development and url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1"))):
+            raise ValueError("Invalid rules origin")
+        if type(timeout) not in (int, float) or not 0 < timeout <= 30 or type(max_bytes) is not int or not 1024 <= max_bytes <= 4194304:
+            raise ValueError("Invalid rules bounds")
+        self.origin = origin.rstrip("/")
+        self.transport, self.timeout, self.max_bytes = transport, timeout, max_bytes
+
+    def _get(self, path, lang):
+        try:
+            with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                with client.stream("GET", self.origin + path, params={"lang": lang},
+                                   headers={"X-Request-ID": str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())}) as response:
+                    if response.status_code == 404:
+                        raise DomainError("validation_error")
+                    response.raise_for_status()
+                    content = bytearray()
+                    for chunk in response.iter_bytes():
+                        content.extend(chunk)
+                        if len(content) > self.max_bytes:
+                            raise ValueError()
+                    def nonfinite(value):
+                        raise ValueError()
+                    result = json.loads(content, parse_constant=nonfinite)
+            if not isinstance(result, dict) or result.get("lang") != lang or not isinstance(result.get("license"), str) or not result["license"] or not isinstance(result.get("attribution"), str) or not result["attribution"]:
+                raise ValueError()
+            return result
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    @staticmethod
+    def _schema(schema):
+        try:
+            if not isinstance(schema, dict):
+                raise ValueError()
+            pending = [(schema, 0)]
+            count = 0
+            while pending:
+                value, depth = pending.pop()
+                count += 1
+                if count > 10000 or depth > 40:
+                    raise ValueError()
+                if isinstance(value, dict):
+                    for key in ("$ref", "$dynamicRef"):
+                        if key in value and (not isinstance(value[key], str) or not value[key].startswith("#")):
+                            raise ValueError()
+                    pending.extend((child, depth + 1) for child in value.values())
+                elif isinstance(value, list):
+                    pending.extend((child, depth + 1) for child in value)
+            Draft202012Validator.check_schema(schema)
+            return Draft202012Validator(schema)
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    def load(self, reference):
+        try:
+            cls = MonsterReference if reference.get("ref", "").startswith("rules:monster/") else ItemReference
+            value = cls.model_validate(reference)
+        except (AttributeError, ValidationError):
+            raise DomainError("validation_error") from None
+        type, slug = value.ref.removeprefix("rules:").split("/", 1)
+        root = "/api/v1/editions/" + value.edition_id
+        types = self._get(root + "/entity-types", "en").get("data")
+        if not isinstance(types, list) or len(types) > 200:
+            raise DomainError("service_unavailable")
+        matching = [entry for entry in types if isinstance(entry, dict) and entry.get("key") == type]
+        if len(matching) != 1:
+            raise DomainError("validation_error")
+        validator = self._schema(matching[0].get("schema"))
+        entities, sources = {}, []
+        for lang in ("en", "fr"):
+            bundle = self._get(root + "/entities/" + type + "/" + slug, lang)
+            entity = bundle.get("data")
+            if (not isinstance(entity, dict) or entity.get("id") != type + "/" + slug
+                    or entity.get("type") != type or entity.get("edition_id") != value.edition_id
+                    or not isinstance(entity.get("data"), dict)):
+                raise DomainError("service_unavailable")
+            try:
+                validator.validate(entity["data"])
+                localized = entity.get("localized")
+                if type == "monster" and localized is not None:
+                    if not isinstance(localized, dict) or not isinstance(localized.get("actions"), list):
+                        raise ValueError()
+                    for action in localized["actions"]:
+                        RulesAction.model_validate(action)
+            except Exception:
+                raise DomainError("service_unavailable") from None
+            entities[lang] = deepcopy(entity)
+            sources.append({"ref": value.ref, "edition_id": value.edition_id, "lang": lang,
+                            "license": bundle["license"], "attribution": bundle["attribution"], "modifications": None})
+        if entities["en"]["data"] != entities["fr"]["data"]:
+            raise DomainError("service_unavailable")
+        return {"reference": value.model_dump(), "schema": matching[0]["schema"], "entities": entities, "sources": sources}
+
+
+def apply_overrides(loaded, overrides, *, lang="en"):
+    """Validate the actual data schema after field replacement, never concatenate lists."""
+    try:
+        normalized = MonsterOverrides.model_validate(overrides)
+    except ValidationError:
+        raise DomainError("validation_error") from None
+    source_lang = lang if loaded["entities"][lang].get("localized") is not None else "en"
+    entity = deepcopy(loaded["entities"][source_lang])
+    data = entity["data"]
+    localized = entity.get("localized") or {}
+    modified = []
+    field_languages = {}
+    if normalized.hit_points is not None:
+        if not isinstance(data.get("hp"), dict) or "average" not in data["hp"]:
+            raise DomainError("service_unavailable")
+        data["hp"]["average"] = normalized.hit_points
+        localized.pop("hp", None)  # Original prose would describe an obsolete value.
+        modified.append("hit_points")
+    if normalized.resistances is not None:
+        data["damage_resistances"] = normalized.resistances
+        localized.pop("resistances", None)
+        modified.append("resistances")
+    if normalized.actions is not None:
+        actions_lang = lang if getattr(normalized.actions, lang) is not None else "en"
+        actions = getattr(normalized.actions, actions_lang)
+        if actions is None:
+            actions_lang = "fr"
+            actions = normalized.actions.fr
+        localized["actions"] = [action.model_dump() for action in actions]
+        field_languages["localized.actions"] = actions_lang
+        if not isinstance(data.get("action_counts"), dict) or "actions" not in data["action_counts"]:
+            raise DomainError("service_unavailable")
+        data["action_counts"]["actions"] = len(actions)
+        modified.append("actions")
+    try:
+        RulesProvider._schema(loaded["schema"]).validate(data)
+    except SchemaError:
+        raise DomainError("validation_error") from None
+    except DomainError:
+        raise
+    except Exception:
+        raise DomainError("service_unavailable") from None
+    sources = [deepcopy(source) for source in loaded["sources"] if source["lang"] == source_lang]
+    for source in sources:
+        source["modifications"] = "Codex overrides: " + ", ".join(sorted(modified)) if modified else None
+    return {"ref": loaded["reference"]["ref"], "edition_id": loaded["reference"]["edition_id"],
+            "data": data, "localized": localized, "content_lang": source_lang,
+            "field_content_lang": field_languages, "sources": sources}

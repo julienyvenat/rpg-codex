@@ -34,6 +34,8 @@ class Source(StrictModel):
     attribution: str = Field(min_length=1)
     modifications: str | None = None
     field_path: str | None = None
+    edition_id: EditionId | None = None
+    lang: Literal["en", "fr"] | None = None
 
 
 class LocationData(StrictModel):
@@ -41,9 +43,57 @@ class LocationData(StrictModel):
     population: int | None = Field(default=None, ge=0)
 
 
+class RulesAction(StrictModel):
+    name: str = Field(min_length=1, max_length=300)
+    text_md: str = Field(min_length=1, max_length=20000)
+
+
+class ActionsOverride(StrictModel):
+    en: list[RulesAction] | None = Field(default=None, max_length=200)
+    fr: list[RulesAction] | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def one_language(self):
+        if self.en is None and self.fr is None:
+            raise ValueError("At least one actions language is required")
+        if self.en is not None and self.fr is not None and len(self.en) != len(self.fr):
+            raise ValueError("Translated actions must have the same count")
+        return self
+
+
+class MonsterReference(StrictModel):
+    ref: Annotated[str, StringConstraints(pattern=rf"^rules:monster/{SLUG}$", max_length=250)]
+    edition_id: EditionId
+
+
+class MonsterOverrides(StrictModel):
+    hit_points: int | None = Field(default=None, ge=1)
+    actions: ActionsOverride | None = None
+    resistances: list[str] | None = None
+
+    @model_validator(mode="after")
+    def explicit_values(self):
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Omit an override instead of assigning null")
+        if self.resistances is not None and len(set(self.resistances)) != len(self.resistances):
+            raise ValueError("Duplicate resistance")
+        return self
+
+
+class NPCStatBlock(StrictModel):
+    base: MonsterReference
+    overrides: MonsterOverrides = Field(default_factory=MonsterOverrides)
+
+
+class ItemReference(StrictModel):
+    ref: Annotated[str, StringConstraints(pattern=rf"^rules:(equipment|magic_item)/{SLUG}$", max_length=250)]
+    edition_id: EditionId
+
+
 class NPCData(StrictModel):
     role: Localized | None = None
     appearance: Localized | None = None
+    stat_block: NPCStatBlock | None = None
 
 
 class FactionData(StrictModel):
@@ -51,14 +101,29 @@ class FactionData(StrictModel):
 
 
 class ItemData(StrictModel):
+    mode: Literal["homebrew", "rules"] = "homebrew"
+    rules_ref: ItemReference | None = None
     category: str = Field(default="other", min_length=1, max_length=100)
     weight_kg: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     value: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     value_unit: str | None = None
     properties: Localized | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def infer_mode(cls, value):
+        if isinstance(value, dict) and value.get("rules_ref") is not None and "mode" not in value:
+            value = {**value, "mode": "rules"}
+        return value
+
     @model_validator(mode="after")
     def unit(self):
+        if self.mode == "rules":
+            if self.rules_ref is None or self.category != "other" or any(
+                    value is not None for value in (self.weight_kg, self.value, self.value_unit, self.properties)):
+                raise ValueError("A rules item requires only a reference")
+        elif self.rules_ref is not None:
+            raise ValueError("A homebrew item cannot carry a rules reference")
         if self.value is not None and not self.value_unit:
             raise ValueError("A value requires its unit")
         return self
@@ -101,11 +166,6 @@ class SceneData(StrictModel):
         if len(set(self.npc_ids)) != len(self.npc_ids) or len({issue.id for issue in self.issues}) != len(self.issues):
             raise ValueError("Duplicate NPC or outcome id")
         return self
-
-
-class MonsterReference(StrictModel):
-    ref: Annotated[str, StringConstraints(pattern=rf"^rules:monster/{SLUG}$", max_length=250)]
-    edition_id: EditionId
 
 
 class EncounterCreature(StrictModel):
@@ -151,11 +211,21 @@ def schema_paths(schema, prefix):
         pending = [field.annotation]
         while pending:
             annotation = pending.pop()
-            if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation is not Localized:
+            if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation not in (Localized, ActionsOverride):
                 result.update(schema_paths(annotation, path))
             else:
                 pending.extend(get_args(annotation))
     return result
+
+
+def clean_data(value):
+    if isinstance(value, dict):
+        if set(value) == {"en", "fr"}:
+            return {key: clean_data(child) for key, child in value.items()}
+        return {key: clean_data(child) for key, child in value.items() if child is not None}
+    if isinstance(value, list):
+        return [clean_data(child) for child in value]
+    return value
 
 
 class UniverseCreate(StrictModel):
@@ -196,7 +266,7 @@ class EntityCreate(StrictModel):
         if not self.id.startswith(self.type + "/") or not self.universe_id.startswith("universe/"):
             raise ValueError("Id type mismatch")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
-        self.data = {key: value for key, value in validated.model_dump().items() if value is not None}
+        self.data = clean_data(validated.model_dump())
         allowed = {"name", "body", "tags", "sources", "data"}
         allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:

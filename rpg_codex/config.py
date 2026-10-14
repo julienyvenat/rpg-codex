@@ -12,6 +12,7 @@ class Settings:
     jwks_url: str = 'https://hub.jdr.yvenat.eu/.well-known/jwks.json'
 
     database_url: str | None = None
+    rules_origin: str | None = None
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -27,6 +28,10 @@ class Settings:
             elif url.drivername != 'postgresql+psycopg':
                 raise ValueError('Use postgresql+psycopg or development sqlite')
 
+        if self.rules_origin is not None:
+            from rpg_codex.core.rules import RulesProvider
+            RulesProvider(self.rules_origin, development=self.development)
+
     @classmethod
     def from_env(cls):
         mode = os.environ.get('CODEX_DEVELOPMENT', 'false')
@@ -36,4 +41,5 @@ class Settings:
         return cls(Path(os.environ.get('CODEX_DATA_DIR', './var/codex')), mode == 'true',
                    os.environ.get('CODEX_JWT_ISSUER', 'https://hub.jdr.yvenat.eu'), Path(key) if key else None,
                    os.environ.get('CODEX_JWKS_URL', 'https://hub.jdr.yvenat.eu/.well-known/jwks.json'),
-                   os.environ.get('CODEX_DATABASE_URL') or None)
+                   os.environ.get('CODEX_DATABASE_URL') or None,
+                   os.environ.get('CODEX_RULES_ORIGIN') or None)
