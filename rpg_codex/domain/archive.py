@@ -12,7 +12,7 @@ import re
 import stat
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlmodel import select
 import yaml
 
@@ -20,7 +20,7 @@ from .database import current_version
 from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, IndexJob, Relation,
                      ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
 from .repository import DomainError, PARENTS
-from .schemas import (EntityCreate, EntityPatch, RelationCreate, RelationPatch, SLUG,
+from .schemas import (EntityCreate, EntityPatch, LocalId, RelationCreate, RelationPatch, SLUG,
                       UniverseCreate, UniversePatch)
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -277,6 +277,7 @@ class ArchiveService:
             for field in ("created_at", "updated_at", "revealed_at"):
                 if field in resource:
                     resource[field] = timestamp(resource[field])
+            MODELS[kind].model_validate(resource, strict=True)
             if "revision" in resource and (type(resource["revision"]) is not int or not 1 <= resource["revision"] <= 2147483647):
                 raise DomainError("validation_error")
             if "created_at" in resource and "updated_at" in resource and resource["created_at"] > resource["updated_at"]:
@@ -299,6 +300,7 @@ class ArchiveService:
                 if resource["service_sub"] not in {"service/" + name for name in SERVICE_NAMES} or not isinstance(resource["operations"], list) or not resource["operations"] or any(value not in ("read", "write", "reveal") for value in resource["operations"]):
                     raise DomainError("validation_error")
             if kind == "revelation":
+                TypeAdapter(LocalId).validate_python(resource["resource_id"], strict=True)
                 if not isinstance(resource["id"], str) or not re.fullmatch("revelation/" + SLUG, resource["id"]):
                     raise DomainError("validation_error")
                 if resource["scope"] not in ("presence", "field", "all_fields") or not isinstance(resource["field_path"], str) or (resource["scope"] == "field") != bool(resource["field_path"]):
@@ -343,7 +345,8 @@ class ArchiveService:
             records, unknown = read_zip(payload)
             universe_record = self._validate_records(records, universe_id)
             report = {"dry_run": dry_run, "created": [], "updated": [], "unchanged": [], "required_revisions": {},
-                      "unknown_files": unknown, "consent_restore_skipped": False}
+                      "unknown_files": unknown, "consent_restore_skipped": False,
+                      "policy_changes": [], "extension_changes": []}
             with self.access.repository.transaction() as session:
                 current_universe = session.get(Universe, universe_id)
                 fresh_universe = current_universe is None
@@ -444,6 +447,10 @@ class ArchiveService:
                 self._authority_records(session, actor, universe_id, records, report, restore_consent)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
+                    previous = row.payload if row is not None else {}
+                    change = ("unchanged" if previous == record["extensions"] else "removed" if not record["extensions"]
+                              else "created" if row is None else "updated")
+                    report["extension_changes"].append({"path": record["path"], "kind": record["kind"], "change": change})
                     if record["extensions"]:
                         row = row or ArchiveExtension(universe_id=universe_id, resource_key=record["path"])
                         row.payload = deepcopy(record["extensions"])
@@ -459,11 +466,16 @@ class ArchiveService:
             raise DomainError("validation_error") from None
 
     def _authority_records(self, session, actor, universe_id, records, report, restore_consent):
+        def announced(record, fresh, changed=False, skipped=False):
+            report["policy_changes"].append({"path": record["path"], "kind": record["kind"],
+                "change": "skipped" if skipped else "created" if fresh else "updated" if changed else "unchanged"})
+
         for record in records:
             if record["kind"] != "campaign":
                 continue
             value = record["resource"]
             fresh = session.get(CampaignUniverse, (value["campaign_ref"], universe_id)) is None
+            announced(record, fresh)
             # Check current campaign rights even when a file repeats an existing link.
             self.access._current(actor, value["campaign_ref"], role="gm")
             if fresh:
@@ -475,6 +487,7 @@ class ArchiveService:
                 self._subject(value["user_sub"])
                 row = session.get(UniverseGMGrant, (universe_id, value["user_sub"]))
                 fresh = row is None
+                announced(record, fresh, row is not None and row.can_edit != value["can_edit"])
                 if row is None or row.can_edit != value["can_edit"]:
                     self.access.grant_gm(actor, universe_id, value["user_sub"], can_edit=value["can_edit"])
                 self._restore_metadata(session, session.get(UniverseGMGrant, (universe_id, value["user_sub"])), value, fresh)
@@ -482,6 +495,7 @@ class ArchiveService:
                 self._subject(value["service_sub"], value["campaign_ref"], "gm")
                 row = session.get(UniverseServiceGrant, (universe_id, value["service_sub"], value["campaign_ref"]))
                 fresh = row is None
+                announced(record, fresh, row is not None and row.operations != value["operations"])
                 if row is not None and row.id != value["id"]:
                     raise DomainError("conflict")
                 if fresh or row.operations != value["operations"]:
@@ -491,9 +505,14 @@ class ArchiveService:
                     self._restore_id(session, row, value["id"])
                 self._restore_metadata(session, row, value, fresh)
             elif kind == "embedding_consent":
+                row = session.get(EmbeddingConsent, universe_id)
+                fresh = row is None
+                changed = row is not None and row.external_allowed != value["external_allowed"]
+                announced(record, fresh, changed, skipped=not restore_consent)
                 if restore_consent:
-                    fresh = session.get(EmbeddingConsent, universe_id) is None
-                    self.access.set_embedding_consent(actor, universe_id, value["external_allowed"])
+                    self.access._owner(session, actor, universe_id, write=True)
+                    if fresh or changed:
+                        self.access.set_embedding_consent(actor, universe_id, value["external_allowed"])
                     self._restore_metadata(session, session.get(EmbeddingConsent, universe_id), value, fresh)
                 else:
                     report["consent_restore_skipped"] = True
@@ -504,6 +523,7 @@ class ArchiveService:
                 Revelation.resource_id == value["resource_id"], Revelation.scope == value["scope"], Revelation.field_path == value["field_path"])
             row = session.exec(key_query).first()
             fresh = row is None
+            announced(record, fresh)
             if row is not None and row.id != value["id"]:
                 raise DomainError("conflict")
             if fresh:

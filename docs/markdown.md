@@ -60,6 +60,10 @@ absolus, '..', backslashes/drive, doublons y compris de casse, symlinks et fichi
 chiffrés refusés. YAML safe : tags/objets Python, ancres/aliases et clés dupliquées
 refusés. Champs/types/versions inconnus dans un document connu sont invalides.
 Les fichiers étrangers sont annoncés en unknown_files, sans import ni suppression.
+Le rapport comprend policy_changes (campagnes, accords, révélations, consentement)
+et extension_changes, chaque entrée identifiée par path/kind avec change égal à
+created, updated, unchanged, removed (extension) ou skipped (consentement ignoré).
+Les changements de can_edit et d'opérations déléguées sont annoncés avant application.
 
 Exemple synthétique : examples/lantern-coast, 11 entités (lieux, PNJ, faction,
 objet, scénario, acte, deux scènes et indice), trois relations, prose EN/FR,

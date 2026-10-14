@@ -207,3 +207,55 @@ def test_synthetic_example_roundtrip_into_fresh_sqlite_or_postgres(engine, actor
     access.import_archive(owner, "universe/lantern-coast", payload, dry_run=False, restore_consent=True)
     restored, _ = read_zip(access.export_archive(owner, "universe/lantern-coast"))
     assert restored == original
+
+
+@pytest.mark.parametrize('kind,field,value', [
+    ('revelation', 'resource_id', False),
+    ('revelation', 'resource_id', 'not-a-local-id'),
+    ('revelation', 'campaign_ref', 42),
+    ('revelation', 'field_path', []),
+    ('gm_grant', 'user_sub', {}),
+    ('gm_grant', 'can_edit', 1),
+    ('service_grant', 'service_sub', []),
+    ('service_grant', 'operations', 'read'),
+    ('service_grant', 'operations', [False]),
+    ('embedding_consent', 'external_allowed', 'true'),
+])
+def test_malformed_authority_scalars_refused_without_mutation(setup, kind, field, value):
+    access, membership, owner = populated(setup)
+    before = access.export_archive(owner, 'universe/coast')
+    records, _ = read_zip(before)
+    next(record for record in records if record['kind'] == kind)['resource'][field] = value
+    with failure('validation_error'):
+        access.import_archive(owner, 'universe/coast', zip_records(records), dry_run=False, restore_consent=True)
+    assert read_zip(access.export_archive(owner, 'universe/coast')) == read_zip(before)
+
+
+def test_dryrun_announces_grants_consent_and_extensions_without_writes(setup):
+    access, membership, owner = populated(setup)
+    before = access.export_archive(owner, 'universe/coast')
+    records, _ = read_zip(before)
+    next(record for record in records if record['kind'] == 'gm_grant')['resource']['can_edit'] = False
+    next(record for record in records if record['kind'] == 'service_grant')['resource']['operations'] = ['read']
+    next(record for record in records if record['kind'] == 'embedding_consent')['resource']['external_allowed'] = False
+    port = next(record for record in records if record['path'] == 'entities/location/port.md')
+    port['extensions'] = {'obsidian': {'aliases': ['New port']}}
+    payload = zip_records(records)
+    preview = access.import_archive(owner, 'universe/coast', payload)
+    policies = {change['kind']: change['change'] for change in preview['policy_changes']}
+    assert policies == {'campaign': 'unchanged', 'gm_grant': 'updated', 'service_grant': 'updated',
+                        'embedding_consent': 'skipped', 'revelation': 'unchanged'}
+    assert next(change for change in preview['extension_changes'] if change['path'] == port['path'])['change'] == 'updated'
+    assert read_zip(access.export_archive(owner, 'universe/coast')) == read_zip(before)
+    preview = access.import_archive(owner, 'universe/coast', payload, restore_consent=True)
+    assert next(change for change in preview['policy_changes'] if change['kind'] == 'embedding_consent')['change'] == 'updated'
+    applied = access.import_archive(owner, 'universe/coast', payload, dry_run=False, restore_consent=True,
+                                    expected_revisions=preview['required_revisions'])
+    assert applied['policy_changes'] == preview['policy_changes']
+    assert applied['extension_changes'] == preview['extension_changes']
+    records, _ = read_zip(access.export_archive(owner, 'universe/coast'))
+    next(record for record in records if record['kind'] == 'gm_grant')['resource']['can_edit'] = True
+    next(record for record in records if record['kind'] == 'service_grant')['resource']['operations'] = ['read', 'write']
+    granting = access.import_archive(owner, 'universe/coast', zip_records(records))
+    assert all(change['change'] == 'updated' for change in granting['policy_changes']
+               if change['kind'] in ('gm_grant', 'service_grant'))
