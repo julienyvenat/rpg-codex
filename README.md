@@ -1,6 +1,10 @@
 # rpg-codex
 
-Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : `docs/spec-v1.md` (à écrire, tâche 01).
+Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : [docs/spec-v1.md](docs/spec-v1.md).
+
+Socle métier et migration explicite : [docs/storage.md](docs/storage.md).
+Les façades métier seront livrées après la politique de visibilité ; le
+diagnostic et le SSO existants ne donnent aucun accès brut aux tables.
 
 ## Installation
 
