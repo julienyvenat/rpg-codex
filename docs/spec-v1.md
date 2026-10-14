@@ -196,7 +196,10 @@ compris qu'un futur champ rendu `players` devient visible sous révélation
 globale. Retirer la révélation d'entité retire aussi ses révélations de champs.
 Au stockage, `presence` ne révèle que l’existence/id/type ; `all_fields`
 couvre tous les champs admissibles et `field` couvre uniquement son chemin
-validé. Une écriture `field` ou `all_fields` crée aussi le marqueur `presence`
+validé. Une contrainte de stockage et le service garantissent un seul marqueur
+par campagne/ressource/portée, y compris lorsque `field_path` est nul ;
+la présence de NULL ne doit pas permettre des doublons PostgreSQL.
+Une écriture `field` ou `all_fields` crée aussi le marqueur `presence`
 si absent, dans la même transaction. `field_path=null` n’implique donc jamais
 une publication globale : seul `scope=all_fields` la demande explicitement.
 Retirer `presence` retire les trois portées ; retirer `field` ou `all_fields`
