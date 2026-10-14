@@ -7,7 +7,10 @@ ne l'installe pas. SQLite vérifie FTS5. Aucune migration ni indexation implicit
 au démarrage du serveur.
 
 Les mutations d'entités, suppressions et réordonnancements écrivent leur job
-dans la transaction métier. Les segments périmés sont immédiatement retirés.
+dans la transaction métier. Les fragments modifiés/retirés sont immédiatement supprimés ; les fragments
+identiques champ/langue/texte de toutes les générations modèle/dimension sont
+promus à la nouvelle révision. Une édition privée ne rend pas le contenu public
+indisponible et ne révèle aucun état pending, même avant le worker.
 Le worker ignore les anciennes révisions et traite les jobs de manière
 idempotente ; les tombstones de suppression restent dans les jobs. Les textes
 indexés comprennent noms, prose, tags et données narratives, sans ids de
@@ -76,8 +79,8 @@ Commandes opérateur internes (ne pas exposer telles quelles en REST/MCP) :
 ```
 
 Le reindex planifie la révision courante sans supprimer la génération valide
-existante ; les mutations métier invalident immédiatement toutes les anciennes
-générations de l'entité. Le worker utilise le fournisseur de la configuration.
+existante ; les mutations métier invalident immédiatement les fragments modifiés de
+toutes les générations, en conservant les fragments inchangés. Le worker utilise le fournisseur de la configuration.
 Les imports futurs doivent appeler les mêmes méthodes transactionnelles pour
 obtenir leurs jobs automatiquement.
 

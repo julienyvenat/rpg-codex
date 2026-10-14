@@ -66,6 +66,9 @@ def test_hidden_fields_and_private_corpus_never_change_scores_totals_or_snippets
         access.create_entity(owner, EntityCreate(id=f"lore/secret-{index}", universe_id="universe/coast", type="lore",
             name={"en": "Public " * 100}, body={"en": "NEVER_DISCLOSE " * 300}))
     access.update_entity(owner, "universe/coast", "location/one", EntityPatch(expected_revision=1, body={"en": "Public "*500+"NEVER_DISCLOSE"}))
+    # Invariants hold immediately, before the new private text is indexed.
+    assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a") == baseline_text
+    assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a", mode="semantic") == baseline_vectors
     worker.run()
     assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a") == baseline_text
     assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a", mode="semantic") == baseline_vectors
@@ -249,3 +252,39 @@ def test_projection_text_hash_and_obsolete_delete_job_cannot_rank_or_erase_curre
     assert access.search(p, "universe/coast", "POISONED_SECRET", campaign_ref="campaign/a")["total"] == 0
     assert worker.run()["stale"] == 1
     assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a")["total"] == 1
+
+
+def test_private_update_preserves_all_generations_and_visible_change_waits_worker(indexed, actors):
+    access, worker, owner = indexed
+    p = player(actors)
+    access.create_entity(owner, visible())
+    access.reveal(owner, "universe/coast", "location/port", "campaign/a", scope="all_fields")
+    worker.run()
+    first = access.embeddings
+    second = DeterministicEmbeddings(development=True, model="dev-second", dimensions=8)
+    second_worker = IndexWorker(access.repository, second)
+    second_worker.reindex("universe/coast")
+    second_worker.run()
+    snapshots = {}
+    for provider in (first, second):
+        access.embeddings = provider
+        snapshots[provider.model] = access.search(p, "universe/coast", "Public", campaign_ref="campaign/a", mode="semantic")
+    before_text = access.search(p, "universe/coast", "Public", campaign_ref="campaign/a")
+    access.update_entity(owner, "universe/coast", "location/port", EntityPatch(expected_revision=1,
+        body={"en": "Only the GM knows this new secret"}))
+    assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a") == before_text
+    for provider in (first, second):
+        access.embeddings = provider
+        assert access.search(p, "universe/coast", "Public", campaign_ref="campaign/a", mode="semantic") == snapshots[provider.model]
+    with Session(access.repository.engine) as session:
+        kept = session.exec(select(DocumentSegment).where(DocumentSegment.resource_id == "location/port")).all()
+        assert all(row.revision == 2 for row in kept)
+        assert {row.embedding_model for row in kept} == {first.model, second.model}
+    access.update_entity(owner, "universe/coast", "location/port", EntityPatch(expected_revision=2,
+        name={"en": "Changed visible name"}))
+    text_pending = access.search(p, "universe/coast", "Changed", campaign_ref="campaign/a")
+    assert text_pending["total"] == 0 and text_pending["index_pending"]
+    with failure("service_unavailable"):
+        access.search(p, "universe/coast", "Changed", campaign_ref="campaign/a", mode="semantic")
+    second_worker.run()
+    assert access.search(p, "universe/coast", "Changed", campaign_ref="campaign/a")["total"] == 1

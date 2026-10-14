@@ -147,8 +147,16 @@ class Repository:
     def _enqueue_index(session, resource, *, deleted=False):
         if current_version_in_session(session) < 4:
             return
+        from .search import segments
+        current_fragments = set(segments(resource.model_dump())) if not deleted else set()
         for segment in session.exec(select(DocumentSegment).where(DocumentSegment.resource_id == resource.id)):
-            session.delete(segment)
+            if (segment.field_path, segment.lang, segment.body_text) in current_fragments:
+                # Preserve every model generation of an unchanged fragment. A private
+                # edit must not invalidate public scores or reveal a pending update.
+                segment.revision = resource.revision
+                session.add(segment)
+            else:
+                session.delete(segment)
         session.flush()
         job_id = sha256(f"{resource.id}:{resource.revision}".encode()).hexdigest()
         job = session.get(IndexJob, job_id)
