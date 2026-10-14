@@ -39,7 +39,7 @@ Aucun code métier modifié par le reviewer.
 PostgreSQL 14 réel dans une base dédiée `codex_security03`.
 
 Six probes supplémentaires indépendantes, écrites dans
-`/tmp/test_security_codex03.py` : **12 PASS** sur les deux moteurs. Elles
+`tests/test_security_access.py` (conservées après revue) : **12 PASS** sur les deux moteurs. Elles
 vérifient la séparation campagne/opération des services, le rôle service
 player refusé, la révocation hub, l'absence d'influence des ressources/tags
 cachés sur les pages, le refus sans mutation des révélations/créations lorsque
