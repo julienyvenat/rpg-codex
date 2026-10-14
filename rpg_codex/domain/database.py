@@ -9,12 +9,13 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from rpg_codex.config import Settings
 from .models import SchemaVersion, Entity, Relation
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
     3: ("codex_scenario_position",),
     4: ("codex_document_segment", "codex_index_job", "codex_embedding_consent"),
+    5: ("codex_archive_extension",),
 }
 
 

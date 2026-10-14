@@ -200,3 +200,10 @@ DocumentSegment.__table__.append_constraint(
     CheckConstraint("embedding IS NULL OR vector_dims(embedding) = embedding_dimension",
                     name="codex_embedding_dimension_allowed").ddl_if(dialect="postgresql")
 )
+
+
+class ArchiveExtension(SQLModel, table=True):
+    __tablename__ = "codex_archive_extension"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    resource_key: str = Field(primary_key=True, max_length=400)
+    payload: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))

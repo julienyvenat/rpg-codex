@@ -32,7 +32,7 @@ class DomainError(Exception):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4):
+        if current_version(engine) not in (1, 2, 3, 4, 5):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)

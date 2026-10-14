@@ -19,7 +19,7 @@ from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, Re
 
 class AccessService:
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4):
+        if current_version(repository.engine) not in (2, 3, 4, 5):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -578,7 +578,7 @@ class AccessService:
                                                                         UniverseServiceGrant.campaign_ref))]
             return self._page(values, limit, offset, lang)
 
-    def reveal(self, actor, universe_id, resource_id, campaign_ref, *, scope, field_path=None):
+    def reveal(self, actor, universe_id, resource_id, campaign_ref, *, scope, field_path=None, _restoring_history=False):
         self._actor(actor, "reveal")
         self._campaign(campaign_ref)
         if scope not in ("presence", "all_fields", "field") or (scope == "field") != (isinstance(field_path, str) and bool(field_path)):
@@ -592,10 +592,14 @@ class AccessService:
             self._current(actor, campaign_ref, role="gm")
             model = Relation if resource_id.startswith("relation/") else Entity
             resource = self.repository._resource(session, model, universe_id, resource_id)
-            if resource.visibility != "players":
-                raise DomainError("validation_error")
-            if scope == "field" and not self._visible_path(resource, field_path):
-                raise DomainError("validation_error")
+            if not _restoring_history:
+                if resource.visibility != "players" or scope == "field" and not self._visible_path(resource, field_path):
+                    raise DomainError("validation_error")
+            elif scope == "field":
+                from .schemas import schema_paths
+                allowed = {"name", "body", "tags", "sources", "data"} | schema_paths(DATA_SCHEMAS[resource.type], "data") if isinstance(resource, Entity) else {"source_id", "target_id", "kind"}
+                if field_path not in allowed:
+                    raise DomainError("validation_error")
             for revelation_scope, path in ({("presence", ""), (scope, field_path or "")}):
                 value = session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref,
@@ -715,3 +719,13 @@ class AccessService:
             self._owner(session, actor, universe_id)
             consent = session.get(EmbeddingConsent, universe_id)
             return {"universe_id": universe_id, "external_allowed": consent.external_allowed if consent else False}
+
+
+    def export_archive(self, actor, universe_id, *, campaign_ref=None):
+        from .archive import ArchiveService
+        return ArchiveService(self).export(actor, universe_id, campaign_ref=campaign_ref)
+
+    def import_archive(self, actor, universe_id, payload, *, dry_run=True, expected_revisions=None, restore_consent=False, campaign_ref=None):
+        from .archive import ArchiveService
+        return ArchiveService(self).import_archive(actor, universe_id, payload, dry_run=dry_run,
+            expected_revisions=expected_revisions, restore_consent=restore_consent, campaign_ref=campaign_ref)
