@@ -1,0 +1,265 @@
+"""REST adapts only the verified shared access facade."""
+import json
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from starlette.concurrency import run_in_threadpool
+
+from rpg_codex.domain.archive import MAX_BYTES
+from rpg_codex.domain.repository import DomainError
+from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
+                                     RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
+from .dependencies import access, actor, strict_query
+from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
+from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
+                      Page, PolicyPage, ResourceView, Reveal, RevelationView, SearchPage, ServiceGrant, Slug)
+
+router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
+    responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
+Actor = Annotated[object, Depends(actor)]
+Access = Annotated[object, Depends(access)]
+Campaign = Annotated[CampaignRef | None, Query()]
+Limit = Annotated[int, Query(ge=1, le=200)]
+Offset = Annotated[int, Query(ge=0)]
+Revision = Annotated[int, Query(ge=1)]
+Types = Annotated[list[EntityType] | None, Query()]
+Tags = Annotated[list[str] | None, Query(max_length=100)]
+VIEW = {'response_model': ResourceView, 'response_model_exclude_unset': True}
+PAGE = {'response_model': Page, 'response_model_exclude_unset': True}
+
+
+def uid(slug):
+    return 'universe/' + slug
+
+
+def match(value, slug):
+    if value.universe_id != uid(slug):
+        raise DomainError('validation_error')
+
+
+@router.get('/universes', **PAGE)
+def universes(who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+    return service.list_universes(who, campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes', status_code=201, **VIEW)
+def create_universe(value: UniverseCreate, who: Actor, service: Access):
+    return service.create_universe(who, value)
+
+
+@router.get('/universes/{slug}', **VIEW)
+def universe(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en'):
+    return service.get_universe(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.patch('/universes/{slug}', **VIEW)
+def patch_universe(slug: Slug, value: UniversePatch, who: Actor, service: Access, campaign_ref: Campaign = None):
+    return service.update_universe(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/entities', **PAGE)
+def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
+             types: Types = None, tags: Tags = None, limit: Limit = 50, offset: Offset = 0):
+    return service.list_entities(who, uid(slug), campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/entities', status_code=201, **VIEW)
+def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
+    value = EntityCreate.model_validate(value.model_dump())
+    match(value, slug)
+    return service.create_entity(who, value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/entities/{type}/{entity_slug}', **VIEW)
+def entity(slug: Slug, type: EntityType, entity_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+           lang: Lang = 'en', view: Literal['localized', 'bilingual'] = 'localized', resolve_rules: bool = False):
+    return service.get_entity(who, uid(slug), type + '/' + entity_slug, campaign_ref=campaign_ref, lang=lang,
+                              bilingual=view == 'bilingual', resolve_rules=resolve_rules)
+
+
+@router.patch('/universes/{slug}/entities/{type}/{entity_slug}', **VIEW)
+def patch_entity(slug: Slug, type: EntityType, entity_slug: Slug, value: EntityPatch, who: Actor, service: Access, campaign_ref: Campaign = None):
+    return service.update_entity(who, uid(slug), type + '/' + entity_slug, value, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/entities/{type}/{entity_slug}', status_code=204)
+def delete_entity(slug: Slug, type: EntityType, entity_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
+    service.delete_entity(who, uid(slug), type + '/' + entity_slug, expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/relations', **PAGE)
+def relations(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0,
+              source_id: LocalId | None = None, target_id: LocalId | None = None, kind: RelationKind | None = None):
+    return service.list_relations(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset,
+                                  source_id=source_id, target_id=target_id, kind=kind)
+
+
+@router.post('/universes/{slug}/relations', status_code=201, **VIEW)
+def create_relation(slug: Slug, value: RelationCreate, who: Actor, service: Access, campaign_ref: Campaign = None):
+    match(value, slug)
+    return service.create_relation(who, value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/relations/{relation_slug}', **VIEW)
+def relation(slug: Slug, relation_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en'):
+    return service.get_relation(who, uid(slug), 'relation/' + relation_slug, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.patch('/universes/{slug}/relations/{relation_slug}', **VIEW)
+def patch_relation(slug: Slug, relation_slug: Slug, value: RelationPatch, who: Actor, service: Access, campaign_ref: Campaign = None):
+    return service.update_relation(who, uid(slug), 'relation/' + relation_slug, value, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/relations/{relation_slug}', status_code=204)
+def delete_relation(slug: Slug, relation_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
+    service.delete_relation(who, uid(slug), 'relation/' + relation_slug, expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/gm-grants', response_model=PolicyPage[UniverseGMGrant])
+def gm_grants(slug: Slug, who: Actor, service: Access, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+    return service.list_gm_grants(who, uid(slug), lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/gm-grants', status_code=201, response_model=UniverseGMGrant)
+def grant_gm(slug: Slug, value: GMGrant, who: Actor, service: Access) -> dict:
+    return service.grant_gm(who, uid(slug), value.user_sub, can_edit=value.can_edit)
+
+
+@router.delete('/universes/{slug}/gm-grants/{user_slug}', status_code=204)
+def revoke_gm(slug: Slug, user_slug: Slug, who: Actor, service: Access):
+    service.revoke_gm(who, uid(slug), 'user/' + user_slug)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/campaigns', response_model=PolicyPage[CampaignUniverse])
+def campaigns(slug: Slug, who: Actor, service: Access, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+    return service.list_campaigns(who, uid(slug), lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/campaigns', status_code=201, response_model=CampaignUniverse)
+def link_campaign(slug: Slug, value: CampaignLink, who: Actor, service: Access) -> dict:
+    return service.link_campaign(who, uid(slug), value.campaign_ref)
+
+
+@router.delete('/universes/{slug}/campaigns/{campaign_slug}', status_code=204)
+def unlink_campaign(slug: Slug, campaign_slug: Slug, who: Actor, service: Access):
+    service.unlink_campaign(who, uid(slug), 'campaign/' + campaign_slug)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/service-grants', response_model=PolicyPage[UniverseServiceGrant])
+def service_grants(slug: Slug, who: Actor, service: Access, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+    return service.list_service_grants(who, uid(slug), lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/service-grants', status_code=201, response_model=UniverseServiceGrant)
+def grant_service(slug: Slug, value: ServiceGrant, who: Actor, service: Access) -> dict:
+    return service.grant_service(who, uid(slug), value.service_sub, value.campaign_ref, value.operations)
+
+
+@router.delete('/universes/{slug}/service-grants/{grant_slug}', status_code=204)
+def revoke_service(slug: Slug, grant_slug: Slug, who: Actor, service: Access):
+    service.revoke_service_id(who, uid(slug), 'service-grant/' + grant_slug)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])
+def revelations(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+    return service.list_revelations(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/revelations', status_code=201, response_model=RevelationView)
+def reveal(slug: Slug, value: Reveal, who: Actor, service: Access) -> dict:
+    return service.reveal(who, uid(slug), value.resource_id, value.campaign_ref, scope=value.scope, field_path=value.field_path)
+
+
+@router.delete('/universes/{slug}/revelations/{revelation_slug}', status_code=204)
+def revoke_revelation(slug: Slug, revelation_slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()]):
+    service.revoke_revelation(who, uid(slug), 'revelation/' + revelation_slug, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/embedding-consent', response_model=ConsentView)
+def consent(slug: Slug, who: Actor, service: Access) -> dict:
+    return service.get_embedding_consent(who, uid(slug))
+
+
+@router.put('/universes/{slug}/embedding-consent', response_model=ConsentView)
+def set_consent(slug: Slug, value: Consent, who: Actor, service: Access) -> dict:
+    return service.set_embedding_consent(who, uid(slug), value.external_allowed)
+
+
+@router.get('/universes/{slug}/search', response_model=SearchPage, response_model_exclude_unset=True)
+def search(slug: Slug, who: Actor, service: Access, q: Annotated[str, Query(min_length=1, max_length=1000)],
+           mode: Literal['text', 'semantic'] = 'text', campaign_ref: Campaign = None, lang: Lang = 'en',
+           types: Types = None, tags: Tags = None, limit: Limit = 20, offset: Offset = 0) -> dict:
+    return service.search(who, uid(slug), q, mode=mode, campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/export', response_class=Response,
+            responses={200: {'content': {'application/zip': {'schema': {'type': 'string', 'format': 'binary'}}}}})
+def export(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None):
+    return Response(service.export_archive(who, uid(slug), campaign_ref=campaign_ref), media_type='application/zip',
+                    headers={'Content-Disposition': f'attachment; filename="{slug}.zip"'})
+
+
+@router.post('/universes/{slug}/import', response_model=ImportReport,
+             openapi_extra={'requestBody': {'required': True, 'content': {'application/zip': {'schema': {'type': 'string', 'format': 'binary'}}}}})
+async def import_archive(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None,
+                         dry_run: bool = True, restore_consent: bool = False,
+                         expected: Annotated[str | None, Header(alias='X-Expected-Revisions')] = None):
+    if request.headers.get('Content-Type', '').split(';')[0] != 'application/zip':
+        raise DomainError('validation_error')
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_BYTES:
+            raise DomainError('validation_error')
+    try:
+        revisions = json.loads(expected) if expected is not None else None
+        if revisions is not None and not isinstance(revisions, dict):
+            raise ValueError()
+    except Exception:
+        raise DomainError('validation_error') from None
+    return await run_in_threadpool(service.import_archive, who, uid(slug), bytes(payload), campaign_ref=campaign_ref,
+                                  dry_run=dry_run, expected_revisions=revisions, restore_consent=restore_consent)
+
+
+# Nested routes retain parent/type validation and share the same entity policy.
+def nested_routes(parent_type, parent_segment, child_type, child_segment):
+    path = f'/universes/{{slug}}/{parent_segment}/{{parent_slug}}/{child_segment}'
+
+    def children(slug: Slug, parent_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                 lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
+        return service.list_children(who, uid(slug), parent_type + '/' + parent_slug, child_type,
+                                     campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+
+    def create_child(slug: Slug, parent_slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
+        value = EntityCreate.model_validate(value.model_dump())
+        match(value, slug)
+        if value.type != child_type or value.data.get(parent_type + '_id') != parent_type + '/' + parent_slug:
+            raise DomainError('validation_error')
+        return service.create_entity(who, value, campaign_ref=campaign_ref)
+
+    router.add_api_route(path, children, methods=['GET'], name='list_' + child_segment, **PAGE)
+    router.add_api_route(path, create_child, methods=['POST'], name='create_' + child_type, status_code=201, **VIEW)
+
+
+nested_routes('scenario', 'scenarios', 'act', 'acts')
+nested_routes('act', 'acts', 'scene', 'scenes')
+nested_routes('scene', 'scenes', 'encounter', 'encounters')
+nested_routes('scene', 'scenes', 'clue', 'clues')
+
+
+@router.post('/universes/{slug}/scenes/{scene_slug}/reorder', response_model=list[ResourceView], response_model_exclude_unset=True)
+def reorder(slug: Slug, scene_slug: Slug, value: ReorderRequest, who: Actor, service: Access, campaign_ref: Campaign = None):
+    if value.parent_id != 'scene/' + scene_slug:
+        raise DomainError('validation_error')
+    return service.reorder(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/reorder', response_model=list[ResourceView], response_model_exclude_unset=True)
+def reorder_any(slug: Slug, value: ReorderRequest, who: Actor, service: Access, campaign_ref: Campaign = None):
+    return service.reorder(who, uid(slug), value, campaign_ref=campaign_ref)

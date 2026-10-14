@@ -449,14 +449,27 @@ class AccessService:
                 raise DomainError("not_found")
             return projection
 
-    def list_relations(self, actor, universe_id, *, campaign_ref=None, lang="en", limit=50, offset=0):
+    def list_relations(self, actor, universe_id, *, campaign_ref=None, lang="en", limit=50, offset=0,
+                       source_id=None, target_id=None, kind=None):
         self._actor(actor, "read")
         self._lang(lang)
+        from pydantic import TypeAdapter, ValidationError
+        from .schemas import LocalId, RelationKind
+        try:
+            for value in (source_id, target_id):
+                if value is not None:
+                    TypeAdapter(LocalId).validate_python(value, strict=True)
+            if kind is not None:
+                TypeAdapter(RelationKind).validate_python(kind, strict=True)
+        except ValidationError:
+            raise DomainError('validation_error') from None
         with self.repository.transaction() as session:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             values = [projection for resource in session.exec(select(Relation).where(
                 Relation.universe_id == universe_id).order_by(Relation.id))
                 if (projection := self._project_relation(session, resource, mode, campaign_ref, lang)) is not None]
+            values = [value for value in values if all(expected is None or value.get(field) == expected
+                for field, expected in (('source_id', source_id), ('target_id', target_id), ('kind', kind)))]
             return self._page(values, limit, offset, lang)
 
     def grant_gm(self, actor, universe_id, user_sub, *, can_edit=False):
@@ -577,6 +590,19 @@ class AccessService:
                 UniverseServiceGrant.universe_id == universe_id).order_by(UniverseServiceGrant.service_sub,
                                                                         UniverseServiceGrant.campaign_ref))]
             return self._page(values, limit, offset, lang)
+
+    def revoke_service_id(self, actor, universe_id, grant_id):
+        """HTTP identifiers resolve inside the write policy, without requiring read scope."""
+        self._actor(actor, 'write')
+        if not isinstance(grant_id, str) or not re.fullmatch('service-grant/' + SLUG, grant_id):
+            raise DomainError('validation_error')
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            value = session.exec(select(UniverseServiceGrant).where(
+                UniverseServiceGrant.universe_id == universe_id, UniverseServiceGrant.id == grant_id)).first()
+            if value is None:
+                raise DomainError('not_found')
+            self.revoke_service(actor, universe_id, value.service_sub, value.campaign_ref)
 
     def reveal(self, actor, universe_id, resource_id, campaign_ref, *, scope, field_path=None, _restoring_history=False):
         self._actor(actor, "reveal")

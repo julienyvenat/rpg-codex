@@ -12,7 +12,8 @@ from starlette.routing import Route
 from rpg_codex.mcp.server import create_mcp
 
 
-def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso_transport=None) -> FastAPI:
+def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso_transport=None,
+               access_service=None, membership=None, membership_transport=None) -> FastAPI:
     from rpg_codex.config import Settings
     from rpg_codex.core.auth import IdentityVerifier
     from rpg_codex.core.observability import configure_logging, LOGGER, REQUEST_ID
@@ -28,13 +29,31 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
 
     @asynccontextmanager
     async def lifespan(app):
-        async with mcp_app.router.lifespan_context(mcp_app):
-            yield
+        try:
+            async with mcp_app.router.lifespan_context(mcp_app):
+                yield
+        finally:
+            if app.state.engine is not None:
+                app.state.engine.dispose()
 
     app = FastAPI(title="rpg-codex", version="0.1.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json", lifespan=lifespan)
     app.state.mcp = mcp
     app.state.identity = identity
+    app.state.access_service = access_service
+    app.state.engine = None
+    from rpg_codex.core.sso import SSOSettings
+    sso_settings = sso_settings or SSOSettings.from_env('codex', settings)
+    from rpg_codex.core.membership import HubMembership, private_token
+    from rpg_codex.core.rules import RulesProvider, UnavailableRules
+    from rpg_codex.core.embeddings import from_settings
+    app.state.membership = membership or HubMembership(sso_settings.hub_origin,
+        lambda: private_token(settings.membership_token_file), development=settings.development, transport=membership_transport)
+    app.state.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
+    app.state.embeddings = from_settings(settings)
+    if settings.database_url is not None and access_service is None:
+        from rpg_codex.domain.database import make_engine
+        app.state.engine = make_engine(settings)
 
     @app.middleware('http')
     async def correlated(request, call_next):
@@ -63,6 +82,10 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         return {"status": "ok", "service": "rpg-codex"}
 
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
+    from rpg_codex.api.errors import register_errors
+    from rpg_codex.api.routes import router
+    register_errors(app)
+    app.include_router(router)
     from rpg_codex.core.sso import SSOSettings, register_sso
-    register_sso(app, sso_settings or SSOSettings.from_env('codex', settings), identity, transport=sso_transport)
+    register_sso(app, sso_settings, identity, transport=sso_transport)
     return app

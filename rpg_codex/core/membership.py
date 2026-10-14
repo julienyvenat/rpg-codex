@@ -2,10 +2,31 @@
 from __future__ import annotations
 
 from urllib.parse import urlsplit
+import os
+import stat
 
 import httpx
 
 from rpg_codex.domain.repository import DomainError
+from .observability import REQUEST_ID
+
+
+def private_token(path):
+    """Re-read the rotated server credential; never expose it to browser/config dumps."""
+    if path is None:
+        raise DomainError('service_unavailable')
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o077:
+            raise DomainError('service_unavailable')
+        with os.fdopen(descriptor, 'rb', closefd=False) as handle:
+            token = handle.read(16385)
+        if not token or len(token) > 16384:
+            raise DomainError('service_unavailable')
+        return token.decode().strip()
+    finally:
+        os.close(descriptor)
 
 
 class HubMembership:
@@ -26,7 +47,8 @@ class HubMembership:
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("GET", self.origin + "/api/v1/identity/check",
                                    params={"subject": subject, "campaign_ref": campaign_ref or ""},
-                                   headers={"Authorization": "Bearer " + token}) as response:
+                                   headers={"Authorization": "Bearer " + token,
+                                            "X-Request-ID": REQUEST_ID.get() or ''}) as response:
                     response.raise_for_status()
                     content = bytearray()
                     for chunk in response.iter_bytes():

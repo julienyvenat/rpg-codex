@@ -1,0 +1,157 @@
+"""HTTP contracts; optional projection fields remain absent when access denies them."""
+from datetime import datetime
+from typing import Annotated, Any, Generic, Literal, TypeVar, Union
+
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, StringConstraints, create_model
+from rpg_codex.domain.archive import canonical
+from rpg_codex.domain.schemas import (DATA_SCHEMAS, EntityType, EntityCreate, LocalId, Localized, SLUG, StrictModel, UserSub)
+
+Slug = Annotated[str, StringConstraints(pattern=rf'^{SLUG}$', max_length=100)]
+CampaignRef = Annotated[str, StringConstraints(pattern=rf'^campaign/{SLUG}$', max_length=200)]
+Lang = Literal['en', 'fr']
+UTCDate = Annotated[datetime, PlainSerializer(canonical, return_type=str, when_used='json')]
+
+
+class LocalizedText(BaseModel):
+    text: str | None
+    content_lang: Lang
+
+
+class ResourceView(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: str
+    type: str | None = None
+    universe_id: str | None = None
+    owner_sub: str | None = None
+    edition_id: str | None = None
+    name: Localized | LocalizedText | None = None
+    body: Localized | LocalizedText | None = None
+    description: Localized | LocalizedText | None = None
+    data: dict[str, Any] | None = None
+    tags: list[str] | None = None
+    sources: list[dict[str, Any]] | None = None
+    visibility: Literal['gm', 'players'] | None = None
+    field_visibility: dict[str, str] | None = None
+    source_id: str | None = None
+    target_id: str | None = None
+    kind: str | None = None
+    revision: int | None = None
+    created_at: UTCDate | None = None
+    updated_at: UTCDate | None = None
+    lang: Lang | None = None
+    content_lang: Lang | None = None
+    resolved_rules: dict[str, Any] | None = None
+
+
+class Page(BaseModel):
+    items: list[ResourceView]
+    total: int
+    limit: int
+    offset: int
+    lang: Lang
+
+
+T = TypeVar('T')
+
+
+class PolicyPage(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+    lang: Lang
+
+
+class SearchHit(BaseModel):
+    id: str
+    type: EntityType
+    score: float
+    name: LocalizedText | None = None
+    excerpt: LocalizedText
+    sources: list[dict[str, Any]]
+
+
+class SearchPage(PolicyPage[SearchHit]):
+    mode: Literal['text', 'semantic']
+    index_pending: bool
+
+
+class ConsentView(BaseModel):
+    universe_id: str
+    external_allowed: bool
+
+
+class RevelationView(BaseModel):
+    id: str
+    universe_id: str
+    campaign_ref: str
+    resource_id: str
+    scope: Literal['presence', 'field', 'all_fields']
+    field_path: str | None
+    revealed_by: str
+    revealed_at: UTCDate
+
+
+# Discriminated HTTP schemas expose each typed data contract; conversion below
+# still uses the domain's complete entity/id/visibility validators.
+_entity_fields = {key: (field.annotation, field) for key, field in EntityCreate.model_fields.items()
+                  if key not in ('type', 'data')}
+_entity_inputs = tuple(create_model(kind.title() + 'Input', __base__=StrictModel,
+    **_entity_fields, type=(Literal[kind], ...), data=(schema, Field(default_factory=dict, validate_default=True)))
+    for kind, schema in DATA_SCHEMAS.items())
+EntityInput = Annotated[Union[_entity_inputs], Field(discriminator='type')]
+
+
+class GMGrant(StrictModel):
+    user_sub: UserSub
+    can_edit: bool = False
+
+
+class ServiceGrant(StrictModel):
+    service_sub: str = Field(pattern=rf'^service/{SLUG}$', max_length=200)
+    campaign_ref: CampaignRef
+    operations: list[Literal['read', 'write', 'reveal']] = Field(min_length=1, max_length=3)
+
+
+class CampaignLink(StrictModel):
+    campaign_ref: CampaignRef
+
+
+class Reveal(StrictModel):
+    resource_id: LocalId
+    campaign_ref: CampaignRef
+    scope: Literal['presence', 'field', 'all_fields']
+    field_path: str | None = Field(default=None, max_length=300)
+
+
+class Consent(StrictModel):
+    external_allowed: bool
+
+
+class Change(BaseModel):
+    path: str
+    kind: str
+    change: Literal['created', 'updated', 'removed', 'unchanged', 'skipped']
+
+
+class ImportReport(BaseModel):
+    dry_run: bool
+    created: list[str]
+    updated: list[str]
+    unchanged: list[str]
+    required_revisions: dict[str, int]
+    unknown_files: list[str]
+    consent_restore_skipped: bool
+    policy_changes: list[Change]
+    extension_changes: list[Change]
+
+
+class ErrorInfo(BaseModel):
+    code: str
+    message: str
+    details: list = Field(default_factory=list)
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorInfo
+    request_id: str
