@@ -62,4 +62,3 @@ def test_authenticated_dependency_requires_bearer_and_scope(signer):
         assert client.get("/probe", headers={"Authorization": "Bearer " + token(scope=[])}).status_code == 403
         authorized = client.get("/probe", headers={"Authorization": "Bearer " + token()})
         assert authorized.status_code == 200 and authorized.json() == {"sub": "user/julien"}
-
