@@ -143,7 +143,13 @@ class AccessService:
             multiple_refs = {"npc_ids", "target_entity_ids"}
 
             def project(value, path):
-                if not self._visible_path(resource, path) or not self._covered(path, revelations):
+                if not self._visible_path(resource, path):
+                    return hidden
+                covered = self._covered(path, revelations)
+                descendants_covered = any(value.scope == "field" and value.field_path.startswith(path + ".")
+                                          for value in revelations)
+                container = isinstance(value, (dict, list)) and not (isinstance(value, dict) and set(value) == {"en", "fr"})
+                if not covered and not (container and descendants_covered):
                     return hidden
                 key = path.rsplit(".", 1)[-1]
                 if key in single_refs and value is not None and not reference_visible(value):

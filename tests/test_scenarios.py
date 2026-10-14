@@ -193,3 +193,37 @@ def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(en
         with Session(engine) as session:
             session.add(ScenarioPosition(entity_id="location/child", universe_id="universe/coast", parent_id="act/arrival", child_type="scene", position=0))
             session.commit()
+
+
+def test_partial_nested_revelations_traverse_only_admissible_ancestors(setup, actors):
+    access, _, owner = setup
+    p = player(actors)
+    access.create_entity(owner, visible("village", data={"population": 42, "terrain": {"en": "UNREVEALED_TERRAIN"}},
+        field_visibility={"data": "players", "data.population": "players", "data.terrain": "players"}))
+    access.reveal(owner, "universe/coast", "location/village", "campaign/a", scope="field", field_path="data.population")
+    result = access.get_entity(p, "universe/coast", "location/village", campaign_ref="campaign/a")
+    assert result["data"] == {"population": 42} and "UNREVEALED_TERRAIN" not in str(result)
+    access.update_entity(owner, "universe/coast", "location/village", EntityPatch(expected_revision=1,
+        field_visibility={"data": "gm", "data.population": "players"}))
+    assert "data" not in access.get_entity(p, "universe/coast", "location/village", campaign_ref="campaign/a")
+
+    hierarchy(access, owner)
+    access.update_entity(owner, "universe/coast", "scene/dock", EntityPatch(expected_revision=1, visibility="players",
+        field_visibility={"data": "players", "data.issues": "players", "data.issues.id": "players", "data.issues.text": "players"},
+        data={"act_id": "act/arrival", "position": 0, "issues": [{"id": "HIDDEN_ID".lower(), "text": {"en": "Public outcome"}}]}))
+    access.reveal(owner, "universe/coast", "scene/dock", "campaign/a", scope="field", field_path="data.issues.text")
+    issue_result = access.get_entity(p, "universe/coast", "scene/dock", campaign_ref="campaign/a")
+    assert issue_result["data"] == {"issues": [{"text": {"text": "Public outcome", "content_lang": "en"}}]}
+    assert "hidden_id" not in str(issue_result)
+
+    access.create_entity(owner, visible("guide", type="npc"))
+    access.reveal(owner, "universe/coast", "npc/guide", "campaign/a", scope="presence")
+    access.create_entity(owner, story_entity("npc", "secret", {}))
+    access.create_entity(owner, story_entity("encounter", "partial", {"scene_id": "scene/dock", "position": 0,
+        "creatures": [creature(99, "npc/secret"), creature(2, "npc/guide")]}, visibility="players",
+        field_visibility={"data": "players", "data.creatures": "players", "data.creatures.count": "players",
+                          "data.creatures.rules_ref": "players", "data.creatures.rules_ref.ref": "players", "data.creatures.rules_ref.edition_id": "players"}))
+    access.reveal(owner, "universe/coast", "encounter/partial", "campaign/a", scope="field", field_path="data.creatures.count")
+    encounter_result = access.get_entity(p, "universe/coast", "encounter/partial", campaign_ref="campaign/a")
+    assert encounter_result["data"] == {"creatures": [{"count": 2}]}
+    assert "99" not in str(encounter_result) and "rules_ref" not in str(encounter_result)
