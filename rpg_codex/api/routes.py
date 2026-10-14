@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
+from pydantic import ValidationError
 
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.repository import DomainError
@@ -37,6 +38,14 @@ def match(value, slug):
         raise DomainError('validation_error')
 
 
+def entity_input(value):
+    """Convert the discriminated transport shape through domain validators."""
+    try:
+        return EntityCreate.model_validate(value.model_dump())
+    except ValidationError:
+        raise DomainError('validation_error') from None
+
+
 @router.get('/universes', **PAGE)
 def universes(who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
     return service.list_universes(who, campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
@@ -65,7 +74,7 @@ def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = N
 
 @router.post('/universes/{slug}/entities', status_code=201, **VIEW)
 def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
-    value = EntityCreate.model_validate(value.model_dump())
+    value = entity_input(value)
     match(value, slug)
     return service.create_entity(who, value, campaign_ref=campaign_ref)
 
@@ -237,7 +246,7 @@ def nested_routes(parent_type, parent_segment, child_type, child_segment):
                                      campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
 
     def create_child(slug: Slug, parent_slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
-        value = EntityCreate.model_validate(value.model_dump())
+        value = entity_input(value)
         match(value, slug)
         if value.type != child_type or value.data.get(parent_type + '_id') != parent_type + '/' + parent_slug:
             raise DomainError('validation_error')

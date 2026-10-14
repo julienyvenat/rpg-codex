@@ -172,3 +172,30 @@ def test_rest_gm_service_grants_nested_create_reorder_and_import_apply(http):
     assert client.get('/api/v1/universes/coast/embedding-consent').json()['external_allowed'] is True
     assert client.delete('/api/v1/universes/coast/campaigns/b').status_code == 204
     assert len(client.get('/api/v1/universes/coast/campaigns').json()['items']) == 1
+
+
+@pytest.mark.parametrize('nested,change', [
+    (False, {'id': 'npc/port'}),
+    (False, {'id': 'weird/port'}),
+    (False, {'field_visibility': {'not_a_field': 'players'}}),
+    (True, {'id': 'npc/new-scene'}),
+    (True, {'id': 'weird/new-scene'}),
+    (True, {'field_visibility': {'not_a_field': 'players'}}),
+])
+def test_post_domain_validation_returns_422_without_writes(http, nested, change):
+    client, token, access, membership, owner = http
+    if nested:
+        hierarchy(access, owner)
+        value = {'id': 'scene/new-scene', 'universe_id': 'universe/coast', 'type': 'scene', 'name': {'en': 'New'},
+                 'data': {'act_id': 'act/arrival', 'position': 1}}
+        path = '/api/v1/universes/coast/acts/arrival/scenes'
+    else:
+        value = visible('port').model_dump()
+        path = '/api/v1/universes/coast/entities'
+    value.update(change)
+    before = access.export_archive(owner, 'universe/coast')
+    result = client.post(path, json=value)
+    assert result.status_code == 422, result.text
+    assert result.json()['error'] == {'code': 'validation_error', 'message': 'Invalid input', 'details': []}
+    from rpg_codex.domain.archive import read_zip
+    assert read_zip(access.export_archive(owner, 'universe/coast')) == read_zip(before)
