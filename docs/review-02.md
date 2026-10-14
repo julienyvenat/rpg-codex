@@ -11,5 +11,6 @@ façade métier n’est encore exposée. Configuration et SSO existants conserv�
 Validation indépendante : suite complète 16 PASS ; probe deux créations
 concurrentes de liens A→B et B→A : un succès/un conflit, graphe acyclique.
 La correction EOF demandée est commitée et le contrôle Git réussi.
-PostgreSQL : pilote et compilation DDL validés, aucun serveur disponible
-pour exécution réelle. Cette limite doit être levée en intégration production.
+PostgreSQL14 réel : serveur temporaire isolé lancé sans Docker, migration1
+idempotente, persistance, graphe/cycle et timezone UTC vérifiés PASS.
+La configuration PostgreSQL de production demeure à valider en intégration.
