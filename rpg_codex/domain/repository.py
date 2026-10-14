@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version
-from .models import Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, Universe, utc_now
+from .models import Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Universe, utc_now
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
 
 
@@ -31,7 +32,7 @@ class DomainError(Exception):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3):
+        if current_version(engine) not in (1, 2, 3, 4):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -120,6 +121,7 @@ class Repository:
             session.add(resource)
             session.flush()
             self._sync_position(session, resource)
+            self._enqueue_index(session, resource)
         return resource
 
     def update_entity(self, universe_id: str, entity_id: str, patch: EntityPatch) -> Entity:
@@ -138,7 +140,23 @@ class Repository:
                 setattr(resource, field, dumped[field])
             session.add(resource)
             self._sync_position(session, resource)
+            self._enqueue_index(session, resource)
         return resource
+
+    @staticmethod
+    def _enqueue_index(session, resource, *, deleted=False):
+        if current_version_in_session(session) < 4:
+            return
+        for segment in session.exec(select(DocumentSegment).where(DocumentSegment.resource_id == resource.id)):
+            session.delete(segment)
+        session.flush()
+        job_id = sha256(f"{resource.id}:{resource.revision}".encode()).hexdigest()
+        job = session.get(IndexJob, job_id)
+        if job is None:
+            job = IndexJob(id=job_id, universe_id=resource.universe_id, resource_id=resource.id,
+                           revision=resource.revision, operation="delete" if deleted else "upsert")
+        job.state, job.error_code = "queued", None
+        session.add(job)
 
     @staticmethod
     def _entity_references(entity_type, data):
@@ -245,6 +263,7 @@ class Repository:
                 resource.data = value.data
                 session.add(resource)
                 self._sync_position(session, resource)
+                self._enqueue_index(session, resource)
             return [resource for resource, _ in sorted(resources, key=lambda pair: (pair[1].data["position"], pair[0].id))]
 
     def _validate_relation(self, session, value: RelationCreate, exclude_id=None):
@@ -325,6 +344,7 @@ class Repository:
                 session.flush()
             self._revision(resource, expected_revision)
             session.get(ReservedId, entity_id).deleted = True
+            self._enqueue_index(session, resource, deleted=True)
             session.delete(resource)
 
     def delete_relation(self, universe_id: str, relation_id: str, expected_revision: int):

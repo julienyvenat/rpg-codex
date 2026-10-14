@@ -18,12 +18,13 @@ from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, Re
 
 
 class AccessService:
-    def __init__(self, repository: Repository, membership=None, rules=None):
-        if current_version(repository.engine) not in (2, 3):
+    def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
+        if current_version(repository.engine) not in (2, 3, 4):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
         self.rules = rules or UnavailableRules()
+        self.embeddings = embeddings
 
     @staticmethod
     def _actor(actor, operation):
@@ -682,3 +683,35 @@ class AccessService:
             raise DomainError("validation_error")
         return self.get_entity(actor, universe_id, item_id, campaign_ref=campaign_ref, lang=lang,
                                bilingual=bilingual, resolve_rules=True)
+
+    def search(self, actor, universe_id, q, *, mode="text", campaign_ref=None, lang="en", types=None, tags=None, limit=20, offset=0):
+        from .search import SearchService
+        return SearchService(self, getattr(self, "embeddings", None)).search(actor, universe_id, q, mode=mode,
+            campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset)
+
+    def set_embedding_consent(self, actor, universe_id, enabled):
+        from .models import EmbeddingConsent, IndexJob
+        self._actor(actor, "write")
+        if type(enabled) is not bool:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            consent = session.get(EmbeddingConsent, universe_id)
+            if consent is None:
+                consent = EmbeddingConsent(universe_id=universe_id)
+            consent.external_allowed = enabled
+            from .models import utc_now
+            consent.updated_at = utc_now()
+            session.add(consent)
+            for job in session.exec(select(IndexJob).where(IndexJob.universe_id == universe_id, IndexJob.state == "error")):
+                job.state, job.error_code = "queued", None
+                session.add(job)
+            return {"universe_id": universe_id, "external_allowed": enabled}
+
+    def get_embedding_consent(self, actor, universe_id):
+        from .models import EmbeddingConsent
+        self._actor(actor, "read")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id)
+            consent = session.get(EmbeddingConsent, universe_id)
+            return {"universe_id": universe_id, "external_allowed": consent.external_allowed if consent else False}

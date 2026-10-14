@@ -9,11 +9,12 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from rpg_codex.config import Settings
 from .models import SchemaVersion, Entity, Relation
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
     3: ("codex_scenario_position",),
+    4: ("codex_document_segment", "codex_index_job", "codex_embedding_consent"),
 }
 
 
@@ -125,8 +126,26 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _expand_entity_types(connection)
                 SQLModel.metadata.tables["codex_scenario_position"].create(connection)
             else:
+                if version == 4:
+                    if connection.dialect.name == "postgresql":
+                        # Requires an operator-provisioned pgvector extension, never installs system packages.
+                        available = connection.exec_driver_sql("SELECT 1 FROM pg_extension WHERE extname='vector'").first()
+                        if available is None:
+                            raise ValueError("pgvector extension is required")
+                    else:
+                        connection.exec_driver_sql("CREATE VIRTUAL TABLE temp.codex_fts_probe USING fts5(body)")
+                        connection.exec_driver_sql("DROP TABLE temp.codex_fts_probe")
                 tables = [SQLModel.metadata.tables[name] for name in names]
                 SQLModel.metadata.create_all(connection, tables=tables)
             connection.execute(SchemaVersion.__table__.insert().values(version=version))
             existing.update(names)
+            if version == 4:
+                # Bootstrap current entities as jobs without reading prose outside the database.
+                from hashlib import sha256
+                from .models import IndexJob
+                rows = connection.exec_driver_sql("SELECT id, universe_id, revision FROM codex_entity").all()
+                for resource_id, universe_id, revision in rows:
+                    job_id = sha256(f"{resource_id}:{revision}".encode()).hexdigest()
+                    connection.execute(IndexJob.__table__.insert().values(id=job_id, resource_id=resource_id,
+                        universe_id=universe_id, revision=revision, operation="upsert", state="queued", attempts=0))
     return target_version

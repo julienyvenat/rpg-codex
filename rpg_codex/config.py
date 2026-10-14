@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
 from sqlalchemy.engine import make_url
@@ -13,6 +13,11 @@ class Settings:
 
     database_url: str | None = None
     rules_origin: str | None = None
+    embedding_provider: str = "disabled"
+    embedding_model: str = "dev-sha256-v1"
+    embedding_dimensions: int = 16
+    embedding_origin: str | None = None
+    embedding_api_key: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -32,6 +37,17 @@ class Settings:
             from rpg_codex.core.rules import RulesProvider
             RulesProvider(self.rules_origin, development=self.development)
 
+        if self.embedding_provider not in ("disabled", "deterministic", "http"):
+            raise ValueError("Invalid embedding provider")
+        if self.embedding_provider == "deterministic" and not self.development:
+            raise ValueError("Deterministic embeddings require development mode")
+        if not isinstance(self.embedding_model, str) or not 1 <= len(self.embedding_model) <= 100 or type(self.embedding_dimensions) is not int or not 2 <= self.embedding_dimensions <= 2048:
+            raise ValueError("Invalid embedding configuration")
+        if self.embedding_provider == "http":
+            from rpg_codex.core.embeddings import HttpEmbeddings
+            HttpEmbeddings(self.embedding_origin or "", model=self.embedding_model,
+                dimensions=self.embedding_dimensions, development=self.development)
+
     @classmethod
     def from_env(cls):
         mode = os.environ.get('CODEX_DEVELOPMENT', 'false')
@@ -42,4 +58,9 @@ class Settings:
                    os.environ.get('CODEX_JWT_ISSUER', 'https://hub.jdr.yvenat.eu'), Path(key) if key else None,
                    os.environ.get('CODEX_JWKS_URL', 'https://hub.jdr.yvenat.eu/.well-known/jwks.json'),
                    os.environ.get('CODEX_DATABASE_URL') or None,
-                   os.environ.get('CODEX_RULES_ORIGIN') or None)
+                   os.environ.get('CODEX_RULES_ORIGIN') or None,
+                   os.environ.get('CODEX_EMBEDDING_PROVIDER', 'disabled'),
+                   os.environ.get('CODEX_EMBEDDING_MODEL', 'dev-sha256-v1'),
+                   int(os.environ.get('CODEX_EMBEDDING_DIMENSIONS', '16')),
+                   os.environ.get('CODEX_EMBEDDING_ORIGIN') or None,
+                   os.environ.get('CODEX_EMBEDDING_API_KEY') or None)

@@ -70,8 +70,9 @@ def engine(request, tmp_path):
         admin = make_engine(Settings(database_url=url.render_as_string(hide_password=False)))
         schema = "codex_test_" + uuid4().hex
         with admin.begin() as connection:
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
             connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        url = url.update_query_dict({"options": f"-csearch_path={schema}"})
+        url = url.update_query_dict({"options": f"-csearch_path={schema},public"})
         engine = make_engine(Settings(database_url=url.render_as_string(hide_password=False)))
         try:
             yield engine
@@ -123,8 +124,8 @@ def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, 
     repo.create_entity(visible(universe="legacy"))
     with failure("schema_not_initialized"):
         AccessService(repo)
-    assert migrate(engine) == 3 and migrate(engine) == 3
-    assert current_version(engine) == 3
+    assert migrate(engine) == 4 and migrate(engine) == 4
+    assert current_version(engine) == 4
     membership = Membership()
     access = AccessService(Repository(engine), membership, RulesFixture())
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"

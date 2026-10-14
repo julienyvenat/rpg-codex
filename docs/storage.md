@@ -1,4 +1,4 @@
-# Stockage codex — socle tickets 02–05
+# Stockage codex — socle tickets 02–06
 
 Le stockage métier est interne : aucune nouvelle route ni outil n'expose les
 méthodes `raw_*` du repository. `AccessService` applique le contrôle d’accès
@@ -23,7 +23,7 @@ Créer le dossier cible avant la commande SQLite. Ne pas ajouter les URLs
 avec secrets dans les commandes enregistrées ; utiliser l'environnement
 privé en production. Le CLI ne restitue pas les erreurs fournisseur brutes.
 
-Les migrations versions 1–3 sont explicites, transactionnelles et idempotentes.
+Les migrations versions 1–4 sont explicites, transactionnelles et idempotentes.
 La liste des tables baseline 1 est figée ; la version 2 ajoute uniquement
 accords MJ/services, liens de campagne et révélations. Une migration depuis
 la version 1 conserve les univers, entités, relations et ids réservés.
@@ -31,6 +31,8 @@ La version 3 élargit réellement le CHECK des types, par ALTER TABLE en
 PostgreSQL et reconstruction transactionnelle entité/relations en SQLite
 (FK toujours actives). Elle conserve les révélations et ajoute les positions
 scénaristiques avec clés étrangères et unicité parent/type/position.
+La version 4 ajoute les segments/jobs et le consentement embeddings, avec
+bootstrap des jobs des entités existantes ([recherche](search.md)).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier

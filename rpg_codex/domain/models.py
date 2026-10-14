@@ -140,3 +140,63 @@ class ScenarioPosition(SQLModel, table=True):
     parent_id: str = Field(index=True, max_length=200)
     child_type: str
     position: int
+
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy.types import TypeDecorator
+
+
+class VectorValue(TypeDecorator):
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        return dialect.type_descriptor(Vector() if dialect.name == "postgresql" else JSON())
+
+    def process_result_value(self, value, dialect):
+        return [float(number) for number in value] if value is not None else None
+
+
+class DocumentSegment(SQLModel, table=True):
+    __tablename__ = "codex_document_segment"
+    __table_args__ = (CheckConstraint("revision >= 1"), CheckConstraint("embedding_dimension >= 0"),
+                      CheckConstraint("lang IN ('en','fr','und')"))
+    id: str = Field(primary_key=True, max_length=64)
+    universe_id: str = Field(foreign_key="codex_universe.id", index=True)
+    resource_id: str = Field(index=True, max_length=200)
+    field_path: str = Field(max_length=300)
+    lang: str
+    revision: int
+    body_text: str
+    embedding_model: str = Field(max_length=100)
+    embedding_dimension: int
+    embedding: list[float] | None = Field(default=None, sa_column=Column(VectorValue()))
+
+
+class IndexJob(SQLModel, table=True):
+    __tablename__ = "codex_index_job"
+    __table_args__ = (UniqueConstraint("resource_id", "revision"),
+                      CheckConstraint("operation IN ('upsert','delete')"),
+                      CheckConstraint("state IN ('queued','done','stale','error')"))
+    id: str = Field(primary_key=True, max_length=64)
+    universe_id: str = Field(foreign_key="codex_universe.id", index=True)
+    resource_id: str = Field(index=True, max_length=200)
+    revision: int
+    operation: str = "upsert"
+    state: str = "queued"
+    attempts: int = 0
+    error_code: str | None = None
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class EmbeddingConsent(SQLModel, table=True):
+    __tablename__ = "codex_embedding_consent"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    external_allowed: bool = False
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+DocumentSegment.__table__.append_constraint(
+    CheckConstraint("embedding IS NULL OR vector_dims(embedding) = embedding_dimension",
+                    name="codex_embedding_dimension_allowed").ddl_if(dialect="postgresql")
+)
