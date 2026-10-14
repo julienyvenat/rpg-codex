@@ -154,15 +154,24 @@ class SSOClient:
             db.execute('INSERT INTO sessions VALUES (?, ?, ?)', (digest(cookie), token, principal['exp']))
         return cookie
 
-    def principal(self, cookie):
+    def _session_token(self, cookie):
         if not cookie:
             raise HTTPException(401)
         with self.db() as db:
             row = db.execute('SELECT token, expires FROM sessions WHERE browser = ?', (digest(cookie),)).fetchone()
         if row is None or row[1] <= time():
             raise HTTPException(401)
+        return row[0]
+
+    def principal(self, cookie):
         try:
-            return self.identity.verify(row[0])
+            return self.identity.verify(self._session_token(cookie))
+        except Exception:
+            raise HTTPException(401) from None
+
+    def actor(self, cookie):
+        try:
+            return self.identity.actor(self._session_token(cookie))
         except Exception:
             raise HTTPException(401) from None
 

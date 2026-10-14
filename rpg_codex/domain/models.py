@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
@@ -78,3 +79,48 @@ class Relation(Versioned, table=True):
     kind: str
     visibility: str = "gm"
     field_visibility: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+
+
+class UniverseGMGrant(SQLModel, table=True):
+    __tablename__ = "codex_gm_grant"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    user_sub: str = Field(primary_key=True, max_length=200)
+    can_edit: bool = False
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class UniverseServiceGrant(SQLModel, table=True):
+    __tablename__ = "codex_service_grant"
+    id: str = Field(default_factory=lambda: "service-grant/" + str(uuid4()), unique=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    service_sub: str = Field(primary_key=True, max_length=200)
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    operations: list = Field(sa_column=Column(JSON, nullable=False))
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class CampaignUniverse(SQLModel, table=True):
+    __tablename__ = "codex_campaign_universe"
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class Revelation(SQLModel, table=True):
+    __tablename__ = "codex_revelation"
+    __table_args__ = (
+        ForeignKeyConstraint(["campaign_ref", "universe_id"],
+                             ["codex_campaign_universe.campaign_ref", "codex_campaign_universe.universe_id"]),
+        UniqueConstraint("campaign_ref", "universe_id", "resource_id", "scope", "field_path"),
+        CheckConstraint("scope IN ('presence','all_fields','field')"),
+        CheckConstraint("(scope = 'field' AND field_path <> '') OR (scope <> 'field' AND field_path = '')"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(index=True)
+    campaign_ref: str = Field(index=True, max_length=200)
+    resource_id: str = Field(index=True, max_length=200)
+    scope: str
+    # Normalized empty string for presence/global avoids NULL uniqueness ambiguity.
+    field_path: str = ""
+    revealed_by: str = Field(max_length=200)
+    revealed_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))

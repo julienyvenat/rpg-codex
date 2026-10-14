@@ -29,6 +29,10 @@ class IdentityVerifier:
                     url.hostname in ("localhost", "127.0.0.1", "::1"))):
             raise ValueError("Invalid JWKS URL")
 
+    def actor(self, token: str):
+        from .actor import _from_verified_claims
+        return _from_verified_claims(self.verify(token))
+
     def fetch(self):
         if self.settings.jwks_file:
             with self.settings.jwks_file.open("rb") as file:
@@ -90,3 +94,17 @@ def read_principal(principal: dict = Depends(authenticated_principal)) -> dict:
     except PermissionError:
         raise HTTPException(403) from None
     return principal
+
+
+def verified_actor(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
+    """Business facades receive a sealed actor, not a user-supplied claims dict."""
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if not authorization and hasattr(request.app.state, "sso"):
+        return request.app.state.sso.actor(request.cookies.get(request.app.state.sso.settings.cookie))
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
+    try:
+        return request.app.state.identity.actor(token)
+    except Exception:
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"}) from None

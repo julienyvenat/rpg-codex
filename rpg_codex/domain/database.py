@@ -8,7 +8,11 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from rpg_codex.config import Settings
 from .models import SchemaVersion
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+MIGRATION_TABLES = {
+    1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
+    2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
+}
 
 
 def make_engine(settings: Settings):
@@ -32,33 +36,39 @@ def make_engine(settings: Settings):
     return engine
 
 
+def _version(connection):
+    if not inspect(connection).has_table(SchemaVersion.__tablename__):
+        return 0
+    versions = sorted(connection.execute(select(SchemaVersion.version)).scalars().all())
+    if not versions or versions != list(range(1, max(versions) + 1)) or max(versions) > SCHEMA_VERSION:
+        raise ValueError("Unsupported codex schema version")
+    return max(versions)
+
+
 def current_version(engine) -> int:
     with engine.connect() as connection:
-        if not inspect(connection).has_table(SchemaVersion.__tablename__):
-            return 0
-        versions = connection.execute(select(SchemaVersion.version)).scalars().all()
-        if versions != [SCHEMA_VERSION]:
-            raise ValueError("Unsupported codex schema version")
-        return SCHEMA_VERSION
+        return _version(connection)
 
 
-def migrate(engine) -> int:
+def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
+    if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
+        raise ValueError("Unsupported target schema version")
     with engine.begin() as connection:
         if connection.dialect.name == "postgresql":
-            # Serialize explicit migration processes, without touching another service's tables.
             connection.exec_driver_sql("SELECT pg_advisory_xact_lock(72836102)")
-        has_version = inspect(connection).has_table(SchemaVersion.__tablename__)
-        if has_version:
-            versions = connection.execute(select(SchemaVersion.version)).scalars().all()
-            if versions != [SCHEMA_VERSION]:
-                raise ValueError("Unsupported codex schema version")
-            expected = {table.name for table in SQLModel.metadata.sorted_tables if table.name.startswith("codex_")}
-            if not expected.issubset(inspect(connection).get_table_names()):
-                raise ValueError("Incomplete codex schema")
-            return SCHEMA_VERSION
-        tables = [table for table in SQLModel.metadata.sorted_tables if table.name.startswith("codex_")]
-        if any(inspect(connection).has_table(table.name) for table in tables):
-            raise ValueError("Unversioned codex tables require manual repair")
-        SQLModel.metadata.create_all(connection, tables=tables)
-        connection.execute(SchemaVersion.__table__.insert().values(version=SCHEMA_VERSION))
-    return SCHEMA_VERSION
+        current = _version(connection)
+        if current > target_version:
+            raise ValueError("Schema downgrades are not supported")
+        existing = set(inspect(connection).get_table_names())
+        expected = {name for version in range(1, current + 1) for name in MIGRATION_TABLES[version]}
+        if not expected.issubset(existing):
+            raise ValueError("Incomplete codex schema")
+        for version in range(current + 1, target_version + 1):
+            names = MIGRATION_TABLES[version]
+            if any(name in existing for name in names):
+                raise ValueError("Unversioned codex tables require manual repair")
+            tables = [SQLModel.metadata.tables[name] for name in names]
+            SQLModel.metadata.create_all(connection, tables=tables)
+            connection.execute(SchemaVersion.__table__.insert().values(version=version))
+            existing.update(names)
+    return target_version

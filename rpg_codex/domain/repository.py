@@ -1,10 +1,11 @@
 """Internal transactional storage. Never expose raw reads through a facade.
 
-Ticket 03 supplies the role/campaign policy in front of these operations.
+AccessService supplies the role/campaign policy in front of these operations.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -22,16 +23,25 @@ class DomainError(Exception):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) != 1:
+        if current_version(engine) not in (1, 2):
             raise DomainError("schema_not_initialized")
         self.engine = engine
+        self._session = ContextVar(f"codex_session_{id(self)}", default=None)
 
     @contextmanager
     def transaction(self):
+        active = self._session.get()
+        if active is not None:
+            yield active
+            return
         try:
             with Session(self.engine, expire_on_commit=False) as session:
                 with session.begin():
-                    yield session
+                    token = self._session.set(session)
+                    try:
+                        yield session
+                    finally:
+                        self._session.reset(token)
         except IntegrityError:
             raise DomainError("conflict") from None
 

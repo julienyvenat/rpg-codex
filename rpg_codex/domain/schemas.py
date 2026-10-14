@@ -112,7 +112,7 @@ class EntityCreate(StrictModel):
         if not self.id.startswith(self.type + "/") or not self.universe_id.startswith("universe/"):
             raise ValueError("Id type mismatch")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
-        self.data = validated.model_dump(exclude_none=True)
+        self.data = {key: value for key, value in validated.model_dump().items() if value is not None}
         allowed = {"name", "body", "tags", "sources", "data"}
         allowed.update("data." + path for path in type(validated).model_fields)
         for path in self.field_visibility:

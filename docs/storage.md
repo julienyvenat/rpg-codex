@@ -1,8 +1,8 @@
-# Stockage codex — socle ticket 02
+# Stockage codex — socle tickets 02–03
 
 Le stockage métier est interne : aucune nouvelle route ni outil n'expose les
-méthodes `raw_*` du repository. Le ticket 03 ajoutera le contrôle d'accès
-commun avant livraison des façades métier. Le socle SSO/JWT existant reste
+méthodes `raw_*` du repository. `AccessService` applique le contrôle d’accès
+commun et produit les projections autorisées avant livraison des façades métier. Le socle SSO/JWT existant reste
 indépendant de ces tables.
 
 Production : `CODEX_DATABASE_URL=postgresql+psycopg://…`, tables préfixées
@@ -23,7 +23,10 @@ Créer le dossier cible avant la commande SQLite. Ne pas ajouter les URLs
 avec secrets dans les commandes enregistrées ; utiliser l'environnement
 privé en production. Le CLI ne restitue pas les erreurs fournisseur brutes.
 
-La migration baseline version 1 est explicite, transactionnelle et idempotente.
+Les migrations versions 1–2 sont explicites, transactionnelles et idempotentes.
+La liste des tables baseline 1 est figée ; la version 2 ajoute uniquement
+accords MJ/services, liens de campagne et révélations. Une migration depuis
+la version 1 conserve les univers, entités, relations et ids réservés.
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier
@@ -39,10 +42,13 @@ transactions avec BEGIN IMMEDIATE. Les ids supprimés restent réservés.
 
 Le socle 02 valide les données narratives location/npc/faction/item/lore.
 Les statistiques rules et les scénarios restent aux tickets 04–05 ; les
-accords/révélations et la politique d'accès au ticket 03. Aucune autorisation
+accords/révélations et la politique d’accès sont livrés au ticket 03. Aucune autorisation
 n'est déduite de ces méthodes de stockage internes.
 
 Validation : persistence SQLite après recréation du moteur, rollback,
 révisions, identifiants réservés, contraintes de graphe et compilation DDL
-PostgreSQL. Aucune instance PostgreSQL locale n'est disponible ; l'exécution
-réelle PostgreSQL reste à valider lors de l'intégration plateforme.
+PostgreSQL. La suite d’accès/migration est aussi exécutée sur PostgreSQL 14
+réel temporaire, dans des schémas isolés de la base de test. Pour relancer
+ces cas, définir `CODEX_TEST_POSTGRES_URL=postgresql+psycopg://…` avant pytest ;
+sans cette variable les mêmes cas utilisent le repli SQLite. Le test supprime
+seulement les schémas temporaires qu’il crée, pas les données existantes.

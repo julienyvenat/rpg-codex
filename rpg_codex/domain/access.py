@@ -1,0 +1,518 @@
+"""Single policy and projection layer used by REST, MCP, UI and indexing."""
+from __future__ import annotations
+
+import re
+from copy import deepcopy
+from uuid import uuid4
+
+from sqlmodel import select
+
+from rpg_codex.core.actor import VerifiedActor
+from rpg_codex.core.identity import InvalidIdentity, SERVICE_NAMES
+from rpg_codex.core.membership import UnavailableMembership
+from .database import current_version
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant
+from .repository import DomainError, Repository
+from .schemas import EntityCreate, EntityPatch, RelationCreate, RelationPatch, SLUG, UniverseCreate, UniversePatch
+
+
+class AccessService:
+    def __init__(self, repository: Repository, membership=None):
+        if current_version(repository.engine) != 2:
+            raise DomainError("schema_not_initialized")
+        self.repository = repository
+        self.membership = membership or UnavailableMembership()
+
+    @staticmethod
+    def _actor(actor, operation):
+        if type(actor) is not VerifiedActor:
+            raise DomainError("unauthorized")
+        try:
+            actor.require("codex:" + operation)
+        except (InvalidIdentity, AttributeError):
+            raise DomainError("unauthorized") from None
+        except PermissionError:
+            raise DomainError("forbidden") from None
+
+    @staticmethod
+    def _campaign(campaign_ref):
+        if not isinstance(campaign_ref, str) or not re.fullmatch("campaign/" + SLUG, campaign_ref):
+            raise DomainError("validation_error")
+
+    def _current(self, actor, campaign_ref=None, *, role=None):
+        try:
+            result = self.membership.check(actor.sub, campaign_ref)
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if (not isinstance(result, dict) or result.get("subject") != actor.sub
+                or result.get("campaign_ref") != (campaign_ref or "") or type(result.get("active")) is not bool
+                or result.get("role") not in (None, "gm", "player")):
+            raise DomainError("service_unavailable")
+        if not result["active"] or role is not None and result["role"] != role:
+            raise DomainError("forbidden")
+
+    def _context(self, session, actor, universe_id, campaign_ref, operation):
+        self._actor(actor, operation)
+        universe = self.repository._universe(session, universe_id)
+        if campaign_ref is not None:
+            self._campaign(campaign_ref)
+            if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
+                raise DomainError("not_found")
+        owner = actor.token_use == "user" and actor.sub == universe.owner_sub
+        if owner:
+            if operation != "read":
+                self._current(actor, campaign_ref, role="gm" if campaign_ref else None)
+            return universe, "full"
+        if campaign_ref is None or actor.campaigns.get(campaign_ref) not in ("gm", "player"):
+            raise DomainError("not_found")
+        if actor.token_use == "service":
+            grant = session.get(UniverseServiceGrant, (universe_id, actor.sub, campaign_ref))
+            if grant is None or operation not in grant.operations or actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("not_found")
+            self._current(actor, campaign_ref, role="gm")
+            return universe, "full"
+        grant = session.get(UniverseGMGrant, (universe_id, actor.sub))
+        if actor.campaigns.get(campaign_ref) == "gm" and grant is not None:
+            if operation != "read" and not grant.can_edit:
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            return universe, "full"
+        if operation != "read":
+            raise DomainError("forbidden")
+        return universe, "player"
+
+    def _owner(self, session, actor, universe_id, *, write=False):
+        self._actor(actor, "write" if write else "read")
+        universe = self.repository._universe(session, universe_id)
+        if actor.token_use != "user" or actor.sub != universe.owner_sub:
+            raise DomainError("not_found")
+        if write:
+            self._current(actor)
+        return universe
+
+    @staticmethod
+    def _lang(lang):
+        if lang not in ("en", "fr"):
+            raise DomainError("validation_error")
+
+    @staticmethod
+    def _page(values, limit, offset, lang):
+        if type(limit) is not int or not 1 <= limit <= 200 or type(offset) is not int or offset < 0:
+            raise DomainError("validation_error")
+        return {"items": values[offset:offset + limit], "total": len(values), "limit": limit, "offset": offset, "lang": lang}
+
+    @staticmethod
+    def _visible_path(resource, path):
+        pieces = path.split(".")
+        return all(resource.field_visibility.get(".".join(pieces[:index]), "gm") == "players"
+                   for index in range(1, len(pieces) + 1))
+
+    def _revealed(self, session, universe_id, campaign_ref, resource):
+        if resource.visibility != "players":
+            return None
+        revelations = list(session.exec(select(Revelation).where(
+            Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref,
+            Revelation.resource_id == resource.id)))
+        if not any(value.scope == "presence" for value in revelations):
+            return None
+        return revelations
+
+    @staticmethod
+    def _covered(path, revelations):
+        return any(value.scope == "all_fields" or value.scope == "field" and
+                   (path == value.field_path or path.startswith(value.field_path + "."))
+                   for value in revelations)
+
+    def _fields(self, resource, revelations):
+        values = resource.model_dump()
+        fields = {}
+        visible_paths = set()
+        for field in ("name", "body", "tags", "source_id", "target_id", "kind"):
+            if field in values and self._visible_path(resource, field) and self._covered(field, revelations):
+                fields[field] = deepcopy(values[field])
+                visible_paths.add(field)
+        if "data" in values and self._visible_path(resource, "data"):
+            data = {}
+            for field, value in values["data"].items():
+                path = "data." + field
+                if self._visible_path(resource, path) and self._covered(path, revelations):
+                    data[field] = deepcopy(value)
+                    visible_paths.add(path)
+            if data:
+                fields["data"] = data
+                visible_paths.add("data")
+        # Licensed provenance is derived from the visible content, not copied wholesale.
+        sources = []
+        for source in values.get("sources", []):
+            path = source.get("field_path")
+            if path is None and visible_paths.intersection({"name", "body", "data"}) or path in visible_paths:
+                sources.append(deepcopy(source))
+        if sources:
+            fields["sources"] = sources
+        return fields
+
+    @staticmethod
+    def _localize(value, lang):
+        if isinstance(value, dict):
+            if set(value) == {"en", "fr"}:
+                if value[lang] is not None:
+                    return {"text": value[lang], "content_lang": lang}
+                if lang == "fr" and value["en"] is not None:
+                    return {"text": value["en"], "content_lang": "en"}
+                return {"text": None, "content_lang": lang}
+            # Legal text is never translated or rewritten.
+            return {key: deepcopy(item) if key == "sources" else AccessService._localize(item, lang)
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [AccessService._localize(item, lang) for item in value]
+        return value
+
+    def _project_entity(self, session, resource, mode, campaign_ref, lang, bilingual=False):
+        if mode == "full":
+            fields = {key: deepcopy(getattr(resource, key)) for key in
+                      ("id", "universe_id", "type", "name", "body", "visibility", "field_visibility", "data",
+                       "tags", "sources", "revision", "created_at", "updated_at")}
+        else:
+            revelations = self._revealed(session, resource.universe_id, campaign_ref, resource)
+            if revelations is None:
+                return None
+            fields = {"id": resource.id, "type": resource.type, **self._fields(resource, revelations)}
+        if bilingual and mode != "full":
+            raise DomainError("forbidden")
+        return {**(fields if bilingual else self._localize(fields, lang)), "lang": lang}
+
+    def _project_relation(self, session, resource, mode, campaign_ref, lang):
+        if mode == "full":
+            return {**resource.model_dump(), "lang": lang}
+        revelations = self._revealed(session, resource.universe_id, campaign_ref, resource)
+        if revelations is None:
+            return None
+        for target in (resource.source_id, resource.target_id):
+            entity = session.get(Entity, target)
+            if entity is None or self._revealed(session, resource.universe_id, campaign_ref, entity) is None:
+                return None
+        return {"id": resource.id, "type": "relation", **self._fields(resource, revelations), "lang": lang}
+
+    @staticmethod
+    def _delete_revelation(session, value):
+        reserved = session.get(ReservedId, value.id)
+        if reserved is not None:
+            reserved.deleted = True
+        session.delete(value)
+
+    def create_universe(self, actor, value: UniverseCreate):
+        self._actor(actor, "write")
+        if actor.token_use != "user" or value.owner_sub != actor.sub:
+            raise DomainError("forbidden")
+        self._current(actor)
+        return self.repository.create_universe(value).model_dump()
+
+    def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            resource, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            values = resource.model_dump() if mode == "full" else {
+                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id}
+            return {**self._localize(values, lang), "lang": lang}
+
+    def list_universes(self, actor, *, campaign_ref=None, lang="en", limit=50, offset=0):
+        self._actor(actor, "read")
+        self._actor(actor, "read")
+        self._lang(lang)
+        values = []
+        with self.repository.transaction() as session:
+            for universe in session.exec(select(Universe).order_by(Universe.id)):
+                try:
+                    _, mode = self._context(session, actor, universe.id, campaign_ref, "read")
+                except DomainError as error:
+                    if error.code in ("not_found", "forbidden"):
+                        continue
+                    raise
+                fields = universe.model_dump() if mode == "full" else {
+                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id}
+                values.append({**self._localize(fields, lang), "lang": lang})
+        return self._page(values, limit, offset, lang)
+
+    def update_universe(self, actor, universe_id, patch: UniversePatch, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            return self.repository.update_universe(universe_id, patch).model_dump()
+
+    def create_entity(self, actor, value: EntityCreate, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, value.universe_id, campaign_ref, "write")
+            return self.repository.create_entity(value).model_dump()
+
+    def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            return self.repository.update_entity(universe_id, entity_id, patch).model_dump()
+
+    def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            resource = self.repository._resource(session, Entity, universe_id, entity_id)
+            if session.exec(select(Relation).where((Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
+                raise DomainError("conflict")
+            for revelation in session.exec(select(Revelation).where(Revelation.resource_id == resource.id)):
+                self._delete_revelation(session, revelation)
+            self.repository.delete_entity(universe_id, entity_id, expected_revision)
+
+    def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            resource = self.repository._resource(session, Entity, universe_id, entity_id)
+            projection = self._project_entity(session, resource, mode, campaign_ref, lang, bilingual)
+            if projection is None:
+                raise DomainError("not_found")
+            return projection
+
+    def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0):
+        self._actor(actor, "read")
+        self._lang(lang)
+        if types is not None and (not isinstance(types, list) or any(value not in ("location", "npc", "faction", "item", "lore") for value in types)):
+            raise DomainError("validation_error")
+        if tags is not None and (not isinstance(tags, list) or any(not isinstance(value, str) for value in tags)):
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            values = []
+            for resource in session.exec(select(Entity).where(Entity.universe_id == universe_id).order_by(Entity.id)):
+                if types and resource.type not in types:
+                    continue
+                projection = self._project_entity(session, resource, mode, campaign_ref, lang)
+                if projection is not None and (not tags or all(tag in projection.get("tags", []) for tag in tags)):
+                    values.append(projection)
+            return self._page(values, limit, offset, lang)
+
+    def create_relation(self, actor, value: RelationCreate, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, value.universe_id, campaign_ref, "write")
+            return self.repository.create_relation(value).model_dump()
+
+    def update_relation(self, actor, universe_id, relation_id, patch: RelationPatch, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+
+    def delete_relation(self, actor, universe_id, relation_id, expected_revision, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            self.repository._resource(session, Relation, universe_id, relation_id)
+            for revelation in session.exec(select(Revelation).where(Revelation.resource_id == relation_id)):
+                self._delete_revelation(session, revelation)
+            self.repository.delete_relation(universe_id, relation_id, expected_revision)
+
+    def get_relation(self, actor, universe_id, relation_id, *, campaign_ref=None, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            resource = self.repository._resource(session, Relation, universe_id, relation_id)
+            projection = self._project_relation(session, resource, mode, campaign_ref, lang)
+            if projection is None:
+                raise DomainError("not_found")
+            return projection
+
+    def list_relations(self, actor, universe_id, *, campaign_ref=None, lang="en", limit=50, offset=0):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            values = [projection for resource in session.exec(select(Relation).where(
+                Relation.universe_id == universe_id).order_by(Relation.id))
+                if (projection := self._project_relation(session, resource, mode, campaign_ref, lang)) is not None]
+            return self._page(values, limit, offset, lang)
+
+    def grant_gm(self, actor, universe_id, user_sub, *, can_edit=False):
+        self._actor(actor, "write")
+        if not isinstance(user_sub, str) or not re.fullmatch("user/" + SLUG, user_sub) or type(can_edit) is not bool:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            value = session.get(UniverseGMGrant, (universe_id, user_sub))
+            if value is None:
+                value = UniverseGMGrant(universe_id=universe_id, user_sub=user_sub, can_edit=can_edit)
+            value.can_edit = can_edit
+            session.add(value)
+            return value.model_dump()
+
+    def revoke_gm(self, actor, universe_id, user_sub):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            value = session.get(UniverseGMGrant, (universe_id, user_sub))
+            if value is None:
+                raise DomainError("not_found")
+            session.delete(value)
+
+    def list_gm_grants(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id)
+            values = [value.model_dump() for value in session.exec(select(UniverseGMGrant).where(
+                UniverseGMGrant.universe_id == universe_id).order_by(UniverseGMGrant.user_sub))]
+            return self._page(values, limit, offset, lang)
+
+    def link_campaign(self, actor, universe_id, campaign_ref):
+        self._actor(actor, "write")
+        self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            if actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            value = session.get(CampaignUniverse, (campaign_ref, universe_id))
+            if value is None:
+                value = CampaignUniverse(campaign_ref=campaign_ref, universe_id=universe_id)
+                session.add(value)
+            return value.model_dump()
+
+    def unlink_campaign(self, actor, universe_id, campaign_ref):
+        self._actor(actor, "write")
+        self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            value = session.get(CampaignUniverse, (campaign_ref, universe_id))
+            if value is None:
+                raise DomainError("not_found")
+            if actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            for revelation in session.exec(select(Revelation).where(
+                    Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref)):
+                self._delete_revelation(session, revelation)
+            for grant in session.exec(select(UniverseServiceGrant).where(
+                    UniverseServiceGrant.universe_id == universe_id, UniverseServiceGrant.campaign_ref == campaign_ref)):
+                session.get(ReservedId, grant.id).deleted = True
+                session.delete(grant)
+            session.flush()
+            session.delete(value)
+
+    def list_campaigns(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id)
+            values = [value.model_dump() for value in session.exec(select(CampaignUniverse).where(
+                CampaignUniverse.universe_id == universe_id).order_by(CampaignUniverse.campaign_ref))]
+            return self._page(values, limit, offset, lang)
+
+    def grant_service(self, actor, universe_id, service_sub, campaign_ref, operations):
+        self._actor(actor, "write")
+        self._campaign(campaign_ref)
+        if (service_sub not in {"service/" + value for value in SERVICE_NAMES}
+                or not isinstance(operations, list) or not operations
+                or any(not isinstance(value, str) or value not in ("read", "write", "reveal") for value in operations)
+                or len(set(operations)) != len(operations)):
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
+                raise DomainError("not_found")
+            if actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            value = session.get(UniverseServiceGrant, (universe_id, service_sub, campaign_ref))
+            if value is None:
+                value = UniverseServiceGrant(universe_id=universe_id, service_sub=service_sub,
+                                             campaign_ref=campaign_ref, operations=operations)
+                self.repository._reserve(session, value.id)
+            value.operations = sorted(operations)
+            session.add(value)
+            return value.model_dump()
+
+    def revoke_service(self, actor, universe_id, service_sub, campaign_ref):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id, write=True)
+            value = session.get(UniverseServiceGrant, (universe_id, service_sub, campaign_ref))
+            if value is None:
+                raise DomainError("not_found")
+            session.get(ReservedId, value.id).deleted = True
+            session.delete(value)
+
+    def list_service_grants(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            self._owner(session, actor, universe_id)
+            values = [value.model_dump() for value in session.exec(select(UniverseServiceGrant).where(
+                UniverseServiceGrant.universe_id == universe_id).order_by(UniverseServiceGrant.service_sub,
+                                                                        UniverseServiceGrant.campaign_ref))]
+            return self._page(values, limit, offset, lang)
+
+    def reveal(self, actor, universe_id, resource_id, campaign_ref, *, scope, field_path=None):
+        self._actor(actor, "reveal")
+        self._campaign(campaign_ref)
+        if scope not in ("presence", "all_fields", "field") or (scope == "field") != (isinstance(field_path, str) and bool(field_path)):
+            raise DomainError("validation_error")
+        if scope != "field" and field_path is not None:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "reveal")
+            if actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            model = Relation if resource_id.startswith("relation/") else Entity
+            resource = self.repository._resource(session, model, universe_id, resource_id)
+            if resource.visibility != "players":
+                raise DomainError("validation_error")
+            if scope == "field" and not self._visible_path(resource, field_path):
+                raise DomainError("validation_error")
+            for revelation_scope, path in ({("presence", ""), (scope, field_path or "")}):
+                value = session.exec(select(Revelation).where(
+                    Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref,
+                    Revelation.resource_id == resource_id, Revelation.scope == revelation_scope,
+                    Revelation.field_path == path)).first()
+                if value is None:
+                    value = Revelation(id="revelation/" + str(uuid4()), universe_id=universe_id,
+                                       campaign_ref=campaign_ref, resource_id=resource_id, scope=revelation_scope,
+                                       field_path=path, revealed_by=actor.sub)
+                    self.repository._reserve(session, value.id)
+                    session.add(value)
+                if revelation_scope == scope:
+                    result = value
+            return {**result.model_dump(), "field_path": result.field_path or None}
+
+    def revoke_revelation(self, actor, universe_id, revelation_id, *, campaign_ref):
+        self._actor(actor, "reveal")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "reveal")
+            if actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            resource = session.get(Revelation, revelation_id)
+            if resource is None or resource.universe_id != universe_id or resource.campaign_ref != campaign_ref:
+                raise DomainError("not_found")
+            if resource.scope == "presence":
+                for value in session.exec(select(Revelation).where(
+                    Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref,
+                    Revelation.resource_id == resource.resource_id)):
+                    self._delete_revelation(session, value)
+            else:
+                self._delete_revelation(session, resource)
+
+    def list_revelations(self, actor, universe_id, *, campaign_ref, limit=50, offset=0, lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if mode != "full" or actor.campaigns.get(campaign_ref) != "gm":
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            values = [{**value.model_dump(), "field_path": value.field_path or None}
+                      for value in session.exec(select(Revelation).where(
+                          Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref).order_by(Revelation.id))]
+            return self._page(values, limit, offset, lang)
