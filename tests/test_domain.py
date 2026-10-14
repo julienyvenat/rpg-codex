@@ -49,7 +49,7 @@ def test_schema_migrations_and_restart(tmp_path):
     assert current_version(engine) == 0
     with fails("schema_not_initialized"):
         Repository(engine)
-    assert migrate(engine) == migrate(engine) == 2
+    assert migrate(engine) == migrate(engine) == 3
     assert all(name.startswith("codex_") for name in inspect(engine).get_table_names())
     repo = Repository(engine)
     repo.create_universe(universe("coast"))
@@ -64,7 +64,7 @@ def test_schema_migrations_and_restart(tmp_path):
     assert stored.revision == 1 and stored.visibility == "gm"
     assert restarted.raw_get_universe("universe/coast").edition_id == "dnd5e-srd-5.2.1"
     with restarted_engine.begin() as connection:
-        connection.execute(text("UPDATE codex_schema_version SET version=999 WHERE version=2"))
+        connection.execute(text("UPDATE codex_schema_version SET version=999 WHERE version=3"))
     with pytest.raises(ValueError, match="Unsupported"):
         migrate(restarted_engine)
     restarted_engine.dispose()
@@ -84,9 +84,9 @@ def test_configuration_and_explicit_cli_migration(tmp_path, monkeypatch, capsys)
     assert main(["db-status"]) == 0
     assert "version: 0" in capsys.readouterr().out
     assert main(["migrate"]) == 0
-    assert "version: 2" in capsys.readouterr().out
+    assert "version: 3" in capsys.readouterr().out
     assert main(["db-status"]) == 0
-    assert "version: 2" in capsys.readouterr().out
+    assert "version: 3" in capsys.readouterr().out
     monkeypatch.setenv("CODEX_DATABASE_URL", "postgresql+psycopg://user:secret@127.0.0.1:1/db?connect_timeout=1")
     with pytest.raises(SystemExit) as error:
         main(["db-status"])

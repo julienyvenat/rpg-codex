@@ -1,17 +1,19 @@
 """Explicit baseline migration. Startup never creates or migrates business tables."""
 from __future__ import annotations
 
-from sqlalchemy import event, inspect
+from sqlalchemy import CheckConstraint, MetaData, event, inspect, text
+from sqlalchemy.schema import CreateTable
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine, Session, select
 
 from rpg_codex.config import Settings
-from .models import SchemaVersion
+from .models import SchemaVersion, Entity, Relation
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
+    3: ("codex_scenario_position",),
 }
 
 
@@ -50,6 +52,56 @@ def current_version(engine) -> int:
         return _version(connection)
 
 
+BASE_ENTITY_TYPES = "type IN ('location','npc','faction','item','lore')"
+
+
+def _baseline_tables():
+    # Freeze baseline type constraint even when the current model supports more types.
+    metadata = MetaData()
+    for name in MIGRATION_TABLES[1]:
+        SQLModel.metadata.tables[name].to_metadata(metadata)
+    entity = metadata.tables["codex_entity"]
+    for constraint in list(entity.constraints):
+        if isinstance(constraint, CheckConstraint) and "type" in str(constraint.sqltext):
+            entity.constraints.remove(constraint)
+    entity.append_constraint(CheckConstraint(BASE_ENTITY_TYPES))
+    return metadata
+
+
+def _expand_entity_types(connection):
+    if connection.dialect.name == "postgresql":
+        constraints = inspect(connection).get_check_constraints("codex_entity")
+        matches = [value for value in constraints if "type" in value["sqltext"] and "location" in value["sqltext"]]
+        if len(matches) != 1:
+            raise ValueError("Unexpected entity type constraint")
+        quote = connection.dialect.identifier_preparer.quote
+        connection.exec_driver_sql("ALTER TABLE codex_entity DROP CONSTRAINT " + quote(matches[0]["name"]))
+        constraint = next(value for value in Entity.__table__.constraints
+                          if isinstance(value, CheckConstraint) and value.name == "codex_entity_type_allowed")
+        connection.exec_driver_sql("ALTER TABLE codex_entity ADD CONSTRAINT codex_entity_type_allowed CHECK (" + str(constraint.sqltext) + ")")
+    else:
+        # SQLite cannot ALTER a CHECK. Preserve inbound relation FKs by rebuilding
+        # child/parent tables inside one transaction, with FK enforcement kept on.
+        connection.exec_driver_sql("CREATE TEMP TABLE _codex_relation_backup AS SELECT * FROM codex_relation")
+        Relation.__table__.drop(connection)
+        metadata = MetaData()
+        SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
+        temporary = Entity.__table__.to_metadata(metadata, name="_codex_entity_v3")
+        connection.execute(CreateTable(temporary))
+        columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in Entity.__table__.columns)
+        connection.exec_driver_sql(f"INSERT INTO _codex_entity_v3 ({columns}) SELECT {columns} FROM codex_entity")
+        Entity.__table__.drop(connection)
+        connection.exec_driver_sql("ALTER TABLE _codex_entity_v3 RENAME TO codex_entity")
+        for index in Entity.__table__.indexes:
+            index.create(connection)
+        Relation.__table__.create(connection)
+        columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in Relation.__table__.columns)
+        connection.exec_driver_sql(f"INSERT INTO codex_relation ({columns}) SELECT {columns} FROM _codex_relation_backup")
+        connection.exec_driver_sql("DROP TABLE _codex_relation_backup")
+        if connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+            raise ValueError("Invalid references after migration")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -67,8 +119,14 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
             names = MIGRATION_TABLES[version]
             if any(name in existing for name in names):
                 raise ValueError("Unversioned codex tables require manual repair")
-            tables = [SQLModel.metadata.tables[name] for name in names]
-            SQLModel.metadata.create_all(connection, tables=tables)
+            if version == 1:
+                _baseline_tables().create_all(connection)
+            elif version == 3:
+                _expand_entity_types(connection)
+                SQLModel.metadata.tables["codex_scenario_position"].create(connection)
+            else:
+                tables = [SQLModel.metadata.tables[name] for name in names]
+                SQLModel.metadata.create_all(connection, tables=tables)
             connection.execute(SchemaVersion.__table__.insert().values(version=version))
             existing.update(names)
     return target_version

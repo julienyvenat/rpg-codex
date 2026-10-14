@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args, get_origin
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -9,7 +9,7 @@ LocalId = Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_leng
 UserSub = Annotated[str, StringConstraints(pattern=rf"^user/{SLUG}$", max_length=200)]
 EditionId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[_.-][a-z0-9]+)*$", max_length=100)]
 Visibility = Literal["gm", "players"]
-EntityType = Literal["location", "npc", "faction", "item", "lore"]
+EntityType = Literal["location", "npc", "faction", "item", "lore", "scenario", "act", "scene", "encounter", "clue"]
 RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_with", "opposed_to", "related_to"]
 
 
@@ -68,10 +68,94 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
+class ScenarioData(StrictModel):
+    summary: Localized | None = None
+    objectives: list[Localized] = Field(default_factory=list)
+    premise: Localized | None = None
+    starting_conditions: list[Localized] = Field(default_factory=list)
+    conclusions: list[Localized] = Field(default_factory=list)
+
+
+class ActData(StrictModel):
+    scenario_id: LocalId
+    position: int = Field(ge=0)
+    objective: Localized | None = None
+
+
+class Outcome(StrictModel):
+    id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+    text: Localized
+    next_scene_id: LocalId | None = None
+
+
+class SceneData(StrictModel):
+    act_id: LocalId
+    position: int = Field(ge=0)
+    objective: Localized | None = None
+    location_id: LocalId | None = None
+    npc_ids: list[LocalId] = Field(default_factory=list)
+    issues: list[Outcome] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_references(self):
+        if len(set(self.npc_ids)) != len(self.npc_ids) or len({issue.id for issue in self.issues}) != len(self.issues):
+            raise ValueError("Duplicate NPC or outcome id")
+        return self
+
+
+class MonsterReference(StrictModel):
+    ref: Annotated[str, StringConstraints(pattern=rf"^rules:monster/{SLUG}$", max_length=250)]
+    edition_id: EditionId
+
+
+class EncounterCreature(StrictModel):
+    rules_ref: MonsterReference
+    count: int = Field(ge=1, le=200)
+    npc_id: LocalId | None = None
+
+
+class EncounterData(StrictModel):
+    scene_id: LocalId
+    position: int = Field(ge=0)
+    creatures: list[EncounterCreature] = Field(min_length=1)
+    context: Localized | None = None
+
+
+class ClueData(StrictModel):
+    scene_id: LocalId
+    position: int = Field(ge=0)
+    text: Localized
+    discovery: Localized | None = None
+    target_entity_ids: list[LocalId] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_targets(self):
+        if len(set(self.target_entity_ids)) != len(self.target_entity_ids):
+            raise ValueError("Duplicate clue target")
+        return self
+
+
 DATA_SCHEMAS = {
     "location": LocationData, "npc": NPCData, "faction": FactionData,
-    "item": ItemData, "lore": LoreData,
+    "item": ItemData, "lore": LoreData, "scenario": ScenarioData, "act": ActData,
+    "scene": SceneData, "encounter": EncounterData, "clue": ClueData,
 }
+
+
+def schema_paths(schema, prefix):
+    """Canonical paths shared by all list entries; localized text is atomic."""
+    result = set()
+    for name, field in schema.model_fields.items():
+        path = prefix + "." + name
+        result.add(path)
+        pending = [field.annotation]
+        while pending:
+            annotation = pending.pop()
+            if isinstance(annotation, type) and issubclass(annotation, BaseModel) and annotation is not Localized:
+                result.update(schema_paths(annotation, path))
+            else:
+                pending.extend(get_args(annotation))
+    return result
 
 
 class UniverseCreate(StrictModel):
@@ -114,7 +198,7 @@ class EntityCreate(StrictModel):
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
         self.data = {key: value for key, value in validated.model_dump().items() if value is not None}
         allowed = {"name", "body", "tags", "sources", "data"}
-        allowed.update("data." + path for path in type(validated).model_fields)
+        allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:
             if path not in allowed:
                 raise ValueError("Unknown visibility field")
@@ -163,3 +247,21 @@ class RelationPatch(StrictModel):
     kind: RelationKind | None = None
     visibility: Visibility | None = None
     field_visibility: dict[str, Visibility] | None = None
+
+
+class ReorderEntry(StrictModel):
+    id: LocalId
+    position: int = Field(ge=0)
+    expected_revision: int = Field(ge=1)
+
+
+class ReorderRequest(StrictModel):
+    parent_id: LocalId
+    child_type: Literal["act", "scene", "encounter", "clue"]
+    items: list[ReorderEntry]
+
+    @model_validator(mode="after")
+    def unique_items(self):
+        if len({item.id for item in self.items}) != len(self.items) or len({item.position for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate reorder id or position")
+        return self

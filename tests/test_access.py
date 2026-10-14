@@ -122,8 +122,8 @@ def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, 
     repo.create_entity(visible(universe="legacy"))
     with failure("schema_not_initialized"):
         AccessService(repo)
-    assert migrate(engine) == 2 and migrate(engine) == 2
-    assert current_version(engine) == 2
+    assert migrate(engine) == 3 and migrate(engine) == 3
+    assert current_version(engine) == 3
     membership = Membership()
     access = AccessService(Repository(engine), membership)
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"

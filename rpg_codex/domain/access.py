@@ -12,13 +12,13 @@ from rpg_codex.core.identity import InvalidIdentity, SERVICE_NAMES
 from rpg_codex.core.membership import UnavailableMembership
 from .database import current_version
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant
-from .repository import DomainError, Repository
-from .schemas import EntityCreate, EntityPatch, RelationCreate, RelationPatch, SLUG, UniverseCreate, UniversePatch
+from .repository import DomainError, PARENTS, Repository
+from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, SLUG, UniverseCreate, UniversePatch
 
 
 class AccessService:
     def __init__(self, repository: Repository, membership=None):
-        if current_version(repository.engine) != 2:
+        if current_version(repository.engine) not in (2, 3):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -123,7 +123,7 @@ class AccessService:
                    (path == value.field_path or path.startswith(value.field_path + "."))
                    for value in revelations)
 
-    def _fields(self, resource, revelations):
+    def _fields(self, session, resource, revelations, campaign_ref):
         values = resource.model_dump()
         fields = {}
         visible_paths = set()
@@ -131,16 +131,51 @@ class AccessService:
             if field in values and self._visible_path(resource, field) and self._covered(field, revelations):
                 fields[field] = deepcopy(values[field])
                 visible_paths.add(field)
-        if "data" in values and self._visible_path(resource, "data"):
-            data = {}
-            for field, value in values["data"].items():
-                path = "data." + field
-                if self._visible_path(resource, path) and self._covered(path, revelations):
-                    data[field] = deepcopy(value)
+        if "data" in values:
+            hidden = object()
+
+            def reference_visible(resource_id):
+                target = session.get(Entity, resource_id)
+                return target is not None and target.universe_id == resource.universe_id and self._revealed(
+                    session, resource.universe_id, campaign_ref, target) is not None
+
+            single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id"}
+            multiple_refs = {"npc_ids", "target_entity_ids"}
+
+            def project(value, path):
+                if not self._visible_path(resource, path) or not self._covered(path, revelations):
+                    return hidden
+                key = path.rsplit(".", 1)[-1]
+                if key in single_refs and value is not None and not reference_visible(value):
+                    return hidden
+                if key in multiple_refs:
+                    result = [value_id for value_id in value if reference_visible(value_id)]
+                elif isinstance(value, dict) and set(value) != {"en", "fr"}:
+                    # A concealed named creature must not disclose its count or base stat block.
+                    if value.get("npc_id") and not reference_visible(value["npc_id"]):
+                        return hidden
+                    result = {}
+                    for child_key, child_value in value.items():
+                        projected = project(child_value, path + "." + child_key)
+                        if projected is not hidden:
+                            result[child_key] = projected
+                    if not result:
+                        return hidden
+                elif isinstance(value, list):
+                    result = []
+                    for child_value in value:
+                        projected = project(child_value, path)
+                        if projected is not hidden:
+                            result.append(projected)
+                else:
+                    result = deepcopy(value)
+                if result not in (None, [], {}):
                     visible_paths.add(path)
-            if data:
+                return result
+
+            data = project(values["data"], "data")
+            if data is not hidden:
                 fields["data"] = data
-                visible_paths.add("data")
         # Licensed provenance is derived from the visible content, not copied wholesale.
         sources = []
         for source in values.get("sources", []):
@@ -176,7 +211,7 @@ class AccessService:
             revelations = self._revealed(session, resource.universe_id, campaign_ref, resource)
             if revelations is None:
                 return None
-            fields = {"id": resource.id, "type": resource.type, **self._fields(resource, revelations)}
+            fields = {"id": resource.id, "type": resource.type, **self._fields(session, resource, revelations, campaign_ref)}
         if bilingual and mode != "full":
             raise DomainError("forbidden")
         return {**(fields if bilingual else self._localize(fields, lang)), "lang": lang}
@@ -191,7 +226,7 @@ class AccessService:
             entity = session.get(Entity, target)
             if entity is None or self._revealed(session, resource.universe_id, campaign_ref, entity) is None:
                 return None
-        return {"id": resource.id, "type": "relation", **self._fields(resource, revelations), "lang": lang}
+        return {"id": resource.id, "type": "relation", **self._fields(session, resource, revelations, campaign_ref), "lang": lang}
 
     @staticmethod
     def _delete_revelation(session, value):
@@ -277,7 +312,7 @@ class AccessService:
     def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0):
         self._actor(actor, "read")
         self._lang(lang)
-        if types is not None and (not isinstance(types, list) or any(value not in ("location", "npc", "faction", "item", "lore") for value in types)):
+        if types is not None and (not isinstance(types, list) or any(value not in DATA_SCHEMAS for value in types)):
             raise DomainError("validation_error")
         if tags is not None and (not isinstance(tags, list) or any(not isinstance(value, str) for value in tags)):
             raise DomainError("validation_error")
@@ -515,4 +550,31 @@ class AccessService:
             values = [{**value.model_dump(), "field_path": value.field_path or None}
                       for value in session.exec(select(Revelation).where(
                           Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref).order_by(Revelation.id))]
+            return self._page(values, limit, offset, lang)
+
+
+    def reorder(self, actor, universe_id, request: ReorderRequest, *, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "write")
+            return [value.model_dump() for value in self.repository.reorder(universe_id, request)]
+
+    def list_children(self, actor, universe_id, parent_id, child_type, *, campaign_ref=None, lang="en", limit=50, offset=0):
+        self._actor(actor, "read")
+        self._lang(lang)
+        if child_type not in PARENTS:
+            raise DomainError("validation_error")
+        parent_field, parent_type = PARENTS[child_type]
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            parent = self.repository._resource(session, Entity, universe_id, parent_id)
+            if parent.type != parent_type:
+                raise DomainError("validation_error")
+            if mode == "player" and self._revealed(session, universe_id, campaign_ref, parent) is None:
+                raise DomainError("not_found")
+            resources = [value for value in session.exec(select(Entity).where(
+                Entity.universe_id == universe_id, Entity.type == child_type)) if value.data[parent_field] == parent_id]
+            resources.sort(key=lambda value: (value.data["position"], value.id))
+            values = [projected for value in resources
+                      if (projected := self._project_entity(session, value, mode, campaign_ref, lang)) is not None]
             return self._page(values, limit, offset, lang)

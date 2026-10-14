@@ -43,7 +43,7 @@ class Entity(Versioned, table=True):
     __tablename__ = "codex_entity"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("type IN ('location','npc','faction','item','lore')"),
+        CheckConstraint("type IN ('location','npc','faction','item','lore','scenario','act','scene','encounter','clue')", name="codex_entity_type_allowed"),
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("revision >= 1"),
     )
@@ -124,3 +124,19 @@ class Revelation(SQLModel, table=True):
     field_path: str = ""
     revealed_by: str = Field(max_length=200)
     revealed_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class ScenarioPosition(SQLModel, table=True):
+    __tablename__ = "codex_scenario_position"
+    __table_args__ = (
+        ForeignKeyConstraint(["universe_id", "entity_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+        ForeignKeyConstraint(["universe_id", "parent_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+        UniqueConstraint("universe_id", "parent_id", "child_type", "position"),
+        CheckConstraint("child_type IN ('act','scene','encounter','clue')"),
+        CheckConstraint("position >= 0"),
+    )
+    entity_id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(index=True)
+    parent_id: str = Field(index=True, max_length=200)
+    child_type: str
+    position: int
