@@ -85,3 +85,18 @@ CODEX_TEST_POSTGRES_URL active les tests sur schémas PostgreSQL isolés (extens
 vector requise), CODEX_TEST_RULES_URL les lectures du service rules réel, et
 CODEX_TEST_HUB_ROOT les parcours avec le dépôt hub local. Aucun de ces tests ne
 publie ni ne déploie l'application.
+
+Pour les parcours navigateur réels avec le dépôt hub local, installer aussi les
+dépendances de validation puis Chromium :
+
+```sh
+.venv/bin/pip install playwright 'argon2-cffi>=23.1,<26' 'alembic>=1.13,<2'
+.venv/bin/playwright install chromium
+CODEX_TEST_HUB_ROOT=/chemin/vers/rpg-hub \
+CODEX_TEST_RULES_URL=http://127.0.0.1:8765 \
+CODEX_TEST_POSTGRES_URL=postgresql+psycopg://user:password@localhost/codex_test \
+.venv/bin/pytest -q
+```
+
+La base de test doit disposer de pgvector et permettre la création de schémas
+isolés. Bilan de livraison et preuves : [revue finale](docs/review-12.md).
