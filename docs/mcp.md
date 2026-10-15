@@ -1,0 +1,62 @@
+# MCP v1
+
+SDK Python officiel `mcp>=2,<3`. Streamable HTTP `/mcp`, sans redirection ;
+`rpg-codex mcp` en stdio. `service_info` est un diagnostic public et n'accorde
+aucun droit. Initialisation et tools/list restent publics, sans données métier.
+
+HTTP : Bearer audience rpg-codex vérifié à chaque requête portant Authorization,
+puis acteur revérifié pour chaque outil protégé. Header vide/malformé/invalide :
+401, même avec une session SSO valide. Aucun cookie ne sert à authentifier MCP.
+Sans Bearer, les appels métier retournent isError=true/unauthorized. HTTPS requis
+à l'exposition publique ; le mode local utilise une écoute loopback.
+
+Stdio : RPG_TOKEN_FILE désigne un fichier régulier privé, sans symlink, au plus
+16 Kio. Il est relu avant chaque outil protégé et sa signature, ses claims et
+son expiration sont revérifiés. Rotation du fichier sans redémarrage. Les JWKS
+de la source serveur de confiance utilisent le même cache borné et rafraîchissement
+anti-rafale que REST : une nouvelle clé inconnue reste refusée pendant le délai
+minimal de 30 s, puis un rafraîchissement peut l'autoriser. Aucun paramètre d'outil
+ne configure token, JWKS, base ou fournisseur. Logs structurés sur stderr ; stdout
+est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
+
+| Outil | Résultat et usage |
+| --- | --- |
+| service_info | service/version, aucun accès métier |
+| search_lore | Page de lore autorisé, q/mode text ou semantic, campagne, langue, types/tags, limit/offset |
+| get_location | location projetée et relations incidentes autorisées paginées |
+| get_npc | PNJ projeté, statistiques rules seulement si référence visible, attribution exacte |
+| get_scene | scène projetée, pages ordonnées de rencontres et indices autorisés |
+| list_scenes | scènes d'un scénario, acte facultatif, ordre acte/scène/id ; parents secrets exclus avant total |
+| reveal | mutation scope codex:reveal, campagne et portée presence/all_fields/field explicites |
+| create_entity | mutation scope codex:write, schéma discriminé complet, visibilité MJ par défaut |
+| update_entity | mutation scope codex:write, patch typé avec expected_revision ; conflit si obsolète |
+
+Les identifiants sont canoniques : universe/coast, location/port, scenario/light,
+act/arrival, scene/dock et campaign/a. lang=en|fr (défaut en), limit=1..200,
+offset>=0 ; la recherche limite par défaut à 20, les autres pages à 50. Chaque
+collection de get_scene reçoit la même pagination. Les relations get_location
+sont dédupliquées, triées par id et filtrées sur leurs champs autorisés. Les
+projections, total, langue de repli, attributions et règles d'accès proviennent
+d'AccessService comme REST ; les champs absents des vues joueurs restent absents.
+Les comptes service ont besoin d'une délégation explicite par univers/campagne
+et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un outil.
+
+Outils et entrées/sorties ont un JSON Schema ; champs inconnus refusés. Les
+annotations précisent lecture, idempotence et risque de remplacement des données.
+Les résultats portent structuredContent ainsi qu'un contenu texte JSON équivalent.
+Les erreurs métier/validation portent isError=true et
+`{error:{code,message,details:[]},request_id}`. Noms inconnus et erreurs SDK avant
+l'exécution sont assainis ; aucun argument rejeté, secret ou texte upstream n'est
+retourné. Les erreurs d'enveloppe JSON-RPC restent celles du protocole MCP.
+X-Request-ID UUID HTTP est propagé aux vérifications Hub ; stdio génère un UUID
+par appel. SQL et appels synchrones aux fournisseurs s'exécutent en threadpool
+avec propagation du contexte ; aucun acteur n'est mis en cache entre appels.
+
+Runtime partagé REST/MCP configuré côté serveur, DB optionnelle et chargement
+métier différé. Aucun outil n'applique de migration. Voir [REST](rest.md),
+[stockage](storage.md) et [recherche](search.md) pour configuration et opérations.
+
+Validation : SDK sur TCP HTTP réel et subprocess stdio, SQLite/PostgreSQL,
+cohérence REST joueur/MJ/service, scénarios/parents secrets, provenance rules,
+scopes, erreurs sans fuite, relecture/expiration/permissions/symlink token,
+rotation JWKS et appels concurrents sans mélange d'acteurs.

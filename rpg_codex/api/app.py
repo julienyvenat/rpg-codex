@@ -20,7 +20,12 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
     configure_logging()
     settings = settings or Settings.from_env()
     identity = IdentityVerifier(settings, transport=identity_transport)
-    mcp = create_mcp()
+    from rpg_codex.core.sso import SSOSettings
+    from rpg_codex.core.runtime import DomainRuntime
+    sso_settings = sso_settings or SSOSettings.from_env('codex', settings)
+    runtime = DomainRuntime(settings, hub_origin=sso_settings.hub_origin, access_service=access_service,
+                            membership=membership, membership_transport=membership_transport)
+    mcp = create_mcp(settings, transport='http', identity=identity, access_provider=runtime.get)
     allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
     allowed_hosts.extend(h.strip() for h in os.environ.get("CODEX_ALLOWED_HOSTS", "").split(",") if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
@@ -33,27 +38,15 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
         finally:
-            if app.state.engine is not None:
-                app.state.engine.dispose()
+            runtime.close()
 
     app = FastAPI(title="rpg-codex", version="0.1.0", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json", lifespan=lifespan)
     app.state.mcp = mcp
     app.state.identity = identity
     app.state.access_service = access_service
-    app.state.engine = None
-    from rpg_codex.core.sso import SSOSettings
-    sso_settings = sso_settings or SSOSettings.from_env('codex', settings)
-    from rpg_codex.core.membership import HubMembership, private_token
-    from rpg_codex.core.rules import RulesProvider, UnavailableRules
-    from rpg_codex.core.embeddings import from_settings
-    app.state.membership = membership or HubMembership(sso_settings.hub_origin,
-        lambda: private_token(settings.membership_token_file), development=settings.development, transport=membership_transport)
-    app.state.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
-    app.state.embeddings = from_settings(settings)
-    if settings.database_url is not None and access_service is None:
-        from rpg_codex.domain.database import make_engine
-        app.state.engine = make_engine(settings)
+    app.state.runtime = runtime
+    app.state.engine = runtime.engine
 
     @app.middleware('http')
     async def correlated(request, call_next):
@@ -64,7 +57,21 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         request.state.request_id = ident
         context_token = REQUEST_ID.set(ident)
         try:
-            response = await call_next(request)
+            if request.url.path == '/mcp' and 'authorization' in request.headers:
+                from starlette.concurrency import run_in_threadpool
+                from rpg_codex.api.errors import response as error_response
+                authorization = request.headers.get('authorization', '')
+                scheme, _, bearer = authorization.partition(' ')
+                try:
+                    if len(request.headers.getlist('authorization')) != 1 or scheme.lower() != 'bearer' or not bearer:
+                        raise ValueError()
+                    await run_in_threadpool(identity.actor, bearer)
+                except Exception:
+                    response = error_response(request, 'unauthorized')
+                else:
+                    response = await call_next(request)
+            else:
+                response = await call_next(request)
         except Exception:
             response = JSONResponse({'error': {'code': 'internal_error', 'message': 'Request failed', 'details': []},
                                      'request_id': ident}, status_code=500)

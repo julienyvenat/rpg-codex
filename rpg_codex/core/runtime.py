@@ -1,0 +1,35 @@
+"""Lazy server-owned domain bootstrap for HTTP and stdio. No implicit migrations."""
+from threading import Lock
+
+from rpg_codex.domain.repository import DomainError, Repository
+from rpg_codex.domain.access import AccessService
+from rpg_codex.domain.database import make_engine
+from .membership import HubMembership, private_token
+from .rules import RulesProvider, UnavailableRules
+from .embeddings import from_settings
+
+
+class DomainRuntime:
+    def __init__(self, settings, *, hub_origin, access_service=None, membership=None, membership_transport=None):
+        self.instance = access_service
+        self.engine = make_engine(settings) if settings.database_url and access_service is None else None
+        self.membership = membership or HubMembership(hub_origin, lambda: private_token(settings.membership_token_file),
+            development=settings.development, transport=membership_transport)
+        self.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
+        self.embeddings = from_settings(settings)
+        self.lock = Lock()
+
+    def get(self):
+        with self.lock:
+            if self.instance is None:
+                if self.engine is None:
+                    raise DomainError('service_unavailable')
+                try:
+                    self.instance = AccessService(Repository(self.engine), self.membership, self.rules, self.embeddings)
+                except Exception:
+                    raise DomainError('service_unavailable') from None
+            return self.instance
+
+    def close(self):
+        if self.engine is not None:
+            self.engine.dispose()

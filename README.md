@@ -1,17 +1,80 @@
 # rpg-codex
 
-Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : [docs/spec-v1.md](docs/spec-v1.md).
+Service FastAPI/SQLModel de la plateforme JDR : univers et lore bilingue,
+scénarios structurés, PNJ/objets référencés dans rules, projections MJ/joueurs,
+recherche textuelle/sémantique, archives Obsidian, API REST et MCP HTTP/stdio.
 
-Socle métier et migration explicite : [docs/storage.md](docs/storage.md).
-Les façades métier seront livrées après la politique de visibilité ; le
-diagnostic et le SSO existants ne donnent aucun accès brut aux tables.
-
-## Installation
+## Installation et démarrage local
 
 ```sh
 python3.10 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest
-.venv/bin/rpg-codex serve      # http://127.0.0.1:8000 : /healthz, /api/docs, /mcp
-.venv/bin/rpg-codex mcp        # MCP en stdio
+mkdir -p var/codex
+export CODEX_DEVELOPMENT=true
+export CODEX_DATABASE_URL=sqlite:///./var/codex/codex.db
+.venv/bin/rpg-codex migrate
+.venv/bin/rpg-codex db-status
+.venv/bin/rpg-codex serve --host 127.0.0.1 --port 8000
 ```
+
+Santé `/healthz`, contrat `/api/openapi.json`, documentation `/api/docs`, MCP
+`/mcp`. DB optionnelle pour santé/SSO/docs ; aucune migration implicite au démarrage
+ou pendant une requête. PostgreSQL via CODEX_DATABASE_URL utilisant le pilote
+postgresql+psycopg est la cible de production ; SQLite nécessite explicitement
+CODEX_DEVELOPMENT=true. pgvector doit être disponible pour la migration/indexation
+PostgreSQL. Voir [stockage et migrations](docs/storage.md).
+
+## Identité et services
+
+Configurer CODEX_JWT_ISSUER et CODEX_JWKS_URL sur le hub de confiance. En développement
+seulement, CODEX_JWKS_FILE peut fournir des clés publiques de test. Les jetons doivent
+être signés pour l'audience rpg-codex, avec scopes codex:read/write/reveal selon l'action.
+Aucun compte, rôle ou consentement n'est créé à partir de l'identité d'un outil.
+
+SSO : CODEX_UI_ORIGIN et CODEX_HUB_ORIGIN sont des origines HTTPS exactes (HTTP
+loopback permis en développement). Mutations REST par cookie : Origin exact et
+X-CSRF-Token obtenu depuis /auth/me. Par Bearer, JWT revérifié sans repli cookie.
+Les contrôles de membership actuel du hub nécessitent un jeton service audience
+rpg-hub/scope hub:membership dans CODEX_HUB_MEMBERSHIP_TOKEN_FILE, fichier privé
+0600 relu pour rotation. Les opérations concernées échouent sans ce credential.
+Les tokens ne doivent jamais être exposés dans les arguments navigateur.
+
+CODEX_RULES_ORIGIN configure le fournisseur rules de confiance pour les nouvelles
+références et statistiques. Une édition narrative dont les références restent
+inchangées continue à fonctionner hors ligne. Voir [REST](docs/rest.md) pour
+routes, erreurs, droits, pagination et import/export, et [spec v1](docs/spec-v1.md)
+pour le contrat interservices.
+
+## Recherche et MCP
+
+```sh
+.venv/bin/rpg-codex reindex --universe universe/coast
+.venv/bin/rpg-codex index-worker --limit 100
+export RPG_TOKEN_FILE=/run/secrets/codex-actor.jwt
+.venv/bin/rpg-codex mcp
+```
+
+Les mutations planifient les jobs d'index ; le worker est une opération explicite.
+Embeddings désactivés par défaut : recherche sémantique sans fournisseur = 503.
+CODEX_EMBEDDING_PROVIDER=deterministic est réservé au développement/tests ; un
+fournisseur externe exige la configuration serveur et le consentement explicite
+de chaque univers. Voir [recherche](docs/search.md).
+
+MCP propose service_info, search_lore, get_location/get_npc/get_scene, list_scenes,
+reveal, create_entity et update_entity. HTTP utilise uniquement Bearer, sans cookie ;
+stdio relit RPG_TOKEN_FILE privé avant chaque appel protégé, stdout étant réservé
+au protocole. Voir [MCP](docs/mcp.md).
+
+Archives Markdown/YAML/wikilinks : [format Obsidian](docs/markdown.md).
+Exemple synthétique complet : [Lantern Coast](examples/lantern-coast/universe.md).
+
+## Validation
+
+```sh
+.venv/bin/pytest -q
+```
+
+CODEX_TEST_POSTGRES_URL active les tests sur schémas PostgreSQL isolés (extension
+vector requise), CODEX_TEST_RULES_URL les lectures du service rules réel, et
+CODEX_TEST_HUB_ROOT les parcours avec le dépôt hub local. Aucun de ces tests ne
+publie ni ne déploie l'application.

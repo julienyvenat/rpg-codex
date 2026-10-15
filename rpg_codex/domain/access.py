@@ -700,6 +700,32 @@ class AccessService:
             return self._page(values, limit, offset, lang)
 
 
+    def list_scenes(self, actor, universe_id, scenario_id, *, act_id=None, campaign_ref=None,
+                    lang="en", limit=50, offset=0):
+        """Ordered scene tree; hidden acts/scenes never contribute to the page."""
+        self._actor(actor, 'read')
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, 'read')
+            scenario = self.repository._resource(session, Entity, universe_id, scenario_id)
+            if scenario.type != 'scenario':
+                raise DomainError('validation_error')
+            if self._project_entity(session, scenario, mode, campaign_ref, lang) is None:
+                raise DomainError('not_found')
+            acts = [row for row in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == 'act'))
+                    if row.data['scenario_id'] == scenario_id and (act_id is None or row.id == act_id)]
+            if act_id is not None and not acts:
+                raise DomainError('not_found')
+            acts = [row for row in acts if self._project_entity(session, row, mode, campaign_ref, lang) is not None]
+            if act_id is not None and not acts:
+                raise DomainError('not_found')
+            positions = {row.id: row.data['position'] for row in acts}
+            scenes = [row for row in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == 'scene'))
+                      if row.data['act_id'] in positions]
+            scenes.sort(key=lambda row: (positions[row.data['act_id']], row.data['act_id'], row.data['position'], row.id))
+            values = [projection for row in scenes if (projection := self._project_entity(session, row, mode, campaign_ref, lang)) is not None]
+            return self._page(values, limit, offset, lang)
+
     def get_npc(self, actor, universe_id, npc_id, *, campaign_ref=None, lang="en", bilingual=False):
         self._actor(actor, "read")
         if not isinstance(npc_id, str) or not npc_id.startswith("npc/"):

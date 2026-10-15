@@ -26,9 +26,9 @@ def http(setup, tmp_path):
     jwks = tmp_path / 'rest-jwks.json'
     jwks.write_text(json.dumps({'keys': [public]}))
     app = create_app(Settings(data_dir=tmp_path, development=True, issuer='urn:rpg:dev:local', jwks_file=jwks), access_service=access)
-    def token(subject='user/owner', scopes=None, campaigns=None):
+    def token(subject='user/owner', scopes=None, campaigns=None, lifetime=300):
         now = int(time.time())
-        claims = dict(iss='urn:rpg:dev:local', aud='rpg-codex', sub=subject, iat=now, nbf=now, exp=now+300,
+        claims = dict(iss='urn:rpg:dev:local', aud='rpg-codex', sub=subject, iat=now, nbf=now, exp=now+lifetime,
                       jti=str(uuid4()), token_use='service' if subject.startswith('service/') else 'user',
                       scope=scopes if scopes is not None else ['codex:read', 'codex:write', 'codex:reveal'],
                       roles=['service'] if subject.startswith('service/') else ['user'],

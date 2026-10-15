@@ -26,7 +26,14 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(create_app(), host=args.host, port=args.port, log_config=LOG_CONFIG, access_log=False)
     elif args.cmd == "mcp":
         from rpg_codex.mcp.server import create_mcp
-        create_mcp().run("stdio")
+        from rpg_codex.core.observability import configure_logging
+        configure_logging()
+        server = create_mcp()
+        try:
+            server.run("stdio")
+        finally:
+            if server.domain_runtime is not None:
+                server.domain_runtime.close()
     elif args.cmd in {"migrate", "db-status", "reindex", "index-worker"}:
         from rpg_codex.config import Settings
         from rpg_codex.domain.database import make_engine, migrate, current_version
