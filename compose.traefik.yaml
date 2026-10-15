@@ -1,0 +1,19 @@
+# Activation explicite uniquement : voir docs/docker.md. Ne pas utiliser pour le smoke.
+services:
+  codex:
+    networks:
+      - default
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: net-multimedia
+      traefik.http.routers.rpg-codex.rule: Host(`${CODEX_HOST:-codex.jdr.yvenat.eu}`)
+      traefik.http.routers.rpg-codex.entrypoints: ${TRAEFIK_HTTPS_ENTRYPOINT:-websecure}
+      traefik.http.routers.rpg-codex.tls: "true"
+      traefik.http.routers.rpg-codex.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-default}
+      traefik.http.routers.rpg-codex.service: rpg-codex
+      traefik.http.services.rpg-codex.loadbalancer.server.port: "8000"
+networks:
+  proxy:
+    external: true
+    name: net-multimedia

@@ -1,0 +1,29 @@
+services:
+  codex:
+    build:
+      context: .
+      args:
+        CODEX_UID: ${CODEX_UID:-10001}
+        CODEX_GID: ${CODEX_GID:-10001}
+    image: ${CODEX_IMAGE:-rpg-codex:local}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${CODEX_LOCAL_PORT:-8766}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CODEX_DATA_DIR: /var/lib/rpg-codex
+    volumes:
+      - codex-data:/var/lib/rpg-codex
+    labels:
+      traefik.enable: "false"
+volumes:
+  codex-data:

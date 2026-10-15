@@ -24,6 +24,9 @@ postgresql+psycopg est la cible de production ; SQLite nécessite explicitement
 CODEX_DEVELOPMENT=true. pgvector doit être disponible pour la migration/indexation
 PostgreSQL. Voir [stockage et migrations](docs/storage.md).
 
+Image multi-étapes, Compose local et activation Traefik séparée :
+[exécution Docker](docs/docker.md).
+
 ## Identité et services
 
 Configurer CODEX_JWT_ISSUER et CODEX_JWKS_URL sur le hub de confiance. En développement
