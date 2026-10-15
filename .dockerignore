@@ -20,3 +20,21 @@ secrets
 *.pem
 *.key
 *.jwt
+# Docker ignore patterns without a slash apply at the context root; repeat recursively.
+**/*.jwt
+**/*.pem
+**/*.key
+**/*.token
+**/*.sqlite*
+**/*.db*
+*.token
+*.sqlite*
+*.db*
+credentials
+**/credentials
+**/secrets
+**/.env
+**/.env.*
+**/.venv
+**/.ai
+**/.git

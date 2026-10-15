@@ -106,6 +106,7 @@ Build réel et les deux variantes `compose config --quiet` validés le 15 octobr
 
 ```sh
 sg docker -c 'docker build -t rpg-codex:ticket11-smoke .'
+python3 scripts/docker-context-check.py
 python3 scripts/docker-smoke.py rpg-codex:ticket11-smoke
 ```
 
@@ -117,3 +118,8 @@ persistance après restart et commande du healthcheck. Il nettoie ses conteneurs
 volume et credential temporaires. Aucun service existant n'est arrêté. Le smoke
 utilise SQLite en développement ; les preuves PostgreSQL du métier restent
 celles de la suite d'intégration, et aucun hub réel n'est requis par ce smoke.
+
+Le contrôle BuildKit exporte un contexte synthétique et vérifie l’exclusion de
+51 chemins sensibles à trois profondeurs : credentials, secrets, environnements
+privés, jetons/clefs et fichiers SQLite, y compris WAL/SHM. Aucun secret réel
+n’est lu. Les exclusions récursives sont explicites dans `.dockerignore`.
