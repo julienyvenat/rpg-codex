@@ -45,6 +45,10 @@ inchangées continue à fonctionner hors ligne. Voir [REST](docs/rest.md) pour
 routes, erreurs, droits, pagination et import/export, et [spec v1](docs/spec-v1.md)
 pour le contrat interservices.
 
+Le [Studio](docs/studio.md), accessible depuis la page SSO sur `/studio`, fournit
+les formulaires bilingues, l’arbre, les scénarios, la recherche, les révélations
+et les archives. Générer reste désactivé en attente du contrat gm-agents.
+
 ## Recherche et MCP
 
 ```sh

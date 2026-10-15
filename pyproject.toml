@@ -30,5 +30,8 @@ rpg-codex = "rpg_codex.cli:main"
 [tool.setuptools.packages.find]
 include = ["rpg_codex*"]
 
+[tool.setuptools.package-data]
+rpg_codex = ["studio/*.html", "studio/*.css", "studio/*.js"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

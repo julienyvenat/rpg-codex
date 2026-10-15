@@ -260,14 +260,49 @@ class AccessService:
         self._current(actor)
         return self.repository.create_universe(value).model_dump()
 
-    def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en"):
+    def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en", bilingual=False):
         self._actor(actor, "read")
         self._lang(lang)
         with self.repository.transaction() as session:
             resource, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if bilingual and mode != 'full':
+                raise DomainError('forbidden')
             values = resource.model_dump() if mode == "full" else {
                 "id": resource.id, "name": resource.name, "edition_id": resource.edition_id}
-            return {**self._localize(values, lang), "lang": lang}
+            return {**(values if bilingual else self._localize(values, lang)), "lang": lang}
+
+    def studio_context(self, actor, universe_id, *, campaign_ref=None):
+        self._actor(actor, 'read')
+        with self.repository.transaction() as session:
+            universe, mode = self._context(session, actor, universe_id, campaign_ref, 'read')
+            owner = actor.token_use == 'user' and universe.owner_sub == actor.sub
+            grant = session.get(UniverseGMGrant, (universe_id, actor.sub)) if actor.token_use == 'user' else None
+            can_edit = mode == 'full' and (owner or grant is not None and grant.can_edit)
+            return {'can_edit': can_edit, 'can_reveal': can_edit and campaign_ref is not None
+                    and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'full_view': mode == 'full'}
+
+    def rules_options(self, actor, universe_id, type, *, campaign_ref=None, q='', lang='en'):
+        self._actor(actor, 'read')
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            universe, mode = self._context(session, actor, universe_id, campaign_ref, 'read')
+            if mode != 'full':
+                raise DomainError('forbidden')
+            return self.rules.options(universe.edition_id, type, q=q, lang=lang)
+
+    def preview_player(self, actor, universe_id, *, campaign_ref, lang='en'):
+        self._actor(actor, 'read')
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, 'read')
+            if mode != 'full' or actor.campaigns.get(campaign_ref) != 'gm':
+                raise DomainError('forbidden')
+            self._current(actor, campaign_ref, role='gm')
+            entities = [value for row in session.exec(select(Entity).where(Entity.universe_id == universe_id).order_by(Entity.id))
+                        if (value := self._project_entity(session, row, 'player', campaign_ref, lang)) is not None]
+            relations = [value for row in session.exec(select(Relation).where(Relation.universe_id == universe_id).order_by(Relation.id))
+                         if (value := self._project_relation(session, row, 'player', campaign_ref, lang)) is not None]
+            return {'entities': entities, 'relations': relations, 'lang': lang}
 
     def list_universes(self, actor, *, campaign_ref=None, lang="en", limit=50, offset=0):
         self._actor(actor, "read")

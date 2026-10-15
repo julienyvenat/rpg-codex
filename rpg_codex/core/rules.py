@@ -17,6 +17,9 @@ from rpg_codex.domain.schemas import ItemReference, MonsterOverrides, MonsterRef
 
 
 class UnavailableRules:
+    def options(self, edition_id, type, *, q='', lang='en'):
+        raise DomainError('service_unavailable')
+
     def load(self, reference):
         raise DomainError("service_unavailable")
 
@@ -36,10 +39,10 @@ class RulesProvider:
         self.origin = origin.rstrip("/")
         self.transport, self.timeout, self.max_bytes = transport, timeout, max_bytes
 
-    def _get(self, path, lang):
+    def _get(self, path, lang, params=None):
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
-                with client.stream("GET", self.origin + path, params={"lang": lang},
+                with client.stream("GET", self.origin + path, params={**(params or {}), "lang": lang},
                                    headers={"X-Request-ID": str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())}) as response:
                     if response.status_code == 404:
                         raise DomainError("validation_error")
@@ -59,6 +62,27 @@ class RulesProvider:
             raise
         except Exception:
             raise DomainError("service_unavailable") from None
+
+    def options(self, edition_id, type, *, q='', lang='en'):
+        from pydantic import TypeAdapter
+        from rpg_codex.domain.schemas import EditionId
+        try:
+            TypeAdapter(EditionId).validate_python(edition_id, strict=True)
+        except ValidationError:
+            raise DomainError('validation_error') from None
+        if type not in ('monster', 'equipment', 'magic_item') or lang not in ('en', 'fr') or not isinstance(q, str) or len(q) > 200:
+            raise DomainError('validation_error')
+        bundle = self._get('/api/v1/editions/' + edition_id + '/entities', lang,
+                           {'type': type, 'q': q, 'limit': 50})
+        rows = bundle.get('items')
+        if not isinstance(rows, list) or len(rows) > 50:
+            raise DomainError('service_unavailable')
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id'].startswith(type + '/') or not isinstance(row.get('name'), str):
+                raise DomainError('service_unavailable')
+            result.append({'ref': 'rules:' + row['id'], 'edition_id': edition_id, 'name': row['name']})
+        return {'items': result, 'lang': lang, 'license': bundle['license'], 'attribution': bundle['attribution']}
 
     @staticmethod
     def _schema(schema):

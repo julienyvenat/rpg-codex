@@ -29,6 +29,19 @@ VIEW = {'response_model': ResourceView, 'response_model_exclude_unset': True}
 PAGE = {'response_model': Page, 'response_model_exclude_unset': True}
 
 
+@router.get('/studio-schema')
+def studio_schema(who: Actor) -> dict:
+    from rpg_codex.domain.access import AccessService
+    from rpg_codex.domain.schemas import DATA_SCHEMAS, Source
+    AccessService._actor(who, 'read')
+    schemas = {}
+    for model in (*DATA_SCHEMAS.values(), Source):
+        definition = model.model_json_schema(ref_template='#/components/schemas/{model}')
+        schemas.update(definition.pop('$defs', {}))
+        schemas[model.__name__] = definition
+    return {'schemas': schemas}
+
+
 def uid(slug):
     return 'universe/' + slug
 
@@ -41,7 +54,7 @@ def match(value, slug):
 def entity_input(value):
     """Convert the discriminated transport shape through domain validators."""
     try:
-        return EntityCreate.model_validate(value.model_dump())
+        return EntityCreate.model_validate(value.model_dump(exclude_unset=True))
     except ValidationError:
         raise DomainError('validation_error') from None
 
@@ -57,8 +70,24 @@ def create_universe(value: UniverseCreate, who: Actor, service: Access):
 
 
 @router.get('/universes/{slug}', **VIEW)
-def universe(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en'):
-    return service.get_universe(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+def universe(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en', view: Literal['localized', 'bilingual'] = 'localized'):
+    return service.get_universe(who, uid(slug), campaign_ref=campaign_ref, lang=lang, bilingual=view == 'bilingual')
+
+
+@router.get('/universes/{slug}/studio-context')
+def studio_context(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.studio_context(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/rules-options')
+def rules_options(slug: Slug, who: Actor, service: Access, type: Literal['monster', 'equipment', 'magic_item'],
+                  campaign_ref: Campaign = None, q: Annotated[str, Query(max_length=200)] = '', lang: Lang = 'en') -> dict:
+    return service.rules_options(who, uid(slug), type, campaign_ref=campaign_ref, q=q, lang=lang)
+
+
+@router.get('/universes/{slug}/preview-player')
+def preview_player(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en') -> dict:
+    return service.preview_player(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
 
 
 @router.patch('/universes/{slug}', **VIEW)
