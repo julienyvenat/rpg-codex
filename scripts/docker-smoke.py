@@ -59,8 +59,8 @@ import os, stat
 from pathlib import Path
 from importlib.resources import files
 assert os.getuid() != 0
-from rpg_codex.core.membership import private_token
-assert private_token(Path('/run/codex-membership.jwt')) == 'synthetic-smoke-token'
+from rpg_kit.secrets import read_token_file
+assert read_token_file('/run/codex-membership.jwt') == 'synthetic-smoke-token'
 try:
     Path('/run/codex-membership.jwt').write_text('changed')
 except OSError:

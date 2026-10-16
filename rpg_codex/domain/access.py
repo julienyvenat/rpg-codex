@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlmodel import select
 
 from rpg_codex.core.actor import VerifiedActor
-from rpg_codex.core.identity import InvalidIdentity, SERVICE_NAMES
+from rpg_kit.identity import InvalidIdentity, SERVICE_NAMES
 from rpg_codex.core.membership import UnavailableMembership
 from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version

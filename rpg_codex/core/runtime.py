@@ -4,7 +4,9 @@ from threading import Lock
 from rpg_codex.domain.repository import DomainError, Repository
 from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.database import make_engine
-from .membership import HubMembership, private_token
+from rpg_kit.secrets import read_token_file
+
+from .membership import HubMembership
 from .rules import RulesProvider, UnavailableRules
 from .embeddings import from_settings
 
@@ -13,7 +15,7 @@ class DomainRuntime:
     def __init__(self, settings, *, hub_origin, access_service=None, membership=None, membership_transport=None):
         self.instance = access_service
         self.engine = make_engine(settings) if settings.database_url and access_service is None else None
-        self.membership = membership or HubMembership(hub_origin, lambda: private_token(settings.membership_token_file),
+        self.membership = membership or HubMembership(hub_origin, lambda: read_token_file(settings.membership_token_file),
             development=settings.development, transport=membership_transport)
         self.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
         self.embeddings = from_settings(settings)

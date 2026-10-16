@@ -220,10 +220,9 @@ def test_concurrent_http_calls_keep_actor_and_request_context_separate(http):
         list(pool.map(request, [True, False, True, False, False, True]))
 
 
-def test_stdio_refreshes_rotated_jwks_with_bounded_cache(http, tmp_path, monkeypatch):
+def test_stdio_refreshes_rotated_jwks_with_bounded_cache(http, tmp_path):
     from cryptography.hazmat.primitives.asymmetric import rsa
     import jwt
-    import rpg_codex.core.auth as auth
     from rpg_codex.core.auth import IdentityVerifier
     from rpg_codex.mcp.server import create_mcp
     client, token, access, membership, owner = http
@@ -231,9 +230,8 @@ def test_stdio_refreshes_rotated_jwks_with_bounded_cache(http, tmp_path, monkeyp
     credential = tmp_path / 'rotation-token'
     credential.write_text(token())
     credential.chmod(0o600)
-    verifier = IdentityVerifier(client.app.state.identity.settings)
     clock = [100.0]
-    monkeypatch.setattr(auth, 'monotonic', lambda: clock[0])
+    verifier = IdentityVerifier(client.app.state.identity.settings, clock=lambda: clock[0])
     server = create_mcp(verifier.settings, identity=verifier, access_provider=lambda: access, token_file=credential)
     async def run():
         args = {'universe_id': 'universe/coast', 'location_id': 'location/port'}

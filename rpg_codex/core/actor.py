@@ -4,7 +4,7 @@ from __future__ import annotations
 from time import time
 from types import MappingProxyType
 
-from .identity import InvalidIdentity
+from rpg_kit.identity import InvalidIdentity
 
 _SEAL = object()
 

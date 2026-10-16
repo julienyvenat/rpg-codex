@@ -11,6 +11,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, ValidationError
+from rpg_kit.secrets import read_token_file
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
@@ -19,7 +20,6 @@ from rpg_codex.api.routes import entity_input
 from rpg_codex.api.schemas import CampaignRef, EntityInput, Lang, Page, ResourceView, RevelationView, SearchPage
 from rpg_codex.config import Settings
 from rpg_codex.core.auth import IdentityVerifier
-from rpg_codex.core.membership import private_token
 from rpg_codex.core.observability import LOGGER, REQUEST_ID
 from rpg_codex.core.runtime import DomainRuntime
 from rpg_codex.core.sso import SSOSettings
@@ -134,7 +134,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                 if scheme.lower() != 'bearer' or not value:
                     raise ValueError()
             else:
-                value = private_token(token_file or os.environ.get('RPG_TOKEN_FILE'))
+                value = read_token_file(token_file or os.environ.get('RPG_TOKEN_FILE'))
             return identity.actor(value)
         except Exception:
             raise DomainError('unauthorized') from None

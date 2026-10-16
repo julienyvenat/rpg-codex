@@ -294,7 +294,7 @@ class ArchiveService:
             if kind == "gm_grant" and (not re.fullmatch("user/" + SLUG, resource["user_sub"]) or type(resource["can_edit"]) is not bool):
                 raise DomainError("validation_error")
             if kind == "service_grant":
-                from rpg_codex.core.identity import SERVICE_NAMES
+                from rpg_kit.identity import SERVICE_NAMES
                 if not isinstance(resource["id"], str) or not re.fullmatch("service-grant/" + SLUG, resource["id"]):
                     raise DomainError("validation_error")
                 if resource["service_sub"] not in {"service/" + name for name in SERVICE_NAMES} or not isinstance(resource["operations"], list) or not resource["operations"] or any(value not in ("read", "write", "reveal") for value in resource["operations"]):

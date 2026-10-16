@@ -43,6 +43,23 @@ installée est exactement cette roue. Mise à jour : `../rpg-kit/scripts/vendor.
 .` (nouvelle version de rpg-kit), puis reporter le sha256 dans le README, le
 Dockerfile et ce test.
 
+Comportements changés par la migration vers rpg-kit (codes et messages d'erreur
+visibles des clients inchangés : 401 `unauthorized`, 503 `service_unavailable`) :
+
+- JWKS : rafraîchissement **seulement** pour un jeton bien formé au `kid` inconnu
+  (avant : sur tout échec de vérification, jeton expiré compris), au plus un
+  téléchargement par 30 s ; TTL strict de 300 s compté depuis le début du
+  téléchargement ; document JWKS contrôlé en entier (`kid` distincts, aucune partie
+  privée) ; réponse compressée refusée.
+- Fichiers de jeton (`RPG_TOKEN_FILE`, `CODEX_HUB_MEMBERSHIP_TOKEN_FILE`) :
+  `O_NONBLOCK` (une FIFO ne bloque plus), propriétaire = UID du processus, mode 600
+  ou 400, dossier contenant non lien symbolique, appartenant à cet UID ou à root et
+  sans écriture groupe/autres ; chemins avec composant `.`, `..` ou vide refusés.
+- identity-check hub : réponse bornée à 16 Kio (avant 64 Kio), `role` exigé
+  exactement pour une appartenance active à une campagne, `X-Request-ID` toujours
+  un UUID (généré si absent). La cause rpg-kit (`hub_forbidden` pour un 403,
+  `token_insecure`…) n'est pas exposée : tout échec reste `service_unavailable`.
+
 
 Configurer CODEX_JWT_ISSUER et CODEX_JWKS_URL sur le hub de confiance. En développement
 seulement, CODEX_JWKS_FILE peut fournir des clés publiques de test. Les jetons doivent
