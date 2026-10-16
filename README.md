@@ -9,6 +9,8 @@ recherche textuelle/sémantique, archives Obsidian, API REST et MCP HTTP/stdio.
 ```sh
 python3.10 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
+echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c -
+.venv/bin/pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.0-py3-none-any.whl
 mkdir -p var/codex
 export CODEX_DEVELOPMENT=true
 export CODEX_DATABASE_URL=sqlite:///./var/codex/codex.db
@@ -28,6 +30,19 @@ Image multi-étapes, Compose local et activation Traefik séparée :
 [exécution Docker](docs/docker.md).
 
 ## Identité et services
+La vérification d'identité vient de la bibliothèque partagée
+[rpg-kit](../rpg-kit/README.md) (`rpg_kit.identity`, cache JWKS `rpg_kit.jwks`,
+client identity-check `rpg_kit.hub`, lecture des fichiers de jeton
+`rpg_kit.secrets`). Codex garde ses dépendances FastAPI, scopes par route,
+politiques d'accès, enveloppes d'erreur, SSO et logs. La roue est vendue dans
+`vendor/` et épinglée par sha256 ; `rpg-kit` n'est **jamais** déclaré dans les
+dépendances de `pyproject.toml` (nom libre sur PyPI : risque de confusion de
+dépendances). Après `pip install -e`, installer la roue par son chemin exact
+comme ci-dessus ; `tests/test_rpg_kit_origin.py` vérifie que la distribution
+installée est exactement cette roue. Mise à jour : `../rpg-kit/scripts/vendor.sh
+.` (nouvelle version de rpg-kit), puis reporter le sha256 dans le README, le
+Dockerfile et ce test.
+
 
 Configurer CODEX_JWT_ISSUER et CODEX_JWKS_URL sur le hub de confiance. En développement
 seulement, CODEX_JWKS_FILE peut fournir des clés publiques de test. Les jetons doivent

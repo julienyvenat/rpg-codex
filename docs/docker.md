@@ -1,7 +1,9 @@
 # Image et exécution Docker
 
 L'image multi-étapes installe les wheels et les assets Studio sans checkout, avec
-Python 3.12. Le processus utilise `codex` UID/GID 10001, un système de fichiers en
+Python 3.12. La roue vendue `vendor/rpg_kit-0.1.0-py3-none-any.whl` est contrôlée
+par `sha256sum -c` puis installée par son chemin exact (`--no-index --no-deps
+--force-reinstall`), jamais résolue par son nom. Le processus utilise `codex` UID/GID 10001, un système de fichiers en
 lecture seule dans Compose et un volume persistant `/var/lib/rpg-codex` privé.
 Le healthcheck `/healthz` ne vérifie ni PostgreSQL ni les services distants.
 Aucune migration ni indexation n'est lancée par l'entrypoint.
@@ -40,8 +42,10 @@ sessions opaques et jetons serveur. Sauvegarder ce volume de façon privée ains
 que PostgreSQL. Ne pas partager le volume entre plusieurs instances simultanées.
 
 Le contrôle des memberships exige un credential service du hub (`hub:membership`,
-contrôle global autorisé). Placer son JWT dans un fichier régulier privé 0600,
-appartenant à l'UID du processus, puis ajouter un override local non versionné :
+contrôle global autorisé). Placer son JWT dans un fichier régulier privé 0600 (ou 0400),
+appartenant à l'UID du processus, dans un dossier sans droit d'écriture
+groupe/autres appartenant à cet UID ou à root (`/run` convient ; lecture par
+`rpg_kit.secrets`), puis ajouter un override local non versionné :
 
 ```yaml
 services:
