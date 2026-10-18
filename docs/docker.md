@@ -117,7 +117,7 @@ python3 scripts/docker-smoke.py rpg-codex:ticket11-smoke
 Il démarre un conteneur isolé avec volume temporaire, UID non root, rootfs en
 lecture seule et port loopback aléatoire ; vérifie santé et assets installés,
 fichier synthétique 0600 possédé par cet UID et monté en lecture seule, absence
-de création de la DB métier avant migration explicite, migration vers version 5,
+de création de la DB métier avant migration explicite, migration vers version 6,
 persistance après restart et commande du healthcheck. Il nettoie ses conteneurs,
 volume et credential temporaires. Aucun service existant n'est arrêté. Le smoke
 utilise SQLite en développement ; les preuves PostgreSQL du métier restent

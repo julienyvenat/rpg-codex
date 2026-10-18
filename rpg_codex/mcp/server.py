@@ -107,7 +107,7 @@ class SafeMCPServer(MCPServer):
         finally:
             # Never log supplied/unknown tool names or arguments.
             LOGGER.info('MCP invocation completed', extra={'event': 'mcp_tool', 'request_id': request_id,
-                        'tool': name if name in ('service_info', 'search_lore', 'get_location', 'get_npc', 'get_scene',
+                        'tool': name if name in ('service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene',
                                                 'list_scenes', 'reveal', 'create_entity', 'update_entity') else 'unknown',
                         'status': status})
             REQUEST_ID.reset(token)
@@ -193,6 +193,11 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def get_npc(universe_id: LocalId, npc_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
                       lang: Lang = 'en') -> ResourceView:
         return await invoke(ctx, lambda service, who: service.get_npc(who, universe_id, npc_id, campaign_ref=campaign_ref, lang=lang))
+
+    @server.tool(description='Lire une capacité d’univers ability/... (texte descriptif localisé, coût/usages, prérequis) selon visibilité et campagne ; aucun moteur d’effet ; aucune écriture.', annotations=READ)
+    async def get_ability(universe_id: LocalId, ability_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                          lang: Lang = 'en') -> ResourceView:
+        return await invoke(ctx, lambda service, who: service.get_ability(who, universe_id, ability_id, campaign_ref=campaign_ref, lang=lang))
 
     @server.tool(description='Lire une scène scene/... et ses rencontres/indices visibles ordonnés. Pagination indépendante de chaque collection, campagne/langue ; aucune écriture.', annotations=READ)
     async def get_scene(universe_id: LocalId, scene_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,

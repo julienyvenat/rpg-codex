@@ -221,7 +221,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) != 5:
+        if current_version(access.repository.engine) != 6:
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -386,7 +386,7 @@ class ArchiveService:
                         name=desired["name"], description=desired["description"], edition_id=desired["edition_id"]), campaign_ref=campaign_ref)
                 self._restore_metadata(session, current_universe, universe_record["resource"], fresh_universe)
                 entities = [record for record in records if record["kind"] == "entity"]
-                priority = {"location": 0, "npc": 0, "faction": 0, "item": 0, "lore": 0, "scenario": 0,
+                priority = {"location": 0, "npc": 0, "faction": 0, "item": 0, "ability": 0, "lore": 0, "scenario": 0,
                             "act": 1, "scene": 2, "encounter": 3, "clue": 4}
                 # Release only imported changed slots before swaps/moves; absent entities are untouched.
                 moving = [record for record in entities if not changed[record["resource"]["id"]][1] and changed[record["resource"]["id"]][2]

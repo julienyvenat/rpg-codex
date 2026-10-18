@@ -89,7 +89,7 @@ print('PASS installed image non-root REST CRUD/revision/FTS/MCP')
     probe_http()
     result = docker('exec', '-e', 'CODEX_DEVELOPMENT=true', '-e',
                     'CODEX_DATABASE_URL=sqlite:////var/lib/rpg-codex/domain.db', name, 'rpg-codex', 'db-status')
-    assert 'version: 5' in result
+    assert 'version: 6' in result
     docker('exec', name, 'python', '-c', "from pathlib import Path; assert Path('/var/lib/rpg-codex/review-marker').read_text()=='persisted'")
     print('PASS independent Docker health/assets/non-root/REST/MCP/FTS/explicit migration/restart/persistence')
 finally:

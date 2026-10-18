@@ -169,7 +169,7 @@ def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actor
     access.create_universe(owner, UniverseCreate(id="universe/coast", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "Coast"}))
     hierarchy(access, owner)
     before = access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)
-    assert migrate(engine) == 5
+    assert migrate(engine) == 6
     assert access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True) == before
     with Session(engine) as session:
         assert len(session.exec(select(IndexJob)).all()) == 3

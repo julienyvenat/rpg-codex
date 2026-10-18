@@ -9,7 +9,7 @@ LocalId = Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_leng
 UserSub = Annotated[str, StringConstraints(pattern=rf"^user/{SLUG}$", max_length=200)]
 EditionId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[_.-][a-z0-9]+)*$", max_length=100)]
 Visibility = Literal["gm", "players"]
-EntityType = Literal["location", "npc", "faction", "item", "lore", "scenario", "act", "scene", "encounter", "clue"]
+EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue"]
 RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_with", "opposed_to", "related_to"]
 
 
@@ -129,6 +129,20 @@ class ItemData(StrictModel):
         return self
 
 
+class AbilityUsage(StrictModel):
+    max_uses: int = Field(ge=1, le=1000)
+    recharge: Literal["short_rest", "long_rest", "none"]
+
+
+class AbilityData(StrictModel):
+    """Capacité propre à un univers, hors règles. L'effet est du texte : aucun moteur d'effet exécutable."""
+    kind: str = Field(default="other", min_length=1, max_length=100)
+    effect: Localized | None = None
+    cost: Localized | None = None
+    usage: AbilityUsage | None = None
+    prerequisites: list[Localized] = Field(default_factory=list, max_length=50)
+
+
 class LoreData(StrictModel):
     summary: Localized | None = None
 
@@ -197,7 +211,7 @@ class ClueData(StrictModel):
 
 DATA_SCHEMAS = {
     "location": LocationData, "npc": NPCData, "faction": FactionData,
-    "item": ItemData, "lore": LoreData, "scenario": ScenarioData, "act": ActData,
+    "item": ItemData, "ability": AbilityData, "lore": LoreData, "scenario": ScenarioData, "act": ActData,
     "scene": SceneData, "encounter": EncounterData, "clue": ClueData,
 }
 

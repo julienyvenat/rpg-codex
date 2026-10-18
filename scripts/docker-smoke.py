@@ -80,7 +80,7 @@ for asset in ('index.html', 'studio.css', 'studio.js'):
         with urllib.request.urlopen(base + '/studio/assets/' + asset) as response:
             assert response.status == 200 and len(response.read()) > 100
     # Only this explicit command may initialize the business schema.
-    assert 'version: 5' in docker('exec', name, 'rpg-codex', 'migrate')
+    assert 'version: 6' in docker('exec', name, 'rpg-codex', 'migrate')
     docker('restart', name)
     port = docker('port', name, '8000/tcp').rsplit(':', 1)[1]
     base = 'http://127.0.0.1:' + port
@@ -91,7 +91,7 @@ root = Path('/var/lib/rpg-codex')
 assert (root/'smoke-marker').read_text() == 'persisted'
 assert (root/'domain.db').is_file()
 ''')
-    assert 'version: 5' in docker('exec', name, 'rpg-codex', 'db-status')
+    assert 'version: 6' in docker('exec', name, 'rpg-codex', 'db-status')
     # Exercise Docker's configured healthcheck too, without waiting its interval.
     check = json.loads(docker('inspect', '--format', '{{json .Config.Healthcheck.Test}}', name))
     assert check[0] == 'CMD'

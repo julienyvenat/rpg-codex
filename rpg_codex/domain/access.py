@@ -19,7 +19,7 @@ from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, Re
 
 class AccessService:
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -774,6 +774,12 @@ class AccessService:
             raise DomainError("validation_error")
         return self.get_entity(actor, universe_id, item_id, campaign_ref=campaign_ref, lang=lang,
                                bilingual=bilingual, resolve_rules=True)
+
+    def get_ability(self, actor, universe_id, ability_id, *, campaign_ref=None, lang="en", bilingual=False):
+        self._actor(actor, "read")
+        if not isinstance(ability_id, str) or not ability_id.startswith("ability/"):
+            raise DomainError("validation_error")
+        return self.get_entity(actor, universe_id, ability_id, campaign_ref=campaign_ref, lang=lang, bilingual=bilingual)
 
     def search(self, actor, universe_id, q, *, mode="text", campaign_ref=None, lang="en", types=None, tags=None, limit=20, offset=0):
         from .search import SearchService

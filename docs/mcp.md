@@ -25,6 +25,7 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | search_lore | Page de lore autorisé, q/mode text ou semantic, campagne, langue, types/tags, limit/offset |
 | get_location | location projetée et relations incidentes autorisées paginées |
 | get_npc | PNJ projeté, statistiques rules seulement si référence visible, attribution exacte |
+| get_ability | capacité d'univers `ability/...` projetée selon visibilité/campagne, texte descriptif sans moteur d'effet |
 | get_scene | scène projetée, pages ordonnées de rencontres et indices autorisés |
 | list_scenes | scènes d'un scénario, acte facultatif, ordre acte/scène/id ; parents secrets exclus avant total |
 | reveal | mutation scope codex:reveal, campagne et portée presence/all_fields/field explicites |

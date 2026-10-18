@@ -53,3 +53,16 @@ Les erreurs connues, validation et routes absentes emploient la même enveloppe
 `{error:{code,message,details:[]},request_id}`. Elles n'incluent jamais corps,
 valeurs rejetées, texte upstream ou traces. Cache-Control: no-store est systématique ;
 WWW-Authenticate et Retry-After des erreurs sont conservés.
+
+## Capacités d'univers (`ability`)
+
+`GET /api/v1/universes/{slug}/entities/ability/{slug}?campaign_ref=campaign/a`
+avec le jeton de service grant (scope `codex:read`) ; équivalent MCP `get_ability`.
+Réf locale `ability/<slug>`, réf longue `codex:ability/<slug>`. Les effets sont
+du texte descriptif : aucun moteur d'effet exécutable, characters et gm-agents
+interprètent le texte. Les capacités des règles restent côté rules ; ce type ne
+couvre que les éléments hors règles. Réponse réelle (jeton MJ, `lang=en`) :
+
+```json
+{"id":"ability/night-sight","type":"ability","universe_id":"universe/coast","name":{"text":"Night sight","content_lang":"en"},"body":null,"data":{"kind":"blessing","effect":{"text":"The bearer sees in the dark.","content_lang":"en"},"cost":{"text":"One prayer","content_lang":"en"},"usage":{"max_uses":2,"recharge":"long_rest"},"prerequisites":[{"text":"Initiated of the Lantern","content_lang":"en"}]},"tags":[],"sources":[],"visibility":"gm","field_visibility":{},"revision":1,"created_at":"2026-10-18T08:13:19.733559Z","updated_at":"2026-10-18T08:13:19.733595Z","lang":"en"}
+```

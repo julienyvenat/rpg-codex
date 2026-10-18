@@ -74,7 +74,7 @@ Les schémas import/export portent `schema_version: 1`.
 | `IndexJob` | ressource/révision, état, tentatives ; créé transactionnellement avec une mutation |
 | `ReservedId` | identifiant supprimé réservé ; empêche sa réutilisation |
 
-Les types de base sont `location`, `npc`, `faction`, `item`, `lore` ;
+Les types de base sont `location`, `npc`, `faction`, `item`, `ability`, `lore` ;
 `scenario`, `act`, `scene`, `encounter`, `clue` complètent le même modèle.
 `data` est validé par un schéma discriminé selon `type`, jamais un objet
 libre utilisé directement comme réponse. Aucun champ interne (`owner_sub`,
@@ -82,7 +82,7 @@ index, jobs, notes de validation) n'est envoyé implicitement aux joueurs.
 
 Relations v1 : `contains` (lieu → lieu), `member_of` (PNJ → faction),
 `located_in` (PNJ/faction/objet → lieu), `knows` (PNJ → PNJ),
-`allied_with` / `opposed_to` (faction → faction), `related_to` (lore → entité).
+`allied_with` / `opposed_to` (faction → faction), `related_to` (lore → entité, y compris capacité).
 `knows` est dirigée ; les relations symétriques sont stockées une fois avec
 ordre canonique des ids. Les extrémités sont dans le même univers.
 Un lieu a au plus un parent `contains` ; aucun cycle, y compris indirect.
@@ -136,6 +136,17 @@ unité indiquée), propriétés textuelles bilingues. Les propriétés maison
 n'accordent pas de mécanique implicite ; un schéma de règles supplémentaire
 exige une future version. Le schéma réellement accepté par rules prévaut sur
 les noms illustratifs de ses catégories.
+
+Une capacité `ability/<slug>` (réf longue `codex:ability/<slug>`) décrit un
+pouvoir, une technique ou une bénédiction propre à un univers, absent des
+règles : les capacités de rules restent référencées côté rules (`rules:spell/...`,
+`rules:feat/...`), le codex ne les duplique pas. `data` strict : `kind`
+(catégorie libre, défaut `other`), `effect` et `cost` (textes bilingues),
+`usage` (`max_uses` 1..1000 et `recharge` `short_rest|long_rest|none`) et
+`prerequisites` (liste de textes bilingues). Les effets sont purement
+descriptifs : aucun moteur d'effet exécutable en v1, characters et gm-agents
+interprètent le texte. Visibilité, révélations par champ, recherche, export
+Markdown et sources suivent les autres types. Introduit par la migration 6.
 
 `sources` conserve référence, licence, attribution exacte et mention des
 modifications pour chaque contenu externe. Réponses REST/MCP, extraits,
@@ -322,6 +333,7 @@ rôle et délégation validés ; le nom de l'outil ne donne aucun privilège.
 | `search_lore` | univers, q, mode, campagne, types/tags, lang, limit/offset ; page autorisée |
 | `get_location` | univers, id `location/...`, campagne/lang ; lieu et liens autorisés |
 | `get_npc` | univers, id `npc/...`, campagne/lang ; narrative, statistiques résolues si autorisées, sources |
+| `get_ability` | univers, id `ability/...`, campagne/lang ; capacité autorisée (lecture seule) |
 | `get_scene` | univers, id `scene/...`, campagne/lang ; scène, rencontres/indices autorisés |
 | `list_scenes` | univers, scenario_id, act_id facultatif, campagne/lang, limit/offset ; ordre scénario/acte/scène puis id |
 | `reveal` | univers, campagne, resource_id, scope presence/all_fields/field, field_path requis pour field ; mutation, scope `codex:reveal` |

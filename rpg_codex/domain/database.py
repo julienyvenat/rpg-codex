@@ -7,15 +7,16 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine, Session, select
 
 from rpg_codex.config import Settings
-from .models import SchemaVersion, Entity, Relation
+from .models import SchemaVersion, Entity, Relation, ScenarioPosition
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
     3: ("codex_scenario_position",),
     4: ("codex_document_segment", "codex_index_job", "codex_embedding_consent"),
     5: ("codex_archive_extension",),
+    6: (),
 }
 
 
@@ -70,7 +71,17 @@ def _baseline_tables():
     return metadata
 
 
-def _expand_entity_types(connection):
+V3_ENTITY_TYPES = ("location", "npc", "faction", "item", "lore", "scenario", "act", "scene", "encounter", "clue")
+V6_ENTITY_TYPES = V3_ENTITY_TYPES[:4] + ("ability",) + V3_ENTITY_TYPES[4:]
+
+
+def _type_check(types):
+    return "type IN (" + ",".join("'" + value + "'" for value in types) + ")"
+
+
+def _expand_entity_types(connection, types):
+    # Each migration freezes its own type list, whatever the current model allows.
+    check = _type_check(types)
     if connection.dialect.name == "postgresql":
         constraints = inspect(connection).get_check_constraints("codex_entity")
         matches = [value for value in constraints if "type" in value["sqltext"] and "location" in value["sqltext"]]
@@ -78,17 +89,22 @@ def _expand_entity_types(connection):
             raise ValueError("Unexpected entity type constraint")
         quote = connection.dialect.identifier_preparer.quote
         connection.exec_driver_sql("ALTER TABLE codex_entity DROP CONSTRAINT " + quote(matches[0]["name"]))
-        constraint = next(value for value in Entity.__table__.constraints
-                          if isinstance(value, CheckConstraint) and value.name == "codex_entity_type_allowed")
-        connection.exec_driver_sql("ALTER TABLE codex_entity ADD CONSTRAINT codex_entity_type_allowed CHECK (" + str(constraint.sqltext) + ")")
+        connection.exec_driver_sql("ALTER TABLE codex_entity ADD CONSTRAINT codex_entity_type_allowed CHECK (" + check + ")")
     else:
         # SQLite cannot ALTER a CHECK. Preserve inbound relation FKs by rebuilding
         # child/parent tables inside one transaction, with FK enforcement kept on.
-        connection.exec_driver_sql("CREATE TEMP TABLE _codex_relation_backup AS SELECT * FROM codex_relation")
-        Relation.__table__.drop(connection)
+        existing = set(inspect(connection).get_table_names())
+        children = [table for table in (Relation.__table__, ScenarioPosition.__table__) if table.name in existing]
+        for table in children:
+            connection.exec_driver_sql(f"CREATE TEMP TABLE _backup_{table.name} AS SELECT * FROM {table.name}")
+            table.drop(connection)
         metadata = MetaData()
         SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
         temporary = Entity.__table__.to_metadata(metadata, name="_codex_entity_v3")
+        for constraint in list(temporary.constraints):
+            if isinstance(constraint, CheckConstraint) and constraint.name == "codex_entity_type_allowed":
+                temporary.constraints.remove(constraint)
+        temporary.append_constraint(CheckConstraint(check, name="codex_entity_type_allowed"))
         connection.execute(CreateTable(temporary))
         columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in Entity.__table__.columns)
         connection.exec_driver_sql(f"INSERT INTO _codex_entity_v3 ({columns}) SELECT {columns} FROM codex_entity")
@@ -96,10 +112,11 @@ def _expand_entity_types(connection):
         connection.exec_driver_sql("ALTER TABLE _codex_entity_v3 RENAME TO codex_entity")
         for index in Entity.__table__.indexes:
             index.create(connection)
-        Relation.__table__.create(connection)
-        columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in Relation.__table__.columns)
-        connection.exec_driver_sql(f"INSERT INTO codex_relation ({columns}) SELECT {columns} FROM _codex_relation_backup")
-        connection.exec_driver_sql("DROP TABLE _codex_relation_backup")
+        for table in children:
+            table.create(connection)
+            columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in table.columns)
+            connection.exec_driver_sql(f"INSERT INTO {table.name} ({columns}) SELECT {columns} FROM _backup_{table.name}")
+            connection.exec_driver_sql(f"DROP TABLE _backup_{table.name}")
         if connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Invalid references after migration")
 
@@ -124,8 +141,10 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
             if version == 1:
                 _baseline_tables().create_all(connection)
             elif version == 3:
-                _expand_entity_types(connection)
+                _expand_entity_types(connection, V3_ENTITY_TYPES)
                 SQLModel.metadata.tables["codex_scenario_position"].create(connection)
+            elif version == 6:
+                _expand_entity_types(connection, V6_ENTITY_TYPES)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

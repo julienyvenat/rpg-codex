@@ -43,7 +43,7 @@ class Entity(Versioned, table=True):
     __tablename__ = "codex_entity"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("type IN ('location','npc','faction','item','lore','scenario','act','scene','encounter','clue')", name="codex_entity_type_allowed"),
+        CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue')", name="codex_entity_type_allowed"),
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("revision >= 1"),
     )

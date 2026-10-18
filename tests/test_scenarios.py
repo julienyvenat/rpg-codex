@@ -176,7 +176,7 @@ def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(en
         with Session(engine) as session:
             session.add(Entity(**story_entity("scenario", "blocked").model_dump()))
             session.commit()
-    assert migrate(engine) == 5 and migrate(engine) == 5
+    assert migrate(engine) == 6 and migrate(engine) == 6
     access = AccessService(Repository(engine), Membership())
     assert access.get_entity(owner, "universe/coast", "location/child", bilingual=True) == before
     assert access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"] == revelations_before

@@ -32,7 +32,7 @@ class DomainError(Exception):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -184,6 +184,8 @@ class Repository:
 
     def _validate_entity(self, session, value, exclude_id=None, *, check_position=True):
         if value.type not in ("location", "npc", "faction", "item", "lore") and current_version_in_session(session) < 3:
+            raise DomainError("schema_not_initialized")
+        if value.type == "ability" and current_version_in_session(session) < 6:
             raise DomainError("schema_not_initialized")
 
         def reference(resource_id, expected_type=None):
