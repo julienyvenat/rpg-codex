@@ -64,6 +64,10 @@ def main():
         entity("faction", "keepers", "Lantern keepers", "Gardiens des lanternes", {"purpose": {"fr": "Maintenir les feux du littoral."}})
         entity("npc", "mara", "Mara", "Mara", {"role": {"en": "Harbor guide", "fr": "Guide du port"}})
         entity("item", "copper-key", "Copper key", "Clé de cuivre", {"category": "key", "weight_kg": 0.1, "properties": {"fr": "Ouvre la porte du phare."}})
+        entity("ability", "lantern-sight", "Lantern sight", "Vision de la lanterne", {"kind": "blessing",
+            "effect": {"en": "The bearer sees through fog and darkness near a lit lantern.", "fr": "Le porteur voit à travers brume et obscurité près d'une lanterne allumée."},
+            "cost": {"fr": "Une prière aux gardiens"}, "usage": {"max_uses": 2, "recharge": "long_rest"},
+            "prerequisites": [{"fr": "Initié des gardiens des lanternes"}]})
         entity("scenario", "missing-light", "The missing light", "La lumière disparue", {"premise": {"fr": "Le phare ne s'allume plus."}, "objectives": [{"fr": "Retrouver la lanterne."}]})
         entity("act", "arrival", "Arrival", "Arrivée", {"scenario_id": "scenario/missing-light", "position": 0, "objective": {"fr": "Comprendre la disparition."}})
         entity("scene", "harbor", "Ask at the harbor", "Enquête au port", {"act_id": "act/arrival", "position": 0, "location_id": "location/harbor", "npc_ids": ["npc/mara"]})
@@ -93,7 +97,7 @@ def main():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(name))
         engine.dispose()
-    print("Example Markdown generated: examples/lantern-coast (11 entities)")
+    print("Example Markdown generated: examples/lantern-coast (12 entities)")
 
 
 if __name__ == "__main__":

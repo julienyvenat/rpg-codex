@@ -124,3 +124,44 @@ def test_rest_and_mcp_read_with_service_grant(http):
     assert not mcp.get("isError") and mcp["structuredContent"] == rest.json()
     bad = call(client, "get_ability", {"universe_id": "universe/coast", "ability_id": "item/night-sight", "campaign_ref": "campaign/a"})
     assert bad["isError"]
+
+
+def test_migration_5_to_6_populated_sqlite_keeps_relations_positions_and_foreign_keys(tmp_path, actors):
+    from sqlalchemy import inspect
+    from rpg_codex.domain.schemas import RelationCreate, UniverseCreate
+    from tests.test_scenarios import hierarchy
+    engine = make_engine(Settings(development=True, database_url=f"sqlite:///{tmp_path / 'pop.db'}"))
+    assert migrate(engine, target_version=5) == 5
+    owner = actors()
+    access = AccessService(Repository(engine), Membership(), RulesFixture())
+    access.create_universe(owner, UniverseCreate(id="universe/coast", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "Coast"}))
+    for slug in ("port", "ward"):
+        access.create_entity(owner, visible(slug))
+    access.create_relation(owner, RelationCreate(id="relation/in", universe_id="universe/coast", source_id="location/port",
+                                                 target_id="location/ward", kind="contains"))
+    hierarchy(access, owner)
+
+    def snapshot():
+        with engine.connect() as connection:
+            return {name: connection.execute(text(f"SELECT * FROM {name} ORDER BY 1, 2")).fetchall()
+                    for name in ("codex_entity", "codex_relation", "codex_scenario_position", "codex_universe")}
+    before = snapshot()
+    assert before["codex_relation"] and before["codex_scenario_position"]
+    with pytest.raises(Exception):
+        with engine.begin() as connection:  # le CHECK v5 refuse encore `ability`
+            connection.execute(text("INSERT INTO codex_entity (id, universe_id, type, name, body, visibility, field_visibility, data, tags, sources, revision, created_at, updated_at)"
+                                    " VALUES ('ability/x','universe/coast','ability','{}','{}','gm','{}','{}','[]','[]',1,'2026-01-01','2026-01-01')"))
+    assert migrate(engine) == 6
+    assert snapshot() == before
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+        assert not [n for n in inspect(connection).get_table_names() if n.startswith("_")]
+        for table in ("codex_relation", "codex_scenario_position"):
+            assert {row[2] for row in connection.exec_driver_sql(f"PRAGMA foreign_key_list({table})")} >= {"codex_entity"}
+    assert migrate(engine) == 6 and snapshot() == before
+    assert access.create_entity(owner, ability())["id"] == "ability/night-sight"
+    with pytest.raises(Exception):  # les FK enfants sont réellement appliquées après reconstruction
+        with engine.begin() as connection:
+            connection.exec_driver_sql("INSERT INTO codex_relation (id, universe_id, source_id, target_id, kind, visibility, field_visibility, revision, created_at, updated_at)"
+                                       " VALUES ('relation/bad','universe/coast','location/none','location/port','contains','gm','{}',1,'2026-01-01','2026-01-01')")

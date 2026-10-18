@@ -65,8 +65,8 @@ et extension_changes, chaque entrée identifiée par path/kind avec change égal
 created, updated, unchanged, removed (extension) ou skipped (consentement ignoré).
 Les changements de can_edit et d'opérations déléguées sont annoncés avant application.
 
-Exemple synthétique : examples/lantern-coast, 11 entités (lieux, PNJ, faction,
-objet, scénario, acte, deux scènes et indice), trois relations, prose EN/FR,
+Exemple synthétique : examples/lantern-coast, 12 entités (lieux, PNJ, faction,
+objet, capacité, scénario, acte, deux scènes et indice), trois relations, prose EN/FR,
 secret MJ et boucle d'issues. Aucune source AIGM ni contenu externe repris.
 Owner user/julien et campagne campaign/lantern-coast doivent être autorisés par
 l'identité/hub du lecteur pour import ; les fichiers ne fournissent pas ces droits.

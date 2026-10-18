@@ -200,7 +200,7 @@ def test_synthetic_example_roundtrip_into_fresh_sqlite_or_postgres(engine, actor
             archive.writestr(path.relative_to(root).as_posix(), path.read_bytes())
     payload = buffer.getvalue()
     original, _ = read_zip(payload)
-    assert sum(record["kind"] == "entity" for record in original) == 11
+    assert sum(record["kind"] == "entity" for record in original) == 12
     migrate(engine)
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     owner = actors("user/julien", campaigns={"campaign/lantern-coast": "gm"})
