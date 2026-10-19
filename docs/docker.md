@@ -1,7 +1,7 @@
 # Image et exécution Docker
 
 L'image multi-étapes installe les wheels et les assets Studio sans checkout, avec
-Python 3.12. La roue vendue `vendor/rpg_kit-0.1.0-py3-none-any.whl` est contrôlée
+Python 3.12. La roue vendue `vendor/rpg_kit-0.1.1-py3-none-any.whl` est contrôlée
 par `sha256sum -c` puis installée par son chemin exact (`--no-index --no-deps
 --force-reinstall`), jamais résolue par son nom. Le processus utilise `codex` UID/GID 10001, un système de fichiers en
 lecture seule dans Compose et un volume persistant `/var/lib/rpg-codex` privé.

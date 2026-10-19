@@ -9,8 +9,8 @@ recherche textuelle/sémantique, archives Obsidian, API REST et MCP HTTP/stdio.
 ```sh
 python3.10 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c -
-.venv/bin/pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.0-py3-none-any.whl
+echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c -
+.venv/bin/pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.1-py3-none-any.whl
 mkdir -p var/codex
 export CODEX_DEVELOPMENT=true
 export CODEX_DATABASE_URL=sqlite:///./var/codex/codex.db
