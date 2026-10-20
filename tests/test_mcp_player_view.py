@@ -6,13 +6,14 @@ import pytest
 
 from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.schemas import EntityPatch
+from tests.test_ability import ability
 from tests.test_access import actors, engine, setup, visible
 from tests.test_mcp import HEADERS, call, rpc
 from tests.test_rest import http
 from tests.test_scenarios import hierarchy
 
 CAMPAIGN = 'campaign/a'
-READ_TOOLS = ('search_lore', 'get_location', 'get_npc', 'get_scene', 'list_scenes')
+READ_TOOLS = ('search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes')
 
 
 @pytest.fixture
@@ -166,3 +167,69 @@ def test_player_view_is_the_same_projection_as_rest_preview_player(lore):
     # the original (unnarrowed) service stays a full view and is untouched by narrowed copies
     assert AccessService.as_player_view.__doc__ and access._read_as_player is False
     assert 'revision' in location(client, 'port')['structuredContent']['location']
+
+
+FIELDS = {'data': 'players', 'data.effect': 'players', 'data.usage': 'players', 'data.usage.max_uses': 'players',
+          'data.usage.recharge': 'players'}
+
+
+def get_ability(client, slug, **extra):
+    return call(client, 'get_ability', {'universe_id': 'universe/coast', 'ability_id': 'ability/' + slug,
+                                        'campaign_ref': CAMPAIGN} | extra)
+
+
+@pytest.fixture
+def abilities(lore):
+    client, token, access, membership, owner = lore
+    access.create_entity(owner, ability('open', visibility='players', field_visibility=FIELDS, body={'en': 'ABILITY_SECRET'}))
+    access.reveal(owner, 'universe/coast', 'ability/open', CAMPAIGN, scope='all_fields')
+    access.create_entity(owner, ability('unrevealed', visibility='players', field_visibility=FIELDS))
+    access.create_entity(owner, ability('vault', visibility='gm', field_visibility={}))
+    return lore
+
+
+def test_get_ability_player_view_reveals_only_what_players_see(abilities):
+    client, token, access, membership, owner = abilities
+    full = get_ability(client, 'open')['structuredContent']
+    assert 'ABILITY_SECRET' in json.dumps(full) and 'revision' in full and full['data']['cost']
+    projected = get_ability(client, 'open', view='player')['structuredContent']
+    assert projected['data']['usage']['max_uses'] == 2 and projected['data']['effect']['text']
+    assert 'ABILITY_SECRET' not in json.dumps(projected) and 'cost' not in projected['data']
+    assert not {'revision', 'visibility', 'field_visibility'} & set(projected)
+    # same bytes as the player's own read (no elevation, no divergence)
+    client.headers['Authorization'] = 'Bearer ' + token('user/player', campaigns={CAMPAIGN: 'player'})
+    assert get_ability(client, 'open')['structuredContent'] == projected
+
+
+def test_get_ability_player_view_gm_only_and_unrevealed_are_not_found(abilities):
+    client, token, access, membership, owner = abilities
+    for slug in ('vault', 'unrevealed'):
+        assert code(get_ability(client, slug, view='player')) == 'not_found'
+        assert not get_ability(client, slug).get('isError')
+        assert not get_ability(client, slug, view='gm').get('isError')
+
+
+def test_get_ability_default_and_gm_view_are_unchanged(abilities):
+    client, token, access, membership, owner = abilities
+    default = get_ability(client, 'open')
+    assert get_ability(client, 'open', view='gm') == default and 'revision' in default['structuredContent']
+    client.headers['Authorization'] = 'Bearer ' + token('user/player', campaigns={CAMPAIGN: 'player'})
+    plain = get_ability(client, 'open')
+    assert get_ability(client, 'open', view='gm') == get_ability(client, 'open', view='player') == plain
+    assert code(get_ability(client, 'vault', view='gm')) == 'not_found'
+
+
+def test_get_ability_view_schema_is_closed_and_still_checks_delegation(abilities):
+    client, token, access, membership, owner = abilities
+    tools = {row['name']: row for row in rpc(client, 'tools/list')['tools']}
+    props = tools['get_ability']['inputSchema']
+    assert props['properties']['view'] == {'default': 'gm', 'enum': ['gm', 'player'], 'title': 'View', 'type': 'string'}
+    assert props['additionalProperties'] is False and 'view' in tools['get_ability']['description']
+    for bad in ('admin', 'PLAYER', '', None, True):
+        assert code(get_ability(client, 'open', view=bad)) == 'validation_error'
+    assert code(get_ability(client, 'open', extra='x')) == 'validation_error'
+    client.headers['Authorization'] = 'Bearer ' + token('service/table')
+    assert code(get_ability(client, 'open', view='player')) == 'not_found'
+    client.headers['Authorization'] = 'Bearer ' + token('service/gm-agents')
+    membership.denied.add(('service/gm-agents', CAMPAIGN))
+    assert code(get_ability(client, 'open', view='player')) == 'forbidden'

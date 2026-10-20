@@ -164,14 +164,14 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     def service_info() -> ServiceInfo:
         return structured({'service': 'rpg-codex', 'version': '0.1.0'})
 
-    @server.tool(description='Chercher le lore visible dans un univers/campagne. Modes text/semantic explicites, lang en/fr, filtres et pagination ; aucune écriture.', annotations=READ)
+    @server.tool(description='Chercher le lore visible dans un univers/campagne. Modes text/semantic explicites, lang en/fr, filtres et pagination  ; view=player sert la projection joueur (réduit les droits, jamais plus) ; aucune écriture.', annotations=READ)
     async def search_lore(universe_id: LocalId, q: Query, ctx: Context, mode: Literal['text', 'semantic'] = 'text',
                           campaign_ref: CampaignRef | None = None, lang: Lang = 'en', types: list[EntityType] | None = None,
                           tags: Tags | None = None, limit: Limit = 20, offset: Offset = 0, view: View = 'gm') -> SearchPage:
         return await invoke(ctx, lambda service, who: service.search(who, universe_id, q, mode=mode, campaign_ref=campaign_ref,
             lang=lang, types=types, tags=tags, limit=limit, offset=offset), view=view)
 
-    @server.tool(description='Lire un lieu location/... et ses relations visibles. Pagination des liens autorisés, langue en/fr, campagne pour joueurs/IA ; aucune écriture.', annotations=READ)
+    @server.tool(description='Lire un lieu location/... et ses relations visibles. Pagination des liens autorisés, langue en/fr, campagne pour joueurs/IA  ; view=player sert la projection joueur (réduit les droits, jamais plus) ; aucune écriture.', annotations=READ)
     async def get_location(universe_id: LocalId, location_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
                            lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> LocationResult:
         def read(service, who):
@@ -192,17 +192,17 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                 return {'location': location, 'relations': service._page([values[key] for key in sorted(values)], limit, offset, lang)}
         return await invoke(ctx, read, view=view)
 
-    @server.tool(description='Lire un PNJ npc/... avec statistiques rules résolues seulement si référence/champs visibles et attribution exacte. Langue/campagne ; aucune écriture.', annotations=READ)
+    @server.tool(description='Lire un PNJ npc/... avec statistiques rules résolues seulement si référence/champs visibles et attribution exacte. Langue/campagne  ; view=player sert la projection joueur (réduit les droits, jamais plus) ; aucune écriture.', annotations=READ)
     async def get_npc(universe_id: LocalId, npc_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
                       lang: Lang = 'en', view: View = 'gm') -> ResourceView:
         return await invoke(ctx, lambda service, who: service.get_npc(who, universe_id, npc_id, campaign_ref=campaign_ref, lang=lang), view=view)
 
-    @server.tool(description='Lire une capacité d’univers ability/... (texte descriptif localisé, coût/usages, prérequis) selon visibilité et campagne ; aucun moteur d’effet ; aucune écriture.', annotations=READ)
+    @server.tool(description='Lire une capacité d’univers ability/... (texte descriptif localisé, coût/usages, prérequis) selon visibilité et campagne ; view=player sert la projection joueur (jamais plus que les droits) ; aucun moteur d’effet ; aucune écriture.', annotations=READ)
     async def get_ability(universe_id: LocalId, ability_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
-                          lang: Lang = 'en') -> ResourceView:
-        return await invoke(ctx, lambda service, who: service.get_ability(who, universe_id, ability_id, campaign_ref=campaign_ref, lang=lang))
+                          lang: Lang = 'en', view: View = 'gm') -> ResourceView:
+        return await invoke(ctx, lambda service, who: service.get_ability(who, universe_id, ability_id, campaign_ref=campaign_ref, lang=lang), view=view)
 
-    @server.tool(description='Lire une scène scene/... et ses rencontres/indices visibles ordonnés. Pagination indépendante de chaque collection, campagne/langue ; aucune écriture.', annotations=READ)
+    @server.tool(description='Lire une scène scene/... et ses rencontres/indices visibles ordonnés. Pagination indépendante de chaque collection, campagne/langue  ; view=player sert la projection joueur (réduit les droits, jamais plus) ; aucune écriture.', annotations=READ)
     async def get_scene(universe_id: LocalId, scene_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
                         lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> SceneResult:
         def read(service, who):
@@ -215,7 +215,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                     for kind, plural in (('encounter', 'encounters'), ('clue', 'clues'))}}
         return await invoke(ctx, read, view=view)
 
-    @server.tool(description='Lister les scènes autorisées d’un scenario/..., act/... optionnel. Ordre acte/scène/id, total filtré, lang en/fr et pagination ; aucune écriture.', annotations=READ)
+    @server.tool(description='Lister les scènes autorisées d’un scenario/..., act/... optionnel. Ordre acte/scène/id, total filtré, lang en/fr et pagination  ; view=player sert la projection joueur (réduit les droits, jamais plus) ; aucune écriture.', annotations=READ)
     async def list_scenes(universe_id: LocalId, scenario_id: LocalId, ctx: Context, act_id: LocalId | None = None,
                           campaign_ref: CampaignRef | None = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> Page:
         return await invoke(ctx, lambda service, who: service.list_scenes(who, universe_id, scenario_id, act_id=act_id,
