@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from copy import deepcopy
+from copy import copy, deepcopy
 from uuid import uuid4
 
 from sqlmodel import select
@@ -25,6 +25,21 @@ class AccessService:
         self.membership = membership or UnavailableMembership()
         self.rules = rules or UnavailableRules()
         self.embeddings = embeddings
+
+    # Lecture « comme un joueur » : portée par l'instance de service (jamais d'état global ni partagé entre appels).
+    _read_as_player = False
+
+    def as_player_view(self):
+        """Copie superficielle de ce service dont les lectures « full » sont servies avec la projection joueur de la campagne.
+
+        Ne fait que RÉDUIRE les droits : identité, délégation de service et membership MJ restent vérifiés par `_context`,
+        les écritures et les accès déjà « player » ne changent pas. Le service d'origine n'est pas modifié."""
+        narrowed = copy(self)
+        narrowed._read_as_player = True
+        return narrowed
+
+    def _narrow(self, operation, mode):
+        return "player" if self._read_as_player and operation == "read" and mode == "full" else mode
 
     @staticmethod
     def _actor(actor, operation):
@@ -65,7 +80,7 @@ class AccessService:
         if owner:
             if operation != "read":
                 self._current(actor, campaign_ref, role="gm" if campaign_ref else None)
-            return universe, "full"
+            return universe, self._narrow(operation, "full")
         if campaign_ref is None or actor.campaigns.get(campaign_ref) not in ("gm", "player"):
             raise DomainError("not_found")
         if actor.token_use == "service":
@@ -73,13 +88,13 @@ class AccessService:
             if grant is None or operation not in grant.operations or actor.campaigns.get(campaign_ref) != "gm":
                 raise DomainError("not_found")
             self._current(actor, campaign_ref, role="gm")
-            return universe, "full"
+            return universe, self._narrow(operation, "full")
         grant = session.get(UniverseGMGrant, (universe_id, actor.sub))
         if actor.campaigns.get(campaign_ref) == "gm" and grant is not None:
             if operation != "read" and not grant.can_edit:
                 raise DomainError("forbidden")
             self._current(actor, campaign_ref, role="gm")
-            return universe, "full"
+            return universe, self._narrow(operation, "full")
         if operation != "read":
             raise DomainError("forbidden")
         return universe, "player"

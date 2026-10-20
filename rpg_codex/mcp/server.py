@@ -30,6 +30,7 @@ from rpg_codex.domain.schemas import EntityPatch, EntityType, LocalId
 Limit = Annotated[int, Field(strict=True, ge=1, le=200)]
 Offset = Annotated[int, Field(strict=True, ge=0)]
 Query = Annotated[str, Field(min_length=1, max_length=1000)]
+View = Literal['gm', 'player']  # 'player' : projection joueur de la campagne ; réduit les droits, ne les étend jamais
 Tags = list[Annotated[str, Field(min_length=1, max_length=100)]]
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
@@ -139,13 +140,15 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         except Exception:
             raise DomainError('unauthorized') from None
 
-    async def invoke(ctx, operation):
+    async def invoke(ctx, operation, view='gm'):
         def execute():
             # SDK wraps exceptions raised by a tool in ToolError. Return domain
             # envelopes here to preserve their precise code through that boundary.
             try:
                 who = caller(ctx)
                 service = access_provider()
+                if view == 'player':
+                    service = service.as_player_view()
                 return structured(operation(service, who))
             except DomainError as exception:
                 return tool_error(exception.code)
@@ -164,13 +167,13 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Chercher le lore visible dans un univers/campagne. Modes text/semantic explicites, lang en/fr, filtres et pagination ; aucune écriture.', annotations=READ)
     async def search_lore(universe_id: LocalId, q: Query, ctx: Context, mode: Literal['text', 'semantic'] = 'text',
                           campaign_ref: CampaignRef | None = None, lang: Lang = 'en', types: list[EntityType] | None = None,
-                          tags: Tags | None = None, limit: Limit = 20, offset: Offset = 0) -> SearchPage:
+                          tags: Tags | None = None, limit: Limit = 20, offset: Offset = 0, view: View = 'gm') -> SearchPage:
         return await invoke(ctx, lambda service, who: service.search(who, universe_id, q, mode=mode, campaign_ref=campaign_ref,
-            lang=lang, types=types, tags=tags, limit=limit, offset=offset))
+            lang=lang, types=types, tags=tags, limit=limit, offset=offset), view=view)
 
     @server.tool(description='Lire un lieu location/... et ses relations visibles. Pagination des liens autorisés, langue en/fr, campagne pour joueurs/IA ; aucune écriture.', annotations=READ)
     async def get_location(universe_id: LocalId, location_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
-                           lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> LocationResult:
+                           lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> LocationResult:
         def read(service, who):
             if not location_id.startswith('location/'):
                 raise DomainError('validation_error')
@@ -187,12 +190,12 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                                        offset=start, **{field: location_id})
                         values.update({row['id']: row for row in extra['items']})
                 return {'location': location, 'relations': service._page([values[key] for key in sorted(values)], limit, offset, lang)}
-        return await invoke(ctx, read)
+        return await invoke(ctx, read, view=view)
 
     @server.tool(description='Lire un PNJ npc/... avec statistiques rules résolues seulement si référence/champs visibles et attribution exacte. Langue/campagne ; aucune écriture.', annotations=READ)
     async def get_npc(universe_id: LocalId, npc_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
-                      lang: Lang = 'en') -> ResourceView:
-        return await invoke(ctx, lambda service, who: service.get_npc(who, universe_id, npc_id, campaign_ref=campaign_ref, lang=lang))
+                      lang: Lang = 'en', view: View = 'gm') -> ResourceView:
+        return await invoke(ctx, lambda service, who: service.get_npc(who, universe_id, npc_id, campaign_ref=campaign_ref, lang=lang), view=view)
 
     @server.tool(description='Lire une capacité d’univers ability/... (texte descriptif localisé, coût/usages, prérequis) selon visibilité et campagne ; aucun moteur d’effet ; aucune écriture.', annotations=READ)
     async def get_ability(universe_id: LocalId, ability_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
@@ -201,7 +204,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
 
     @server.tool(description='Lire une scène scene/... et ses rencontres/indices visibles ordonnés. Pagination indépendante de chaque collection, campagne/langue ; aucune écriture.', annotations=READ)
     async def get_scene(universe_id: LocalId, scene_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
-                        lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> SceneResult:
+                        lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> SceneResult:
         def read(service, who):
             if not scene_id.startswith('scene/'):
                 raise DomainError('validation_error')
@@ -210,13 +213,13 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                 return {'scene': scene, **{plural: service.list_children(who, universe_id, scene_id, kind,
                     campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
                     for kind, plural in (('encounter', 'encounters'), ('clue', 'clues'))}}
-        return await invoke(ctx, read)
+        return await invoke(ctx, read, view=view)
 
     @server.tool(description='Lister les scènes autorisées d’un scenario/..., act/... optionnel. Ordre acte/scène/id, total filtré, lang en/fr et pagination ; aucune écriture.', annotations=READ)
     async def list_scenes(universe_id: LocalId, scenario_id: LocalId, ctx: Context, act_id: LocalId | None = None,
-                          campaign_ref: CampaignRef | None = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> Page:
+                          campaign_ref: CampaignRef | None = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0, view: View = 'gm') -> Page:
         return await invoke(ctx, lambda service, who: service.list_scenes(who, universe_id, scenario_id, act_id=act_id,
-            campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset))
+            campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset), view=view)
 
     @server.tool(description='Révéler à une campagne la présence, tous champs éligibles ou un champ explicite. Écriture scope codex:reveal et membership MJ actuel ; plafonds de visibilité conservés.', annotations=REVEAL)
     async def reveal(universe_id: LocalId, resource_id: LocalId, campaign_ref: CampaignRef,
