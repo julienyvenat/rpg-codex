@@ -42,6 +42,23 @@ d'AccessService comme REST ; les champs absents des vues joueurs restent absents
 Les comptes service ont besoin d'une délégation explicite par univers/campagne
 et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un outil.
 
+### Vue joueur (`view`)
+
+Les cinq outils de lecture de lore (`search_lore`, `get_location`, `get_npc`, `get_scene`,
+`list_scenes`) acceptent `view: "gm" | "player"` (défaut `gm`, enum fermé, autre valeur =
+`validation_error`). Les autres outils, dont les écritures et `get_ability`, n'exposent pas
+l'argument. `view="player"` ne fait que **réduire** les droits : un accès en vue complète
+(propriétaire, MJ, service délégué) est servi avec la projection joueur de la campagne, celle
+de `GET .../preview-player` (même `_project_entity`/`_project_relation`, révélations par campagne
+comprises). Une entité `gm` ou sans révélation de présence → `not_found` ; les champs non
+`players` ou non révélés sont absents ; ni `revision`, ni `visibility`, ni `field_visibility`.
+Identité, délégation de service et membership MJ actuel restent vérifiés comme pour la vue
+complète (un jeton sans délégation reste refusé). Jamais d'élévation : un joueur reçoit la même
+chose avec `view="gm"`, `view="player"` ou sans argument. Le service d'accès n'est pas modifié :
+`AccessService.as_player_view()` renvoie une copie dédiée à l'appel (aucun état global ni partagé,
+donc pas de contamination entre appels concurrents). Il sert à un agent qui doit raconter sans
+dévoiler le lore réservé au MJ ; tests : `tests/test_mcp_player_view.py`.
+
 Outils et entrées/sorties ont un JSON Schema ; champs inconnus refusés. Les
 annotations précisent lecture, idempotence et risque de remplacement des données.
 Les résultats portent structuredContent ainsi qu'un contenu texte JSON équivalent.
