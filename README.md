@@ -70,8 +70,11 @@ SSO : CODEX_UI_ORIGIN et CODEX_HUB_ORIGIN sont des origines HTTPS exactes (HTTP
 loopback permis en développement). Mutations REST par cookie : Origin exact et
 X-CSRF-Token obtenu depuis /auth/me. Par Bearer, JWT revérifié sans repli cookie.
 Les contrôles de membership actuel du hub nécessitent un jeton service audience
-rpg-hub/scope hub:membership dans CODEX_HUB_MEMBERSHIP_TOKEN_FILE, fichier privé
-0600 relu pour rotation. Les opérations concernées échouent sans ce credential.
+rpg-hub/scope hub:membership. Recommandé : CODEX_HUB_SECRET_FILE (secret du client hub
+`codex`, fichier privé 0600) ; codex émet et renouvelle lui-même ses jetons (JWT de
+300 s maximum). Repli : CODEX_HUB_MEMBERSHIP_TOKEN_FILE (jeton déjà émis, relu pour
+rotation, sans renouvellement), ignoré si le secret est configuré. Les opérations
+concernées échouent (503 `service_unavailable`) sans credential.
 Les tokens ne doivent jamais être exposés dans les arguments navigateur.
 
 CODEX_RULES_ORIGIN configure le fournisseur rules de confiance pour les nouvelles

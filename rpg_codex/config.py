@@ -19,6 +19,7 @@ class Settings:
     embedding_origin: str | None = None
     embedding_api_key: str | None = field(default=None, repr=False)
     membership_token_file: Path | None = field(default=None, repr=False)
+    hub_secret_file: Path | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -65,4 +66,5 @@ class Settings:
                    int(os.environ.get('CODEX_EMBEDDING_DIMENSIONS', '16')),
                    os.environ.get('CODEX_EMBEDDING_ORIGIN') or None,
                    os.environ.get('CODEX_EMBEDDING_API_KEY') or None,
-                   Path(os.environ['CODEX_HUB_MEMBERSHIP_TOKEN_FILE']) if os.environ.get('CODEX_HUB_MEMBERSHIP_TOKEN_FILE') else None)
+                   Path(os.environ['CODEX_HUB_MEMBERSHIP_TOKEN_FILE']) if os.environ.get('CODEX_HUB_MEMBERSHIP_TOKEN_FILE') else None,
+                   Path(os.environ['CODEX_HUB_SECRET_FILE']) if os.environ.get('CODEX_HUB_SECRET_FILE') else None)
