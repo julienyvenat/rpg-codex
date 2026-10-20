@@ -23,7 +23,7 @@ Créer le dossier cible avant la commande SQLite. Ne pas ajouter les URLs
 avec secrets dans les commandes enregistrées ; utiliser l'environnement
 privé en production. Le CLI ne restitue pas les erreurs fournisseur brutes.
 
-Les migrations versions 1–6 sont explicites, transactionnelles et idempotentes.
+Les migrations versions 1–7 sont explicites, transactionnelles et idempotentes.
 La liste des tables baseline 1 est figée ; la version 2 ajoute uniquement
 accords MJ/services, liens de campagne et révélations. Une migration depuis
 la version 1 conserve les univers, entités, relations et ids réservés.
@@ -39,6 +39,12 @@ La version 6 élargit le CHECK des types d'entité à `ability` (ALTER TABLE en
 PostgreSQL, reconstruction transactionnelle en SQLite), additivement : aucune
 donnée ni table existante n'est modifiée ; l'écriture d'une capacité avant la
 version 6 échoue en `schema_not_initialized`.
+La version 7 rend les ids d'entités, de relations, de positions et de réservations
+uniques par `(universe_id, id)` au lieu de globalement (voir
+[migration 7](migration-7-universe-ids.md) : procédure, vérification, retour arrière).
+Les baselines 1–6 créent désormais la forme d'origine de ces cinq tables
+(`database.legacy_table`), figée, et la migration 7 les convertit : PostgreSQL par
+`ALTER TABLE` transactionnels, SQLite par reconstruction transactionnelle (FK actives).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier

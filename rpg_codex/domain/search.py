@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from rpg_codex.core.embeddings import DisabledEmbeddings, checked_vectors
-from .database import current_version
+from .database import current_version, index_job_id
 from .models import DocumentSegment, EmbeddingConsent, Entity, IndexJob
 from .repository import DomainError, Repository
 from .schemas import DATA_SCHEMAS
@@ -53,10 +53,6 @@ def segments(value):
     return sorted(found)
 
 
-def job_id(resource_id, revision):
-    return sha256(f"{resource_id}:{revision}".encode()).hexdigest()
-
-
 def external_allowed(session, universe_id):
     consent = session.get(EmbeddingConsent, universe_id)
     return consent is not None and consent.external_allowed
@@ -65,7 +61,7 @@ def external_allowed(session, universe_id):
 class IndexWorker:
     """Trusted operator API; never register these raw operations as HTTP/MCP tools."""
     def __init__(self, repository: Repository, provider=None):
-        if current_version(repository.engine) not in (4, 5, 6):
+        if current_version(repository.engine) not in (4, 5, 6, 7):
             raise DomainError("schema_not_initialized")
         self.repository, self.provider = repository, provider or DisabledEmbeddings()
 
@@ -78,9 +74,9 @@ class IndexWorker:
             resources = list(session.exec(query))
             for resource in resources:
                 self.repository._universe(session, resource.universe_id)
-                value = session.get(IndexJob, job_id(resource.id, resource.revision))
+                value = session.get(IndexJob, index_job_id(resource.universe_id, resource.id, resource.revision))
                 if value is None:
-                    value = IndexJob(id=job_id(resource.id, resource.revision), resource_id=resource.id,
+                    value = IndexJob(id=index_job_id(resource.universe_id, resource.id, resource.revision), resource_id=resource.id,
                                      universe_id=resource.universe_id, revision=resource.revision)
                 value.state, value.error_code = "queued", None
                 session.add(value)
@@ -100,12 +96,13 @@ class IndexWorker:
                 job = session.exec(select(IndexJob).where(IndexJob.id == candidate_id).with_for_update(skip_locked=True)).first()
                 if job is None or job.state not in states:
                     continue
-                resource = session.get(Entity, job.resource_id)
+                resource = session.get(Entity, {"id": job.resource_id, "universe_id": job.universe_id})
                 job.attempts += 1
                 job.error_code = None
                 if job.operation == "delete":
                     if resource is None:
-                        for row in session.exec(select(DocumentSegment).where(DocumentSegment.resource_id == job.resource_id)):
+                        for row in session.exec(select(DocumentSegment).where(
+                                DocumentSegment.universe_id == job.universe_id, DocumentSegment.resource_id == job.resource_id)):
                             session.delete(row)
                         job.state = "done"
                     else:
@@ -130,13 +127,13 @@ class IndexWorker:
                                 vectors = None
                                 job.state, job.error_code = "error", "service_unavailable"
                     for row in session.exec(select(DocumentSegment).where(
-                            DocumentSegment.resource_id == resource.id,
+                            DocumentSegment.universe_id == universe_id, DocumentSegment.resource_id == resource.id,
                             DocumentSegment.embedding_model == self.provider.model,
                             DocumentSegment.embedding_dimension == self.provider.dimensions)):
                         session.delete(row)
                     session.flush()
                     for index, (path, lang, body) in enumerate(pieces):
-                        identity = json.dumps([resource.id, path, lang, body, self.provider.model, self.provider.dimensions], ensure_ascii=False)
+                        identity = json.dumps([universe_id, resource.id, path, lang, body, self.provider.model, self.provider.dimensions], ensure_ascii=False)
                         session.add(DocumentSegment(id=sha256(identity.encode()).hexdigest(), universe_id=universe_id,
                             resource_id=resource.id, field_path=path, lang=lang, revision=resource.revision,
                             body_text=body, embedding_model=self.provider.model, embedding_dimension=self.provider.dimensions,
@@ -148,7 +145,7 @@ class IndexWorker:
 
 class SearchService:
     def __init__(self, access, provider=None):
-        if current_version(access.repository.engine) not in (4, 5, 6):
+        if current_version(access.repository.engine) not in (4, 5, 6, 7):
             raise DomainError("schema_not_initialized")
         self.access, self.provider = access, provider or DisabledEmbeddings()
 

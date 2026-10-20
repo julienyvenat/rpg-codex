@@ -19,7 +19,7 @@ from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, Re
 
 class AccessService:
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -153,8 +153,8 @@ class AccessService:
             hidden = object()
 
             def reference_visible(resource_id):
-                target = session.get(Entity, resource_id)
-                return target is not None and target.universe_id == resource.universe_id and self._revealed(
+                target = session.get(Entity, {"id": resource_id, "universe_id": resource.universe_id})
+                return target is not None and self._revealed(
                     session, resource.universe_id, campaign_ref, target) is not None
 
             single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id"}
@@ -256,14 +256,14 @@ class AccessService:
         if revelations is None:
             return None
         for target in (resource.source_id, resource.target_id):
-            entity = session.get(Entity, target)
+            entity = session.get(Entity, {"id": target, "universe_id": resource.universe_id})
             if entity is None or self._revealed(session, resource.universe_id, campaign_ref, entity) is None:
                 return None
         return {"id": resource.id, "type": "relation", **self._fields(session, resource, revelations, campaign_ref), "lang": lang}
 
     @staticmethod
     def _delete_revelation(session, value):
-        reserved = session.get(ReservedId, value.id)
+        reserved = session.get(ReservedId, {"id": value.id, "universe_id": value.universe_id})
         if reserved is not None:
             reserved.deleted = True
         session.delete(value)
@@ -432,9 +432,11 @@ class AccessService:
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             resource = self.repository._resource(session, Entity, universe_id, entity_id)
-            if session.exec(select(Relation).where((Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
+            if session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
+                    (Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
                 raise DomainError("conflict")
-            for revelation in session.exec(select(Revelation).where(Revelation.resource_id == resource.id)):
+            for revelation in session.exec(select(Revelation).where(
+                    Revelation.universe_id == universe_id, Revelation.resource_id == resource.id)):
                 self._delete_revelation(session, revelation)
             self.repository.delete_entity(universe_id, entity_id, expected_revision)
 
@@ -484,7 +486,8 @@ class AccessService:
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             self.repository._resource(session, Relation, universe_id, relation_id)
-            for revelation in session.exec(select(Revelation).where(Revelation.resource_id == relation_id)):
+            for revelation in session.exec(select(Revelation).where(
+                    Revelation.universe_id == universe_id, Revelation.resource_id == relation_id)):
                 self._delete_revelation(session, revelation)
             self.repository.delete_relation(universe_id, relation_id, expected_revision)
 
@@ -583,7 +586,7 @@ class AccessService:
                 self._delete_revelation(session, revelation)
             for grant in session.exec(select(UniverseServiceGrant).where(
                     UniverseServiceGrant.universe_id == universe_id, UniverseServiceGrant.campaign_ref == campaign_ref)):
-                session.get(ReservedId, grant.id).deleted = True
+                self.repository._reserved(session, universe_id, grant.id).deleted = True
                 session.delete(grant)
             session.flush()
             session.delete(value)
@@ -616,7 +619,7 @@ class AccessService:
             if value is None:
                 value = UniverseServiceGrant(universe_id=universe_id, service_sub=service_sub,
                                              campaign_ref=campaign_ref, operations=operations)
-                self.repository._reserve(session, value.id)
+                self.repository._reserve(session, universe_id, value.id)
             value.operations = sorted(operations)
             session.add(value)
             return value.model_dump()
@@ -628,7 +631,7 @@ class AccessService:
             value = session.get(UniverseServiceGrant, (universe_id, service_sub, campaign_ref))
             if value is None:
                 raise DomainError("not_found")
-            session.get(ReservedId, value.id).deleted = True
+            self.repository._reserved(session, universe_id, value.id).deleted = True
             session.delete(value)
 
     def list_service_grants(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
@@ -685,7 +688,7 @@ class AccessService:
                     value = Revelation(id="revelation/" + str(uuid4()), universe_id=universe_id,
                                        campaign_ref=campaign_ref, resource_id=resource_id, scope=revelation_scope,
                                        field_path=path, revealed_by=actor.sub)
-                    self.repository._reserve(session, value.id)
+                    self.repository._reserve(session, universe_id, value.id)
                     session.add(value)
                 if revelation_scope == scope:
                     result = value

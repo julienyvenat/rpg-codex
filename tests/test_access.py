@@ -115,17 +115,23 @@ def failure(code):
     return pytest.raises(DomainError, match="^"+code+"$")
 
 
-def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, actors):
+def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, actors, tmp_path):
+    from tests.legacy_seed import scratch, transplant
     assert migrate(engine, target_version=1) == 1
     names = inspect(engine).get_table_names()
     assert "codex_entity" in names and "codex_revelation" not in names
+    seeded, scratch_engine = scratch(tmp_path, Membership())
+    seeded.repository.create_universe(UniverseCreate(id="universe/legacy", owner_sub="user/owner", edition_id="dnd5e-srd-5.2.1", name={"fr": "Ancien"}))
+    seeded.repository.create_entity(visible(universe="legacy"))
+    transplant(scratch_engine, engine)
+    scratch_engine.dispose()
     repo = Repository(engine)
-    repo.create_universe(UniverseCreate(id="universe/legacy", owner_sub="user/owner", edition_id="dnd5e-srd-5.2.1", name={"fr": "Ancien"}))
-    repo.create_entity(visible(universe="legacy"))
     with failure("schema_not_initialized"):
         AccessService(repo)
-    assert migrate(engine) == 6 and migrate(engine) == 6
-    assert current_version(engine) == 6
+    with failure("schema_not_initialized"):  # new code refuses to write a pre-7 schema
+        repo.create_entity(visible("other", universe="legacy"))
+    assert migrate(engine) == 7 and migrate(engine) == 7
+    assert current_version(engine) == 7
     membership = Membership()
     access = AccessService(Repository(engine), membership, RulesFixture())
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"

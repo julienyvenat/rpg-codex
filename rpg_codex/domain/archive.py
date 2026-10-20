@@ -221,7 +221,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) != 6:
+        if current_version(access.repository.engine) != 7:
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -362,9 +362,9 @@ class ArchiveService:
                     kind, value = record["kind"], record["resource"]
                     if kind not in ("universe", "entity", "relation"):
                         continue
-                    row = session.get(MODELS[kind], value["id"])
-                    if row is not None and kind != "universe" and row.universe_id != universe_id:
-                        raise DomainError("conflict")
+                    # Entities and relations are identified by (universe, id): an id used in another universe is not visible here.
+                    row = session.get(Universe, value["id"]) if kind == "universe" else session.get(
+                        MODELS[kind], {"id": value["id"], "universe_id": universe_id})
                     schema = {"universe": UniverseCreate, "entity": EntityCreate, "relation": RelationCreate}[kind]
                     fields = {key: deepcopy(value[key]) for key in schema.model_fields}
                     mutable = {key: child for key, child in fields.items() if key not in {"id", "universe_id", "owner_sub", "type"}}
@@ -394,7 +394,7 @@ class ArchiveService:
                 maximum = max([record["resource"]["data"].get("position", 0) for record in entities] +
                     [entity.data.get("position", 0) for entity in session.exec(select(Entity).where(Entity.universe_id == universe_id))] + [0])
                 for index, record in enumerate(moving):
-                    row = session.get(Entity, record["resource"]["id"])
+                    row = session.get(Entity, {"id": record["resource"]["id"], "universe_id": universe_id})
                     if row.data.get("position") != record["resource"]["data"]["position"] or any(
                         row.data.get(key) != record["resource"]["data"].get(key) for key in ("act_id", "scenario_id", "scene_id")):
                         self.access.update_entity(actor, universe_id, row.id, EntityPatch(expected_revision=row.revision,
@@ -413,7 +413,7 @@ class ArchiveService:
                 for record in entities:
                     value = record["resource"]
                     _, fresh, different = changed[value["id"]]
-                    row = session.get(Entity, value["id"])
+                    row = session.get(Entity, {"id": value["id"], "universe_id": universe_id})
                     fields = {key: deepcopy(value[key]) for key in EntityPatch.model_fields if key in value}
                     if fresh or different:
                         self.access.update_entity(actor, universe_id, row.id, EntityPatch(expected_revision=row.revision, **fields), campaign_ref=campaign_ref)
@@ -428,7 +428,7 @@ class ArchiveService:
                         row.sources = wanted
                     self._restore_metadata(session, row, value, fresh)
                     if fresh:
-                        for job in session.exec(select(IndexJob).where(IndexJob.resource_id == row.id)):
+                        for job in session.exec(select(IndexJob).where(IndexJob.universe_id == universe_id, IndexJob.resource_id == row.id)):
                             session.delete(job)
                         session.flush()
                         self.access.repository._enqueue_index(session, row)
@@ -441,9 +441,9 @@ class ArchiveService:
                     if fresh:
                         self.access.create_relation(actor, RelationCreate.model_validate(fields), campaign_ref=campaign_ref)
                     elif different:
-                        self.access.update_relation(actor, universe_id, value["id"], RelationPatch(expected_revision=session.get(Relation, value["id"]).revision,
+                        self.access.update_relation(actor, universe_id, value["id"], RelationPatch(expected_revision=session.get(Relation, {"id": value["id"], "universe_id": universe_id}).revision,
                             **{key: child for key, child in fields.items() if key in RelationPatch.model_fields}), campaign_ref=campaign_ref)
-                    self._restore_metadata(session, session.get(Relation, value["id"]), value, fresh)
+                    self._restore_metadata(session, session.get(Relation, {"id": value["id"], "universe_id": universe_id}), value, fresh)
                 self._authority_records(session, actor, universe_id, records, report, restore_consent)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
@@ -538,9 +538,9 @@ class ArchiveService:
         temporary_id = row.id
         if temporary_id == desired_id:
             return
-        self.access.repository._reserve(session, desired_id)
+        self.access.repository._reserve(session, row.universe_id, desired_id)
         row.id = desired_id
         session.add(row)
-        reserved = session.get(ReservedId, temporary_id)
+        reserved = session.get(ReservedId, {"id": temporary_id, "universe_id": row.universe_id})
         if reserved is not None:
             session.delete(reserved)  # An id created only inside this uncommitted restore was never public.

@@ -1,15 +1,19 @@
 """Explicit baseline migration. Startup never creates or migrates business tables."""
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, MetaData, event, inspect, text
+from hashlib import sha256
+
+from sqlalchemy import (Boolean, CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, Integer, JSON, MetaData,
+                        PrimaryKeyConstraint, Table, UniqueConstraint, event, inspect, text)
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, create_engine, Session, select
+from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import SchemaVersion, Entity, Relation, ScenarioPosition
+from .models import (Entity, IndexJob, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -17,6 +21,7 @@ MIGRATION_TABLES = {
     4: ("codex_document_segment", "codex_index_job", "codex_embedding_consent"),
     5: ("codex_archive_extension",),
     6: (),
+    7: (),
 }
 
 
@@ -55,14 +60,80 @@ def current_version(engine) -> int:
         return _version(connection)
 
 
+def index_job_id(universe_id, resource_id, revision):
+    """Job ids are per universe: the same local resource id may exist in several universes."""
+    return sha256(f"{universe_id}:{resource_id}:{revision}".encode()).hexdigest()
+
+
+def _legacy_job_id(resource_id, revision):
+    return sha256(f"{resource_id}:{revision}".encode()).hexdigest()
+
+
+def _timestamp(name):
+    return Column(name, DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+def _legacy_tables(metadata):
+    """Schema 1-6 shape of the tables whose identity changed in version 7 (ids unique globally, not per universe).
+
+    Frozen on purpose: migrations 1-6 keep creating exactly what existing installations hold, and migration 7 converts
+    it. Never edit these definitions; change ``models.py`` and add a migration instead."""
+    SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
+    universe_fk = lambda: ForeignKeyConstraint(["universe_id"], ["codex_universe.id"])
+    Table("codex_reserved_id", metadata, Column("id", AutoString(200), primary_key=True),
+          Column("deleted", Boolean, nullable=False))
+    versioned = lambda: (Column("revision", Integer, nullable=False), _timestamp("created_at"), _timestamp("updated_at"))
+    Table("codex_entity", metadata, *versioned(), Column("id", AutoString(200), primary_key=True),
+          Column("universe_id", AutoString, nullable=False, index=True), Column("type", AutoString, nullable=False, index=True),
+          Column("name", JSON, nullable=False), Column("body", JSON), Column("visibility", AutoString, nullable=False),
+          Column("field_visibility", JSON, nullable=False), Column("data", JSON, nullable=False),
+          Column("tags", JSON, nullable=False), Column("sources", JSON, nullable=False),
+          universe_fk(), UniqueConstraint("universe_id", "id"),
+          CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue')",
+                          name="codex_entity_type_allowed"),
+          CheckConstraint("visibility IN ('gm','players')"), CheckConstraint("revision >= 1"))
+    Table("codex_relation", metadata, *versioned(), Column("id", AutoString(200), primary_key=True),
+          Column("universe_id", AutoString, nullable=False, index=True), Column("source_id", AutoString, nullable=False),
+          Column("target_id", AutoString, nullable=False), Column("kind", AutoString, nullable=False),
+          Column("visibility", AutoString, nullable=False), Column("field_visibility", JSON, nullable=False),
+          universe_fk(),
+          ForeignKeyConstraint(["universe_id", "source_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+          ForeignKeyConstraint(["universe_id", "target_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+          UniqueConstraint("universe_id", "kind", "source_id", "target_id"),
+          CheckConstraint("kind IN ('contains','member_of','located_in','knows','allied_with','opposed_to','related_to')"),
+          CheckConstraint("visibility IN ('gm','players')"), CheckConstraint("source_id <> target_id"),
+          CheckConstraint("revision >= 1"),
+          Index("codex_one_location_parent", "target_id", unique=True,
+                sqlite_where=text("kind = 'contains'"), postgresql_where=text("kind = 'contains'")))
+    Table("codex_scenario_position", metadata, Column("entity_id", AutoString(200), primary_key=True),
+          Column("universe_id", AutoString, nullable=False, index=True), Column("parent_id", AutoString(200), nullable=False, index=True),
+          Column("child_type", AutoString, nullable=False), Column("position", Integer, nullable=False),
+          ForeignKeyConstraint(["universe_id", "entity_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+          ForeignKeyConstraint(["universe_id", "parent_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+          UniqueConstraint("universe_id", "parent_id", "child_type", "position"),
+          CheckConstraint("child_type IN ('act','scene','encounter','clue')"), CheckConstraint("position >= 0"))
+    Table("codex_index_job", metadata, Column("id", AutoString(64), primary_key=True),
+          Column("universe_id", AutoString, nullable=False, index=True), Column("resource_id", AutoString(200), nullable=False, index=True),
+          Column("revision", Integer, nullable=False), Column("operation", AutoString, nullable=False),
+          Column("state", AutoString, nullable=False), Column("attempts", Integer, nullable=False),
+          Column("error_code", AutoString), _timestamp("created_at"), universe_fk(),
+          UniqueConstraint("resource_id", "revision"),
+          CheckConstraint("operation IN ('upsert','delete')"), CheckConstraint("state IN ('queued','done','stale','error')"))
+    return metadata
+
+
+def legacy_table(name):
+    """Schema 1-6 definition of one of the version-7 tables (for the migration chain and its tests)."""
+    return _legacy_tables(MetaData()).tables[name]
+
+
 BASE_ENTITY_TYPES = "type IN ('location','npc','faction','item','lore')"
 
 
 def _baseline_tables():
     # Freeze baseline type constraint even when the current model supports more types.
-    metadata = MetaData()
-    for name in MIGRATION_TABLES[1]:
-        SQLModel.metadata.tables[name].to_metadata(metadata)
+    metadata = _legacy_tables(MetaData())
+    SQLModel.metadata.tables["codex_schema_version"].to_metadata(metadata)
     entity = metadata.tables["codex_entity"]
     for constraint in list(entity.constraints):
         if isinstance(constraint, CheckConstraint) and "type" in str(constraint.sqltext):
@@ -94,23 +165,25 @@ def _expand_entity_types(connection, types):
         # SQLite cannot ALTER a CHECK. Preserve inbound relation FKs by rebuilding
         # child/parent tables inside one transaction, with FK enforcement kept on.
         existing = set(inspect(connection).get_table_names())
-        children = [table for table in (Relation.__table__, ScenarioPosition.__table__) if table.name in existing]
+        legacy = _legacy_tables(MetaData())
+        entity_table = legacy.tables["codex_entity"]
+        children = [legacy.tables[name] for name in ("codex_relation", "codex_scenario_position") if name in existing]
         for table in children:
             connection.exec_driver_sql(f"CREATE TEMP TABLE _backup_{table.name} AS SELECT * FROM {table.name}")
             table.drop(connection)
         metadata = MetaData()
         SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
-        temporary = Entity.__table__.to_metadata(metadata, name="_codex_entity_v3")
+        temporary = entity_table.to_metadata(metadata, name="_codex_entity_v3")
         for constraint in list(temporary.constraints):
             if isinstance(constraint, CheckConstraint) and constraint.name == "codex_entity_type_allowed":
                 temporary.constraints.remove(constraint)
         temporary.append_constraint(CheckConstraint(check, name="codex_entity_type_allowed"))
         connection.execute(CreateTable(temporary))
-        columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in Entity.__table__.columns)
+        columns = ", ".join(connection.dialect.identifier_preparer.quote(value.name) for value in entity_table.columns)
         connection.exec_driver_sql(f"INSERT INTO _codex_entity_v3 ({columns}) SELECT {columns} FROM codex_entity")
-        Entity.__table__.drop(connection)
+        entity_table.drop(connection)
         connection.exec_driver_sql("ALTER TABLE _codex_entity_v3 RENAME TO codex_entity")
-        for index in Entity.__table__.indexes:
+        for index in entity_table.indexes:
             index.create(connection)
         for table in children:
             table.create(connection)
@@ -119,6 +192,141 @@ def _expand_entity_types(connection, types):
             connection.exec_driver_sql(f"DROP TABLE _backup_{table.name}")
         if connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Invalid references after migration")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 7: entity/relation/reservation identity is (universe, id) instead of a global id.
+# Idempotent (each step inspects the live schema and skips what is already converted), lossless (row counts are checked
+# inside the transaction, which is rolled back on any mismatch) and transactional on both PostgreSQL and SQLite.
+# ---------------------------------------------------------------------------------------------------------------------
+V7_TABLES = ("codex_reserved_id", "codex_entity", "codex_relation", "codex_scenario_position", "codex_index_job")
+RESERVED_UNIVERSE = """COALESCE(
+    (SELECT e.universe_id FROM codex_entity e WHERE e.id = {r}.id),
+    (SELECT x.universe_id FROM codex_relation x WHERE x.id = {r}.id),
+    (SELECT u.id FROM codex_universe u WHERE u.id = {r}.id),
+    (SELECT v.universe_id FROM codex_revelation v WHERE v.id = {r}.id),
+    (SELECT g.universe_id FROM codex_service_grant g WHERE g.id = {r}.id),
+    (SELECT MIN(j.universe_id) FROM codex_index_job j WHERE j.resource_id = {r}.id),
+    '')"""
+
+
+def _count(connection, table):
+    return connection.exec_driver_sql(f"SELECT COUNT(*) FROM {table}").scalar_one()
+
+
+def _pk(connection, table):
+    return inspect(connection).get_pk_constraint(table)
+
+
+def _job_unique_is_global(connection):
+    return any(set(value["column_names"]) == {"resource_id", "revision"}
+               for value in inspect(connection).get_unique_constraints("codex_index_job"))
+
+
+def _location_index_is_global(connection):
+    return any(value["name"] == "codex_one_location_parent" and list(value["column_names"]) != ["universe_id", "target_id"]
+               for value in inspect(connection).get_indexes("codex_relation"))
+
+
+def _v7_pending(connection):
+    """Names of the version-7 tables that still have the pre-7 identity (empty once the migration is complete)."""
+    inspector = inspect(connection)
+    pending = []
+    if "universe_id" not in {value["name"] for value in inspector.get_columns("codex_reserved_id")} \
+            or set(_pk(connection, "codex_reserved_id")["constrained_columns"]) != {"id", "universe_id"}:
+        pending.append("codex_reserved_id")
+    if set(_pk(connection, "codex_entity")["constrained_columns"]) != {"id", "universe_id"}:
+        pending.append("codex_entity")
+    if set(_pk(connection, "codex_relation")["constrained_columns"]) != {"id", "universe_id"} or _location_index_is_global(connection):
+        pending.append("codex_relation")
+    if set(_pk(connection, "codex_scenario_position")["constrained_columns"]) != {"entity_id", "universe_id"}:
+        pending.append("codex_scenario_position")
+    if _job_unique_is_global(connection):
+        pending.append("codex_index_job")
+    return pending
+
+
+def _sqlite_rebuild(connection, table, select=None):
+    """Recreate ``table`` from the current model, copying its rows (SQLite cannot ALTER a primary key)."""
+    quote = connection.dialect.identifier_preparer.quote
+    backup = f"_backup_{table.name}"
+    connection.exec_driver_sql(f"CREATE TEMP TABLE {backup} AS SELECT * FROM {table.name}")
+    table.drop(connection)
+    table.create(connection)
+    columns = ", ".join(quote(value.name) for value in table.columns)
+    connection.exec_driver_sql(f"INSERT INTO {table.name} ({columns}) SELECT {select or columns} FROM {backup}")
+    connection.exec_driver_sql(f"DROP TABLE {backup}")
+
+
+def _postgres_primary_key(connection, table, columns):
+    value = _pk(connection, table)
+    if set(value["constrained_columns"]) == set(columns):
+        return
+    quote = connection.dialect.identifier_preparer.quote
+    if value["name"]:
+        connection.exec_driver_sql(f"ALTER TABLE {table} DROP CONSTRAINT {quote(value['name'])}")
+    connection.exec_driver_sql(f"ALTER TABLE {table} ADD CONSTRAINT {table}_pkey PRIMARY KEY ({', '.join(columns)})")
+
+
+def _scope_ids_per_universe(connection):
+    pending = _v7_pending(connection)
+    if not pending:
+        return
+    before = {name: _count(connection, name) for name in V7_TABLES}
+    if connection.dialect.name == "postgresql":
+        if "codex_reserved_id" in pending:
+            if "universe_id" not in {value["name"] for value in inspect(connection).get_columns("codex_reserved_id")}:
+                connection.exec_driver_sql("ALTER TABLE codex_reserved_id ADD COLUMN universe_id VARCHAR(200)")
+            connection.exec_driver_sql("UPDATE codex_reserved_id SET universe_id = " + RESERVED_UNIVERSE.format(r="codex_reserved_id")
+                                       + " WHERE universe_id IS NULL")
+            connection.exec_driver_sql("ALTER TABLE codex_reserved_id ALTER COLUMN universe_id SET NOT NULL")
+            _postgres_primary_key(connection, "codex_reserved_id", ("id", "universe_id"))
+        for table, columns in (("codex_entity", ("id", "universe_id")), ("codex_relation", ("id", "universe_id")),
+                               ("codex_scenario_position", ("entity_id", "universe_id"))):
+            if table in pending:
+                _postgres_primary_key(connection, table, columns)
+        if _location_index_is_global(connection):
+            connection.exec_driver_sql("DROP INDEX codex_one_location_parent")
+            connection.exec_driver_sql("CREATE UNIQUE INDEX codex_one_location_parent ON codex_relation (universe_id, target_id) "
+                                       "WHERE kind = 'contains'")
+        if _job_unique_is_global(connection):
+            for value in inspect(connection).get_unique_constraints("codex_index_job"):
+                if set(value["column_names"]) == {"resource_id", "revision"}:
+                    connection.exec_driver_sql("ALTER TABLE codex_index_job DROP CONSTRAINT "
+                                               + connection.dialect.identifier_preparer.quote(value["name"]))
+            connection.exec_driver_sql("ALTER TABLE codex_index_job ADD CONSTRAINT codex_index_job_universe_id_resource_id_revision_key "
+                                       "UNIQUE (universe_id, resource_id, revision)")
+    else:
+        if "codex_reserved_id" in pending:
+            if "universe_id" in {value["name"] for value in inspect(connection).get_columns("codex_reserved_id")}:
+                select = "id, universe_id, deleted"
+            else:
+                select = "id, " + RESERVED_UNIVERSE.format(r="_backup_codex_reserved_id") + ", deleted"
+            _sqlite_rebuild(connection, ReservedId.__table__, select)
+        if "codex_index_job" in pending:
+            _sqlite_rebuild(connection, IndexJob.__table__)
+        if {"codex_entity", "codex_relation", "codex_scenario_position"} & set(pending):
+            children = (Relation.__table__, ScenarioPosition.__table__)
+            for table in children:
+                connection.exec_driver_sql(f"CREATE TEMP TABLE _backup_{table.name} AS SELECT * FROM {table.name}")
+                table.drop(connection)
+            _sqlite_rebuild(connection, Entity.__table__)
+            quote = connection.dialect.identifier_preparer.quote
+            for table in children:
+                table.create(connection)
+                columns = ", ".join(quote(value.name) for value in table.columns)
+                connection.exec_driver_sql(f"INSERT INTO {table.name} ({columns}) SELECT {columns} FROM _backup_{table.name}")
+                connection.exec_driver_sql(f"DROP TABLE _backup_{table.name}")
+    # Job ids now include the universe; rows keep their (universe, resource, revision) identity.
+    for old, universe_id, resource_id, revision in connection.exec_driver_sql(
+            "SELECT id, universe_id, resource_id, revision FROM codex_index_job").all():
+        new = index_job_id(universe_id, resource_id, revision)
+        if new != old:
+            connection.execute(text("UPDATE codex_index_job SET id = :new WHERE id = :old"), {"new": new, "old": old})
+    if {name: _count(connection, name) for name in V7_TABLES} != before or _v7_pending(connection):
+        raise ValueError("Identity migration did not preserve the data")
+    if connection.dialect.name == "sqlite" and connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+        raise ValueError("Invalid references after migration")
 
 
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
@@ -139,12 +347,15 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
             if any(name in existing for name in names):
                 raise ValueError("Unversioned codex tables require manual repair")
             if version == 1:
-                _baseline_tables().create_all(connection)
+                baseline = _baseline_tables()
+                baseline.create_all(connection, tables=[baseline.tables[name] for name in names])
             elif version == 3:
                 _expand_entity_types(connection, V3_ENTITY_TYPES)
-                SQLModel.metadata.tables["codex_scenario_position"].create(connection)
+                legacy_table("codex_scenario_position").create(connection)
             elif version == 6:
                 _expand_entity_types(connection, V6_ENTITY_TYPES)
+            elif version == 7:
+                _scope_ids_per_universe(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
@@ -155,17 +366,18 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                     else:
                         connection.exec_driver_sql("CREATE VIRTUAL TABLE temp.codex_fts_probe USING fts5(body)")
                         connection.exec_driver_sql("DROP TABLE temp.codex_fts_probe")
-                tables = [SQLModel.metadata.tables[name] for name in names]
-                SQLModel.metadata.create_all(connection, tables=tables)
+                # document_segment and embedding_consent are unchanged by version 7; index_job keeps its pre-7 shape here.
+                SQLModel.metadata.create_all(connection, tables=[SQLModel.metadata.tables[name] for name in names
+                                                                 if name != "codex_index_job"])
+                if "codex_index_job" in names:
+                    legacy_table("codex_index_job").create(connection)
             connection.execute(SchemaVersion.__table__.insert().values(version=version))
             existing.update(names)
             if version == 4:
                 # Bootstrap current entities as jobs without reading prose outside the database.
-                from hashlib import sha256
-                from .models import IndexJob
                 rows = connection.exec_driver_sql("SELECT id, universe_id, revision FROM codex_entity").all()
                 for resource_id, universe_id, revision in rows:
-                    job_id = sha256(f"{resource_id}:{revision}".encode()).hexdigest()
-                    connection.execute(IndexJob.__table__.insert().values(id=job_id, resource_id=resource_id,
+                    job_id = _legacy_job_id(resource_id, revision)
+                    connection.execute(legacy_table("codex_index_job").insert().values(id=job_id, resource_id=resource_id,
                         universe_id=universe_id, revision=revision, operation="upsert", state="queued", attempts=0))
     return target_version
