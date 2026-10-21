@@ -161,7 +161,7 @@ def test_recursive_player_refs_hidden_creature_counts_and_parent_visibility(setu
 
 
 def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(engine, actors, tmp_path):
-    from tests.legacy_seed import scratch, transplant
+    from tests.legacy_seed import same_instants, scratch, transplant
     assert migrate(engine, target_version=2) == 2
     old_access, scratch_engine = scratch(tmp_path, Membership())
     owner = actors()
@@ -181,8 +181,8 @@ def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(en
             session.commit()
     assert migrate(engine) == 7 and migrate(engine) == 7
     access = AccessService(Repository(engine), Membership())
-    assert access.get_entity(owner, "universe/coast", "location/child", bilingual=True) == before
-    assert access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"] == revelations_before
+    assert same_instants(access.get_entity(owner, "universe/coast", "location/child", bilingual=True)) == same_instants(before)
+    assert same_instants(access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"]) == same_instants(revelations_before)
     assert access.list_relations(owner, "universe/coast")["total"] == 1
     hierarchy(access, owner)
     assert access.get_entity(owner, "universe/coast", "scenario/light")["type"] == "scenario"

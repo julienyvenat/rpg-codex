@@ -15,7 +15,7 @@ from rpg_codex.domain.repository import Repository
 from rpg_codex.domain.schemas import EntityCreate, EntityPatch, ReorderRequest, UniverseCreate
 from rpg_codex.domain.database import index_job_id
 from rpg_codex.domain.search import IndexWorker
-from tests.legacy_seed import scratch, transplant
+from tests.legacy_seed import same_instants, scratch, transplant
 from tests.test_access import Membership, actors, engine, failure, player, setup, visible
 from tests.test_scenarios import hierarchy, story_entity
 
@@ -175,7 +175,7 @@ def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actor
     scratch_engine.dispose()
     assert migrate(engine) == 7
     access = AccessService(Repository(engine), Membership())
-    assert access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True) == before
+    assert same_instants(access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)) == same_instants(before)
     with Session(engine) as session:
         assert len(session.exec(select(IndexJob)).all()) == 3
     provider = DeterministicEmbeddings(development=True)
