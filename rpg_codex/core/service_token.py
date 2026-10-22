@@ -49,8 +49,10 @@ def read_hub_secret(path):
 
 
 class ServiceTokenProvider:
-    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic):
+    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic, scopes=None):
         self.origin, self.secret_file, self.transport, self.clock = origin, secret_file, transport, clock
+        self.scopes = list(SCOPES if scopes is None else scopes)
+        if self.scopes not in (["hub:membership"], ["hub:read"]): raise ValueError('Unsupported hub scopes')
         self._token, self._valid_until = None, 0.0
         self._blocked_until, self._blocked_error, self._blocked_sig = 0.0, None, None
         self._lock = Lock()
@@ -100,7 +102,7 @@ class ServiceTokenProvider:
 
     def _fetch(self):
         secret = read_hub_secret(self.secret_file)
-        body = {"service": SERVICE, "secret": secret, "audience": AUDIENCE, "scopes": SCOPES}
+        body = {"service": SERVICE, "secret": secret, "audience": AUDIENCE, "scopes": self.scopes}
         try:
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False,
                                          transport=self.transport) as client:

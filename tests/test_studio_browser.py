@@ -13,9 +13,16 @@ from playwright.sync_api import sync_playwright, expect
 from tests.studio_browser_harness import live_fixture, login
 
 
+def choose_rule(page, ref):
+    page.get_by_label('Rechercher par nom', exact=True).fill(ref.rsplit('/', 1)[-1])
+    page.get_by_role('button', name='Rechercher', exact=True).click()
+    page.get_by_label('Choisir dans les résultats', exact=True).select_option(ref)
+
+
 def create_entity(page, section, slug, name, fill=None):
     page.get_by_role('button', name=section, exact=True).click()
     page.get_by_role('button', name='Créer · '+section, exact=True).click()
+    page.get_by_text('Options avancées · identifiant', exact=True).click()
     page.get_by_label('Identifiant de la fiche', exact=True).fill(slug)
     page.get_by_label('Nom · English', exact=True).fill(name)
     if fill:
@@ -28,6 +35,7 @@ def create_entity(page, section, slug, name, fill=None):
 
 def nested(page, button, slug, name, fill=None):
     page.get_by_role('button', name=button, exact=True).click()
+    page.get_by_text('Options avancées · identifiant', exact=True).click()
     page.get_by_label('Identifiant de la fiche', exact=True).fill(slug)
     page.get_by_label('Nom · English', exact=True).fill(name)
     if fill:
@@ -52,6 +60,7 @@ def test_real_studio_creation_scenarios_visibility_player_xss_and_archive(tmp_pa
             login(page, fixture, 'reviewadmin')
             page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
             page.get_by_role('button', name='Créer un univers', exact=True).click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('review-world')
             page.get_by_label('Nom · English', exact=True).fill('Lantern Coast')
             page.get_by_label('Nom · Français', exact=True).fill('Côte des lanternes')
@@ -74,6 +83,7 @@ def test_real_studio_creation_scenarios_visibility_player_xss_and_archive(tmp_pa
             create_entity(page, 'Lieux', 'tavern', 'Tavern')
             page.get_by_role('button', name='Relations', exact=True).click()
             page.get_by_role('button', name='Créer une relation', exact=True).click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de la relation', exact=True).fill('port-tavern')
             page.get_by_label('Origine', exact=True).select_option('location/port')
             page.get_by_label('Destination', exact=True).select_option('location/tavern')
@@ -196,7 +206,7 @@ def test_real_studio_rules_structured_forms_reorder_conflict_and_offline_draft()
                 page.get_by_label('Scène parente',exact=True).select_option('scene/dock')
                 page.get_by_label('Position',exact=True).fill('0')
                 page.get_by_role('button',name='Ajouter · Créatures',exact=True).click()
-                page.get_by_label('Référence',exact=True).fill('rules:monster/wolf')
+                choose_rule(page, 'rules:monster/wolf')
                 page.get_by_label('Effectif',exact=True).fill('2')
             create_entity(page,'Rencontres','wolves','Wolves',encounter)
             page.get_by_role('button',name='Modifier la fiche',exact=True).click()
@@ -206,7 +216,7 @@ def test_real_studio_rules_structured_forms_reorder_conflict_and_offline_draft()
             assert context.request.get(fixture.codex_origin+'/api/v1/universes/forms/entities/encounter/wolves').json()['data']['creatures'][0]['count']==3
             def npc_fields():
                 page.get_by_label('Renseigner · Statistiques',exact=True).check()
-                page.get_by_label('Référence',exact=True).fill('rules:monster/wolf')
+                choose_rule(page, 'rules:monster/wolf')
                 page.get_by_label('Points de vie',exact=True).fill('30')
                 page.get_by_label('Renseigner · Actions',exact=True).check()
                 page.get_by_role('button',name='Ajouter · English',exact=True).click()

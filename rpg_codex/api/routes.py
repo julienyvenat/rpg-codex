@@ -29,6 +29,19 @@ VIEW = {'response_model': ResourceView, 'response_model_exclude_unset': True}
 PAGE = {'response_model': Page, 'response_model_exclude_unset': True}
 
 
+@router.get('/studio-choices')
+def studio_choices(who: Actor, service: Access, lang: Lang = 'fr'):
+    service._actor(who, 'read')
+    if who.token_use != 'user': raise DomainError('forbidden')
+    return service.membership.choices(who,lang)
+
+
+@router.get('/studio-editions')
+def studio_editions(who: Actor, service: Access, lang: Lang = 'fr'):
+    service._actor(who, 'read')
+    return service.rules.editions(lang)
+
+
 @router.get('/studio-schema')
 def studio_schema(who: Actor) -> dict:
     from rpg_codex.domain.access import AccessService

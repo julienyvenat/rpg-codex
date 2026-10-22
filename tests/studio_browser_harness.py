@@ -112,7 +112,7 @@ def live_fixture():
                     'codex:universe/review-world', 'dnd5e-srd-5.2.1', 'human')
         hub.state.campaigns.accept(player_actor, hub.state.campaigns.invite(owner_actor, campaign.id))
         secret = hub.state.issuer.register_service(owner.id, owner_cookie, 'codex',
-                    {'rpg-hub':['hub:membership']}, {campaign.id:'gm'}, global_membership=True)
+                    {'rpg-hub':['hub:membership','hub:read']}, {campaign.id:'gm'}, global_membership=True)
         hub.state.issuer.register_ui(owner.id, owner_cookie, 'codex', codex_origin+'/auth/callback')
         token_file = directory/'membership.token'
         settings = Settings(data_dir=directory/'codex', development=True, issuer=hub_origin,
@@ -127,6 +127,29 @@ def live_fixture():
             engine.dispose()
         codex = codex_app(settings, sso_settings=SSOSettings('codex', settings.data_dir,
                     development=True, ui_origin=codex_origin, hub_origin=hub_origin))
+        # Browser catalogues use genuine Hub service tokens, separately scoped.
+        codex.state.runtime.membership.read_provider = lambda: hub.state.issuer.service_token(
+            'codex', secret, 'rpg-hub', ['hub:read'])['access_token']
+        if not settings.rules_origin:
+            from tests.rules_fixture import RulesFixture
+            from rpg_codex.core.rules import RulesProvider
+            def public_rules(request):
+                lang = request.url.params.get('lang', 'en')
+                if request.url.path == '/api/v1/editions':
+                    return httpx.Response(200, json={'lang':lang, 'data':[
+                        {'id':'dnd5e-srd-5.2.1', 'name':'D&D 5e · SRD 5.2.1'}]})
+                if request.url.path == '/api/v1/editions/dnd5e-srd-5.2.1/entities':
+                    kind = request.url.params.get('type', 'equipment')
+                    return httpx.Response(200, json={'lang':lang, 'license':'CC-BY-4.0',
+                        'attribution':'Isolated test catalogue', 'items':[
+                            {'id':kind+'/wolf' if kind == 'monster' else kind+'/rope',
+                             'name':'Wolf' if kind == 'monster' else 'Rope'}]})
+                return httpx.Response(404)
+            public = RulesProvider('https://rules.fixture', transport=httpx.MockTransport(public_rules))
+            class BrowserRules(RulesFixture):
+                editions = staticmethod(public.editions)
+                options = staticmethod(public.options)
+            codex.state.runtime.rules = BrowserRules()
         fixture = Fixture(hub_origin, codex_origin, hub, codex, owner, player,
                           campaign, owner_actor, directory, token_file)
         fixture._service_secret = secret

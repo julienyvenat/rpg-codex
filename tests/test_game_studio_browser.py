@@ -14,7 +14,13 @@ def test_independent_game_studio_journey(tmp_path):
      b=pw.chromium.launch(headless=True);c=b.new_context(viewport={'width':390,'height':844});p=c.new_page();errors=[]
      p.on('pageerror',lambda e:errors.append(str(e)))
      def click(s):p.get_by_role('button',name=s,exact=True).click()
-     def fill(s,v):p.get_by_label(s,exact=True).fill(v)
+     def fill(s,v):
+      if s.startswith('Identifiant de '):
+       p.get_by_text('Options avancées · identifiant',exact=True).click()
+      if s=='Référence':
+       p.get_by_label('Rechercher par nom',exact=True).fill(v.rsplit('/',1)[-1])
+       click('Rechercher');p.get_by_label('Choisir dans les résultats',exact=True).select_option(v)
+      else:p.get_by_label(s,exact=True).fill(v)
      def choose(s,v):p.get_by_label(s,exact=True).select_option(v)
      def save():
       with p.expect_response(lambda r:r.request.method in ('POST','PATCH') and '/api/v1/' in r.url) as response:click('Enregistrer')
