@@ -20,6 +20,7 @@ dependencies = [
     "httpx>=0.27,<1",
     # rpg-kit (vendor/) is never declared here: installed by exact path, see README.
     "jsonschema>=4.20,<5",
+    "pypdf>=6,<7",
 ]
 
 [project.optional-dependencies]

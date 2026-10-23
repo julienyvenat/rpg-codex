@@ -10,7 +10,7 @@ function el(tag, text, cls) {const n=document.createElement(tag);if(text!==undef
 function button(text, action, cls) {const n=el('button',text,cls);n.type='button';n.addEventListener('click',()=>guard(action));return n;}
 function status(text='', error=false) {$('status').textContent=text;$('status').className=error?'error':'success';}
 async function guard(action) {try {await action();} catch(e) {showError(e);}}
-function showError(e) {const code=e.code||'network';const messages={conflict:'Conflit de révision : votre brouillon est conservé. Comparez avec la version serveur avant de réessayer.',service_unavailable:'Service indisponible. Votre brouillon est conservé ; réessayez lorsque le service répond.',unauthorized:'Votre session a expiré. Votre brouillon reste affiché. Reconnectez-vous depuis la page Connexion.',forbidden:'Cette opération n’est pas autorisée. Votre brouillon est conservé.',not_found:'Cette ressource est absente ou n’est pas accessible.',validation_error:'Certains champs sont invalides. Vérifiez les identifiants, références et valeurs du formulaire. Votre brouillon est conservé.',network:'Connexion interrompue. Votre brouillon est conservé.'};status(messages[code]||'Opération impossible. Votre brouillon est conservé.',true);if(code==='unauthorized'){const a=el('a',' Ouvrir la connexion dans un autre onglet');a.href='/';a.target='_blank';a.rel='noopener';$('status').append(a);}}
+function showError(e) {const code=e.code||'network';const messages={external_source_invalid:'Source incompatible : utilisez une adresse HTTPS publique ou un format pris en charge.',external_source_too_large:'Source trop volumineuse : 8 Mo, 200 fiches et 250 000 caractères maximum.',external_source_unavailable:'La source ne répond pas ou refuse la connexion. Vérifiez l’adresse et son jeton éventuel.',external_mapping_invalid:'La liste JSON ou ses champs ne correspondent pas. Vérifiez les options de correspondance.',external_pdf_invalid:'Impossible d’extraire ce PDF. Utilisez un PDF contenant du texte, non chiffré, de 200 pages maximum.',conflict:'Conflit de révision : votre brouillon est conservé. Comparez avec la version serveur avant de réessayer.',service_unavailable:'Service indisponible. Votre brouillon est conservé ; réessayez lorsque le service répond.',unauthorized:'Votre session a expiré. Votre brouillon reste affiché. Reconnectez-vous depuis la page Connexion.',forbidden:'Cette opération n’est pas autorisée. Votre brouillon est conservé.',not_found:'Cette ressource est absente ou n’est pas accessible.',validation_error:'Certains champs sont invalides. Vérifiez les identifiants, références et valeurs du formulaire. Votre brouillon est conservé.',network:'Connexion interrompue. Votre brouillon est conservé.'};status(messages[code]||'Opération impossible. Votre brouillon est conservé.',true);if(code==='unauthorized'){const a=el('a',' Ouvrir la connexion dans un autre onglet');a.href='/';a.target='_blank';a.rel='noopener';$('status').append(a);}}
 async function api(path, options={}) {
  const headers={...(options.headers||{})};
  if(options.method && !['GET','HEAD'].includes(options.method))headers['X-CSRF-Token']=S.me.csrf_token;
@@ -88,7 +88,7 @@ function drawOutline(){const root=$('outline');root.replaceChildren();if(!S.slug
 }
 async function chooseUniverse(){if(!S.slug){S.context={};S.entities=[];S.relations=[];$('outline').replaceChildren();content('Choisissez un univers');return;}
  S.context=await api(base()+'/studio-context'+query());S.universe=await api(base()+query({lang:S.lang,view:S.context.full_view?'bilingual':'localized'}));await reloadData();await navigate(S.view);}
-async function loadUniverses(prefer=S.slug){const controls=[$('campaign'),$('lang'),$('universe'),$('new-universe')];controls.forEach(node=>node.disabled=true);$('nav').hidden=true;$('outline').replaceChildren();content('Chargement de l’univers…');try{const rows=await all('/api/v1/universes');const selectNode=$('universe');selectNode.replaceChildren();const empty=el('option','Choisir un univers');empty.value='';selectNode.append(empty);rows.forEach(row=>{const o=el('option',title(row));o.value=row.id.split('/')[1];selectNode.append(o);});S.slug=rows.some(row=>row.id==='universe/'+prefer)?prefer:(rows[0]?.id.split('/')[1]||'');selectNode.value=S.slug;await chooseUniverse();}finally{controls.forEach(node=>node.disabled=false);}}
+async function loadUniverses(prefer=S.slug){const controls=[$('campaign'),$('lang'),$('universe'),$('new-universe'),$('import-universe')];controls.forEach(node=>node.disabled=true);$('nav').hidden=true;$('outline').replaceChildren();content('Chargement de l’univers…');try{const rows=await all('/api/v1/universes');const selectNode=$('universe');selectNode.replaceChildren();const empty=el('option','Choisir un univers');empty.value='';selectNode.append(empty);rows.forEach(row=>{const o=el('option',title(row));o.value=row.id.split('/')[1];selectNode.append(o);});S.slug=rows.some(row=>row.id==='universe/'+prefer)?prefer:(rows[0]?.id.split('/')[1]||'');selectNode.value=S.slug;await chooseUniverse();}finally{controls.forEach(node=>node.disabled=false);}}
 async function navigate(view){S.view=view;drawNav();if(!S.slug){content('Choisissez un univers');return;}if(view==='universe')await showUniverse();else if(types[view])showList(view);else if(view==='relations')showRelations();else if(view==='search')showSearch();else if(view==='revelations')await showRevelations();else if(view==='archives')showArchives();}
 function showValue(value,parent,key=''){
  if(value===null||value===undefined)return;
@@ -137,12 +137,84 @@ function showArchives(){const node=content('Archives Markdown / Obsidian');if(!S
  const invalidate=()=>{archiveEpoch++;payload=null;revision=null;apply.disabled=true;report.replaceChildren();};file.addEventListener('change',invalidate);consent.addEventListener('change',invalidate);
  form.addEventListener('submit',e=>{e.preventDefault();guard(async()=>{const epoch=archiveEpoch,chosen=file.files[0];if(!chosen)return;if(chosen.size>20*1024*1024){status('Archive trop volumineuse (20 Mio maximum).',true);return;}const bytes=await chosen.arrayBuffer();if(epoch!==archiveEpoch)return;const result=await api(base()+'/import'+query({restore_consent:consent.checked?'true':'false'}),{method:'POST',body:bytes,headers:{'Content-Type':'application/zip'}});if(epoch!==archiveEpoch)return;payload=bytes;revision=result.required_revisions;report.replaceChildren(el('h3','Aperçu sans écriture'));for(const [key,label]of Object.entries({created:'Créations',updated:'Modifications',unchanged:'Inchangés',unknown_files:'Fichiers ignorés'})){report.append(el('p',label+' : '+result[key].length));result[key].forEach(value=>report.append(el('div',value)));}for(const change of [...result.policy_changes,...result.extension_changes].filter(v=>v.change!=='unchanged'))report.append(el('p',change.path+' · '+({created:'Créé',updated:'Modifié',removed:'Retiré',skipped:'Ignoré'})[change.change]));if(result.consent_restore_skipped)report.append(el('p','Consentement externe ignoré, conformément au choix par défaut.'));apply.disabled=false;});});}
 async function previewPage(){S.preview=true;const campaign=new URLSearchParams(location.search).get('campaign_ref');S.slug=location.pathname.split('/').pop();S.campaign=campaign;S.lang=new URLSearchParams(location.search).get('lang')||'en';document.querySelector('header .toolbar').hidden=true;document.querySelector('section.toolbar').hidden=true;$('nav').hidden=true;$('outline').replaceChildren();const result=await api(base()+'/preview-player'+query({lang:S.lang}));S.entities=result.entities;S.relations=result.relations;const node=content('Aperçu joueur · '+campaign);node.classList.add('preview');const back=el('a','Retour au Studio');back.href='/studio';node.append(back);node.append(el('p','Informations révélées aux joueurs de cette campagne.'));result.entities.forEach(row=>readResource(row,node));if(!result.entities.length)node.append(el('p','Aucune ressource révélée.'));if(result.relations.length){node.append(el('h3','Relations visibles'));result.relations.forEach(row=>showValue(row,node));}}
-async function boot(){S.me=await api('/auth/me');if(location.pathname.startsWith('/studio/preview/')){await previewPage();return;}const choices=await api('/api/v1/studio-choices'+query({lang:S.lang},false));S.campaignChoices=choices.items;const contract=await api('/api/v1/studio-schema');S.schemas=contract.schemas;for(const row of S.campaignChoices){const option=el('option',row.label+' · '+(row.role==='gm'?'MJ':'Joueur'));option.value=row.ref;$('campaign').append(option);}if(S.campaignChoices.length&&!S.campaignChoices.some(row=>row.role==='gm')){$('new-universe').hidden=true;S.campaign=S.campaignChoices[0]?.ref||'';$('campaign').value=S.campaign;}
+async function showExternalImport(){
+ const editions=await api('/api/v1/studio-editions'+query({lang:S.lang},false));
+ const node=content('Importer un univers extérieur'),page=screen;S.view='universe';
+ node.append(el('p','1. Choisissez une source. 2. Relisez et modifiez les fiches. 3. Créez votre univers privé. Aucun contenu existant ne sera remplacé.'));
+ const form=el('form');node.append(form);
+ const name=input('Nom du nouvel univers','',form);name.required=true;name.maxLength=300;
+ const edition=select(editions.items.map(r=>[r.id,title(r)]),editions.items[0]?.id||'',false);field('Règles du nouvel univers',edition,form);edition.required=true;
+ const lang=select([['fr','Français'],['en','English']],'fr',false);field('Langue du contenu importé',lang,form);
+ const mode=select([['file','Fichier PDF, texte, Markdown ou JSON'],['url','Page web ou API JSON'],['mcp','Serveur MCP · ressources'],['paste','Coller du texte']],'file',false);field('Source à importer',mode,form);
+ const file=input('Document à importer','',form,'file');file.accept='.pdf,.txt,.md,.json,.html,.htm';
+ const url=input('Adresse HTTPS de la source','',form,'url');url.placeholder='https://…';
+ const paste=el('textarea');field('Texte ou Markdown à importer',paste,form);paste.maxLength=250000;
+ const format=select([['auto','Détecter automatiquement'],['json','JSON'],['html','Page HTML'],['pdf','PDF'],['markdown','Markdown'],['text','Texte']],'auto',false);field('Format de la source',format,form);
+ const advanced=el('details');advanced.append(el('summary','Options de connexion et de correspondance JSON'));form.append(advanced);
+ const bearer=input('Jeton de la source externe (facultatif)','',advanced,'password');bearer.autocomplete='off';bearer.maxLength=4096;
+ advanced.append(el('small','Le jeton est utilisé pour cette lecture seulement. Il n’est pas conservé dans l’univers. Les API sont interrogées en lecture GET, sans pagination automatique.'));
+ const listPath=input('Chemin de la liste JSON (facultatif)','',advanced);listPath.placeholder='Exemple : data.items';
+ const nameKey=input('Champ JSON du nom','name',advanced),bodyKey=input('Champ JSON du texte','description',advanced),typeKey=input('Champ JSON de la catégorie','type',advanced);
+ [listPath,nameKey,bodyKey,typeKey].forEach(c=>c.maxLength=100);
+ const resources=select([]);field('Ressource MCP à importer',resources,form);
+ const listButton=button('Lister les ressources MCP',async()=>{const e=epoch;listButton.disabled=true;try{const result=await api('/api/v1/external-import/mcp-preview',{method:'POST',json:remoteValue(false)});if(e!==epoch||screen!==page)return;resources.replaceChildren();for(const row of result.resources){const o=el('option',row.name);o.value=row.uri;resources.append(o);}status(result.more?'Première page de ressources affichée ; les autres ressources restent accessibles par leur URI.':'Ressources chargées.');}finally{listButton.disabled=false;}});form.append(listButton);
+ const uri=input('URI MCP précise (facultative)','',form);uri.maxLength=2048;
+ const preview=el('button','Préparer l’aperçu','primary');preview.type='submit';form.append(preview);
+ const provenance=el('fieldset');provenance.append(el('legend','Provenance'));form.append(provenance);
+ const source=input('Référence de la source','Source extérieure',provenance);source.required=true;source.maxLength=300;
+ const attribution=input('Auteur ou attribution','Source extérieure',provenance);attribution.required=true;attribution.maxLength=1000;
+ const license=input('Licence ou conditions d’utilisation','Non précisée dans la source',provenance);license.required=true;license.maxLength=1000;
+ const review=el('section');node.append(review);
+ const apply=button('Créer l’univers avec les fiches sélectionnées',async()=>{
+  if(!form.reportValidity())return;
+  for(const row of rows.filter(r=>r.keep.checked)){if(!row.name.reportValidity()||!row.body.reportValidity())return;}
+  const entries=rows.filter(r=>r.keep.checked).map(r=>({name:r.name.value,body:r.body.value,type:r.kind.value}));
+  if(!entries.length){status('Sélectionnez au moins une fiche.',true);return;}
+  const draft={name:name.value,edition_id:edition.value,lang:lang.value,source:source.value,attribution:attribution.value,license:license.value,entries};
+  apply.disabled=true;preview.disabled=true;
+  try{const result=await api('/api/v1/external-import/confirm',{method:'POST',json:{operation_id:operation,draft}});if(screen!==page)return;clean();S.campaign='';$('campaign').value='';S.lang=draft.lang;$('lang').value=draft.lang;S.slug=result.universe_id.split('/')[1];await loadUniverses(S.slug);status(result.count+' fiche(s) importée(s) en privé. Vous pouvez maintenant les modifier et utiliser cet univers dans une aventure.');}
+  finally{if(screen===page){apply.disabled=false;preview.disabled=false;}}
+ },'primary');apply.disabled=true;node.append(apply);
+ let rows=[],epoch=0,operation=crypto.randomUUID();
+ function invalidate(){epoch++;rows=[];review.replaceChildren();apply.disabled=true;operation=crypto.randomUUID();}
+ function remoteValue(withUri=true){return {url:url.value,bearer:bearer.value,format:format.value,list_path:listPath.value,name_key:nameKey.value,body_key:bodyKey.value,type_key:typeKey.value,...(withUri&&mode.value==='mcp'?{mcp_uri:uri.value||resources.value}: {})};}
+ function layout(){const m=mode.value;[file,file.previousSibling].forEach(n=>n.hidden=m!=='file');[url,url.previousSibling].forEach(n=>n.hidden=!['url','mcp'].includes(m));[paste,paste.previousSibling].forEach(n=>n.hidden=m!=='paste');[resources,resources.previousSibling,uri,uri.previousSibling,listButton].forEach(n=>n.hidden=m!=='mcp');file.required=m==='file';url.required=['url','mcp'].includes(m);paste.required=m==='paste';}
+ for(const control of [mode,file,url,paste,format,bearer,listPath,nameKey,bodyKey,typeKey,resources,uri])control.addEventListener('input',()=>{invalidate();layout();if(control===mode||control===url||control===bearer){resources.replaceChildren();uri.value='';}});
+ for(const control of [name,edition,lang,source,attribution,license])control.addEventListener('input',()=>{operation=crypto.randomUUID();});
+ mode.addEventListener('change',layout);layout();watch(form);review.addEventListener('input',()=>{S.dirty=true;operation=crypto.randomUUID();});
+ form.addEventListener('submit',e=>{e.preventDefault();guard(async()=>{
+  // Provenance can be adjusted after acquisition; it does not block preview.
+  const currentEpoch=epoch;preview.disabled=true;apply.disabled=true;status('Lecture et préparation de la source…');
+  try{
+   let result;
+   if(mode.value==='url'||mode.value==='mcp'){
+    if(mode.value==='mcp'&&!uri.value&&!resources.value){status('Listez les ressources et choisissez celle à importer.',true);return;}
+    result=await api('/api/v1/external-import/'+(mode.value==='mcp'?'mcp-preview':'url-preview'),{method:'POST',json:remoteValue()});
+   }else{
+    const chosen=file.files[0];if(mode.value==='file'&&(!chosen||chosen.size>8*1024*1024)){status('Choisissez un document de 8 Mo maximum.',true);return;}
+    let f=format.value;if(f==='auto')f=mode.value==='paste'?'markdown':({pdf:'pdf',json:'json',html:'html',htm:'html',md:'markdown',txt:'text'})[chosen.name.split('.').pop().toLowerCase()]||'text';
+    const body=mode.value==='paste'?paste.value:await chosen.arrayBuffer();
+    result=await api('/api/v1/external-import/file-preview'+query({format:f,list_path:listPath.value,name_key:nameKey.value,body_key:bodyKey.value,type_key:typeKey.value},false),{method:'POST',body,headers:{'Content-Type':'application/octet-stream'}});
+    result.source=mode.value==='paste'?'Texte fourni par le propriétaire':chosen.name;
+   }
+   if(currentEpoch!==epoch||screen!==page)return;
+   source.value=result.source;rows=[];review.replaceChildren(el('h3','Aperçu modifiable · '+result.entries.length+' fiche(s)'));
+   result.warnings.forEach(w=>review.append(el('p',w)));
+   result.entries.forEach((entry,i)=>{const box=el('details');if(i===0)box.open=true;box.append(el('summary',entry.name));const keep=check('Importer cette fiche · '+(i+1),true,box),n=input('Nom de la fiche · '+(i+1),entry.name,box);n.maxLength=300;n.required=true;
+    const kind=select(Object.entries(types).filter(([k])=>['location','npc','faction','item','ability','lore','scenario'].includes(k)),entry.type,false);field('Catégorie · '+(i+1),kind,box);
+    const body=el('textarea');body.value=entry.body;body.maxLength=20000;body.required=true;field('Contenu de la fiche · '+(i+1),body,box);review.append(box);rows.push({keep,name:n,body,kind});});
+   operation=crypto.randomUUID();apply.disabled=false;S.dirty=true;status('Aperçu prêt. Rien n’a encore été enregistré.');
+  }finally{if(screen===page)preview.disabled=false;}
+ });});
+}
+
+async function boot(){S.me=await api('/auth/me');if(location.pathname.startsWith('/studio/preview/')){await previewPage();return;}const choices=await api('/api/v1/studio-choices'+query({lang:S.lang},false));S.campaignChoices=choices.items;const contract=await api('/api/v1/studio-schema');S.schemas=contract.schemas;for(const row of S.campaignChoices){const option=el('option',row.label+' · '+(row.role==='gm'?'MJ':'Joueur'));option.value=row.ref;$('campaign').append(option);}if(S.campaignChoices.length&&!S.campaignChoices.some(row=>row.role==='gm')){$('new-universe').hidden=true;$('import-universe').hidden=true;S.campaign=S.campaignChoices[0]?.ref||'';$('campaign').value=S.campaign;}
  $('campaign').addEventListener('change',()=>guard(async()=>{if(!discard()){$('campaign').value=S.campaign;return;}S.campaign=$('campaign').value;await loadUniverses();}));
  $('lang').addEventListener('change',()=>guard(async()=>{if(!discard()){$('lang').value=S.lang;return;}S.lang=$('lang').value;await loadUniverses();}));
  $('universe').addEventListener('change',()=>guard(async()=>{if(!discard()){$('universe').value=S.slug;return;}S.slug=$('universe').value;await chooseUniverse();}));
+ $('import-universe').addEventListener('click',()=>{if(discard())guard(showExternalImport);});
  $('new-universe').addEventListener('click',()=>{if(discard())guard(()=>editUniverse());});
  $('logout').addEventListener('click',()=>guard(async()=>{if(!discard())return;await api('/auth/logout',{method:'POST'});window.location.assign('/');}));
- await loadUniverses();$('new-universe').disabled=false;}
+ await loadUniverses();$('new-universe').disabled=false;$('import-universe').disabled=false;}
 window.addEventListener('focus',()=>{if(S.me)api('/auth/me').then(me=>{if(me.subject!==S.me.subject){window.location.replace('/studio');return;}S.me=me;}).catch(()=>{});});
 guard(boot);

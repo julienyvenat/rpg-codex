@@ -55,3 +55,5 @@ n'exécutent rien et ne déclenchent aucune requête externe. Assets locaux incl
 le package, CSP sans script/style inline, mise en page à 390 px. Les tests couvrent
 la session SSO réelle propriétaire/joueur, la projection et les révélations,
 les formulaires, règles/archives, conflits, indisponibilité et expiration.
+
+Importer un univers extérieur : le bouton **Importer un univers** prépare des fichiers, pages web, API JSON et ressources MCP, avec aperçu modifiable puis création privée. Voir [le guide](external-import.md) pour les formats, la correspondance JSON et les limites.
