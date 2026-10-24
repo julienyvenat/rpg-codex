@@ -296,7 +296,7 @@ def test_real_studio_rules_structured_forms_reorder_conflict_and_offline_draft()
             expect(page.get_by_label('Nom · English',exact=True)).to_have_value('DRAFT_EXPIRED')
             page.on('dialog', lambda dialog: dialog.accept())
             page.get_by_role('button',name='Déconnexion',exact=True).click()
-            page.wait_for_url(fixture.codex_origin+'/')
+            page.wait_for_url(fixture.codex_origin+'/auth/manual')
             assert context.request.get(fixture.codex_origin+'/auth/me').status==401
             assert not errors, errors
         finally:
