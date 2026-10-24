@@ -134,7 +134,7 @@ def test_real_browser_xss_private_options_and_no_browser_token():
                 assert 'access_token' not in active.content() and 'eyJ' not in active.url
             assert foreign==[]
             player_page.get_by_role('button',name='Déconnexion',exact=True).click()
-            player_page.wait_for_url(fixture.codex_origin+'/')
+            player_page.wait_for_url(fixture.codex_origin+'/auth/manual')
             assert player_context.request.get(fixture.codex_origin+'/auth/me').status==401
             assert player_context.request.get(fixture.codex_origin+'/studio',max_redirects=0).status==303
         finally:

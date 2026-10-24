@@ -163,18 +163,14 @@ def live_fixture():
 
 
 def login(page, fixture, username):
-    """Complete visible hub login + navigation to Codex + PKCE consent."""
+    """Actual Hub login, then registered-client PKCE without redundant consent clicks."""
     page.goto(fixture.hub_origin+'/login')
     page.locator('input[name="username"]').fill(username)
     page.locator('input[name="password"]').fill(PASSWORD)
     page.get_by_role('button', name='Se connecter', exact=True).click()
     page.wait_for_url(fixture.hub_origin+'/dashboard')
     page.get_by_role('link', name='Univers', exact=True).click()
-    page.wait_for_url(fixture.codex_origin+'/')
-    page.locator('form[action="/auth/start"] button').click()
-    page.wait_for_url(fixture.hub_origin+'/oauth/authorize?**')
-    page.locator('form[action="/oauth/authorize/confirm"] button').click()
-    page.wait_for_url(fixture.codex_origin+'/**')
+    page.wait_for_url(fixture.codex_origin+'/studio')
     response = page.context.request.get(fixture.codex_origin+'/auth/me')
     assert response.status == 200
     me = response.json()
@@ -186,10 +182,12 @@ def login(page, fixture, username):
 
 
 def logout(page, fixture):
-    """Use the page's logout form; verify the opaque session is invalidated."""
-    page.goto(fixture.codex_origin+'/')
-    page.locator('form[action="/auth/logout"] button').click()
-    page.wait_for_url(fixture.codex_origin+'/**')
+    """Use the Studio logout and wait for stable manual recovery."""
+    page.goto(fixture.codex_origin+'/studio')
+    page.locator('#new-universe:not([disabled])').wait_for()
+    page.get_by_role('button', name='Déconnexion', exact=True).click()
+    page.wait_for_url(fixture.codex_origin+'/auth/manual')
+    page.get_by_role('button', name='Se connecter avec RPG Hub', exact=True).wait_for()
     assert page.context.request.get(fixture.codex_origin+'/auth/me').status == 401
 
 

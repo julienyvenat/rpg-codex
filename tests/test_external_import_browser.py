@@ -13,7 +13,7 @@ from tests.studio_browser_harness import live_fixture, login
 
 def open_import(page, fixture):
     login(page, fixture, 'reviewadmin')
-    page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
+
     page.get_by_role('button', name='Importer un univers', exact=True).click()
     expect(page.get_by_role('heading', name='Importer un univers extérieur', exact=True)).to_be_visible()
     expect(page.get_by_role('combobox', name='Règles du nouvel univers', exact=True)).to_contain_text('D&D 5e · SRD 5.2.1')

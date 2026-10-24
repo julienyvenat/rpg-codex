@@ -214,7 +214,7 @@ async function boot(){S.me=await api('/auth/me');if(location.pathname.startsWith
  $('universe').addEventListener('change',()=>guard(async()=>{if(!discard()){$('universe').value=S.slug;return;}S.slug=$('universe').value;await chooseUniverse();}));
  $('import-universe').addEventListener('click',()=>{if(discard())guard(showExternalImport);});
  $('new-universe').addEventListener('click',()=>{if(discard())guard(()=>editUniverse());});
- $('logout').addEventListener('click',()=>guard(async()=>{if(!discard())return;await api('/auth/logout',{method:'POST'});window.location.assign('/');}));
+ $('logout').addEventListener('click',()=>guard(async()=>{if(!discard())return;await api('/auth/logout',{method:'POST'});window.location.assign('/auth/manual');}));
  await loadUniverses();$('new-universe').disabled=false;$('import-universe').disabled=false;}
 window.addEventListener('focus',()=>{if(S.me)api('/auth/me').then(me=>{if(me.subject!==S.me.subject){window.location.replace('/studio');return;}S.me=me;}).catch(()=>{});});
 guard(boot);

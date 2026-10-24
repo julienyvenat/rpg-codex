@@ -20,7 +20,7 @@ def test_names_replace_manual_references():
         page.on('pageerror', lambda error: errors.append(str(error)))
         try:
             login(page, fixture, 'reviewadmin')
-            page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
+
             expect(page.locator('#campaign option').filter(has_text='Studio independent review')).to_have_count(1)
             page.get_by_role('button', name='Créer un univers', exact=True).click()
             expect(page.get_by_label('Identifiant de l’univers', exact=True)).to_be_hidden()

@@ -20,7 +20,7 @@ def test_ability_tab_creation_labels_and_390px_layout():
         page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
         try:
             login(page, fixture, 'reviewadmin')
-            page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
+
             page.get_by_role('button', name='Créer un univers', exact=True).click()
             page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('ability-world')

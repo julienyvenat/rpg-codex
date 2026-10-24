@@ -58,7 +58,7 @@ def test_real_studio_creation_scenarios_visibility_player_xss_and_archive(tmp_pa
         page.on('request', lambda request: external.append(request.url) if not request.url.startswith((fixture.hub_origin, fixture.codex_origin, 'blob:')) else None)
         try:
             login(page, fixture, 'reviewadmin')
-            page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
+
             page.get_by_role('button', name='Créer un univers', exact=True).click()
             page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('review-world')
@@ -163,7 +163,7 @@ def test_real_studio_creation_scenarios_visibility_player_xss_and_archive(tmp_pa
             player_context = browser.new_context(viewport={'width':390, 'height':844})
             player = player_context.new_page()
             login(player, fixture, 'reviewplayer')
-            player.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
+
             player.get_by_role('button', name='Lieux', exact=True).click()
             expect(player.get_by_role('button', name='Port', exact=True).last).to_be_visible()
             assert 'SECRET_GM' not in player.locator('body').inner_text()

@@ -1,7 +1,6 @@
 # Studio Codex
 
-Après connexion avec RPG Hub, choisir « Ouvrir le Studio » depuis la page de
-connexion locale. Le Studio privé est servi sur /studio ; le navigateur ne reçoit
+Depuis RPG Hub, ouvrir Univers : la connexion et le retour au Studio sont automatiques. Le Studio privé est servi sur /studio ; le navigateur ne reçoit
 aucun JWT. Les cookies opaques et les contrôles Origin/CSRF restent ceux du SSO.
 Tous les formulaires passent par la REST et AccessService.
 

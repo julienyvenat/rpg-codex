@@ -38,7 +38,7 @@ def test_independent_game_studio_journey(tmp_path):
      def openrow(section,name):
       click(section);p.locator('#content').get_by_role('button',name=name,exact=True).click();p.get_by_role('button',name='Modifier la fiche',exact=True).wait_for()
      try:
-      me=login(p,f,'reviewadmin');p.get_by_role('link',name='Ouvrir le Studio',exact=True).click();click('Créer un univers')
+      me=login(p,f,'reviewadmin');click('Créer un univers')
       fill('Identifiant de l’univers','review-world');fill('Nom · English','Frost March');fill('Nom · Français','Marche du givre');fill('Description · Français','Une enquête hivernale indépendante.');click('Enregistrer');p.get_by_role('button',name='Modifier l’univers',exact=True).wait_for()
       choose('Campagne à associer',f.campaign.id);click('Associer la campagne');p.get_by_role('button',name='Dissocier cette campagne',exact=True).wait_for()
       entity('Lieux','abbey','Abbey','Abbaye',lambda:(fill('Terrain · Français','Neige'),fill('Population','12')))
@@ -73,7 +73,7 @@ def test_independent_game_studio_journey(tmp_path):
       # Explicit worker is an operator action, distinct from UI writes.
       service=f.codex.state.runtime.get();IndexWorker(service.repository,service.embeddings).run(limit=100)
       p.locator('#lang').select_option('fr');click('Recherche');fill('Rechercher dans le nom et le récit','cire');choose('Type de fiche','clue');click('Rechercher');expect(p.get_by_text('1 résultat(s)',exact=True)).to_be_visible();expect(p.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible()
-      pc=b.new_context(viewport={'width':390,'height':844});pp=pc.new_page();login(pp,f,'reviewplayer');pp.get_by_role('link',name='Ouvrir le Studio',exact=True).click();pp.get_by_role('button',name='Indices',exact=True).wait_for();pp.locator('#lang').select_option('fr');pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();expect(pp.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible();assert 'SECRET_DISCOVERY_GM' not in pp.locator('body').inner_text();assert pp.get_by_role('button',name='Modifier la fiche',exact=True).count()==0
+      pc=b.new_context(viewport={'width':390,'height':844});pp=pc.new_page();login(pp,f,'reviewplayer');pp.get_by_role('button',name='Indices',exact=True).wait_for();pp.locator('#lang').select_option('fr');pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();expect(pp.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible();assert 'SECRET_DISCOVERY_GM' not in pp.locator('body').inner_text();assert pp.get_by_role('button',name='Modifier la fiche',exact=True).count()==0
       click('Révélations');row=p.locator('#content li').filter(has_text='Informations / Texte');expect(row).to_have_count(1);row.get_by_role('button',name='Retirer cette révélation',exact=True).click();expect(p.get_by_role('status')).to_have_text('Révélation retirée.')
       pp.reload();pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();assert pp.get_by_text('Des traces de cire bleue.',exact=True).count()==0
       # Remove presence too, resource disappears from the player's list.
