@@ -1,8 +1,8 @@
 import asyncio
 import json
 import os
-from pathlib import Path
 import socket
+import sys
 from threading import Thread
 import time
 
@@ -137,7 +137,7 @@ def test_sdk_stdio_token_reread_private_expiry_and_stdout_protocol(http, tmp_pat
     private.chmod(0o600)
     settings = client.app.state.identity.settings
     database = access.repository.engine.url.render_as_string(hide_password=False)
-    params = StdioServerParameters(command=str(Path.cwd() / '.venv/bin/python'), args=['-m', 'rpg_codex.cli', 'mcp'],
+    params = StdioServerParameters(command=sys.executable, args=['-m', 'rpg_codex.cli', 'mcp'],
         env={**os.environ, 'CODEX_DEVELOPMENT': 'true', 'CODEX_JWT_ISSUER': settings.issuer,
              'CODEX_JWKS_FILE': str(settings.jwks_file), 'CODEX_DATABASE_URL': database,
              'CODEX_DATA_DIR': str(tmp_path / 'stdio'), 'RPG_TOKEN_FILE': str(private)})
