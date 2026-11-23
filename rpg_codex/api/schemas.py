@@ -155,3 +155,44 @@ class ErrorInfo(BaseModel):
 class ErrorEnvelope(BaseModel):
     error: ErrorInfo
     request_id: str
+
+
+class StartLocation(StrictModel):
+    location_id: LocalId
+
+
+class RemovalItem(StrictModel):
+    id: LocalId
+    expected_revision: int = Field(ge=1)
+
+
+class Removal(StrictModel):
+    items: list[RemovalItem] = Field(min_length=1, max_length=200)
+
+
+class ReadinessItem(BaseModel):
+    key: Literal['name', 'rules', 'start_location', 'scenario']
+    done: bool
+    value: str | None
+
+
+class Readiness(BaseModel):
+    universe_id: str
+    items: list[ReadinessItem]
+    done: int
+    total: int
+    ready: bool
+    suggested_start_location_id: str | None
+    counts: dict[str, int]
+    players_visible: int
+    launch_url: str | None
+
+
+class NotesReport(BaseModel):
+    created: list[str]
+    ignored: list[str]
+
+
+class ReviewReport(BaseModel):
+    removed: list[str] = Field(default_factory=list)
+    updated: list[str]
