@@ -66,3 +66,18 @@ couvre que les éléments hors règles. Réponse réelle (jeton MJ, `lang=en`) :
 ```json
 {"id":"ability/night-sight","type":"ability","universe_id":"universe/coast","name":{"text":"Night sight","content_lang":"en"},"body":null,"data":{"kind":"blessing","effect":{"text":"The bearer sees in the dark.","content_lang":"en"},"cost":{"text":"One prayer","content_lang":"en"},"usage":{"max_uses":2,"recharge":"long_rest"},"prerequisites":[{"text":"Initiated of the Lantern","content_lang":"en"}]},"tags":[],"sources":[],"visibility":"gm","field_visibility":{},"revision":1,"created_at":"2026-10-18T08:13:19.733559Z","updated_at":"2026-10-18T08:13:19.733595Z","lang":"en"}
 ```
+
+## Nouvel univers (lot 4)
+
+Un seul parcours, quatre points de départ, une vérification commune.
+
+| Route | Rôle |
+|---|---|
+| `POST /universes/from-example` | Corps `UniverseCreate`. Crée l'univers et l'exemple « Côte des lanternes » (lieux, PNJ, faction, lore, objet, scénario avec acte, scènes et indice). Identifiants préfixés par le slug de l'univers, tout en « MJ seul ». |
+| `POST /universes/{slug}/notes-import?lang=fr` | ZIP brut `application/zip` (20 Mio, 500 notes de 1 Mio au plus) de notes Markdown libres ou d'un coffre Obsidian. Une note `.md` = une fiche « MJ seul » taguée `import-notes`. Type : front matter `type:` (lieu, pnj, faction, lore, objet, scénario…) sinon nom de dossier (Lieux, PNJ, Factions, Lore, Objets, Scénarios…), sinon lore. Titre : `title`/`name`, sinon premier `# titre`, sinon nom du fichier. `depart: true` désigne le lieu de départ. Dossiers cachés (`.obsidian`), `_modèles`, images et autres fichiers sont listés dans `ignored`. Les identifiants existants ou retirés ne sont jamais réutilisés (suffixe `-2`). |
+| `GET /universes/{slug}/readiness` | Minimum jouable : `name`, `rules` (édition), `start_location` (lieu tagué `lieu-de-depart`), `scenario`. Renvoie `done`/`total`, `ready`, une suggestion de lieu (lieu de la première scène, ou lieu unique), le nombre de fiches par type et de fiches éligibles aux joueurs, et `launch_url` (création de campagne du hub, univers et édition préremplis) seulement quand `ready`. Vue complète requise. |
+| `PUT /universes/{slug}/start-location` | `{location_id}` : un seul lieu de départ par univers. |
+| `POST /universes/{slug}/review/gm-only` | « Tout passer en MJ seul » : fiches et relations repassent en `gm` sans champ éligible, en une transaction. Les révélations existantes deviennent inactives. |
+| `POST /universes/{slug}/review/remove` | `{items: [{id, expected_revision}]}` : retire les fiches, l'arborescence de scénario rattachée (actes, scènes, rencontres, indices), leurs relations et révélations, et nettoie les références des fiches gardées (lieu ou PNJ d'une scène, cible d'indice, scène suivante). Tout ou rien ; 409 sur révision périmée. |
+
+Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que les fiches.

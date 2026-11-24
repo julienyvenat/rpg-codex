@@ -1,5 +1,6 @@
 """REST adapts only the verified shared access facade."""
 import json
+from urllib.parse import urlencode
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -13,7 +14,8 @@ from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, Loc
 from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
-                      Page, PolicyPage, ResourceView, Reveal, RevelationView, SearchPage, ServiceGrant, Slug)
+                      NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
+                      SearchPage, ServiceGrant, Slug, StartLocation)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
     responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
@@ -243,11 +245,7 @@ def export(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = Non
                     headers={'Content-Disposition': f'attachment; filename="{slug}.zip"'})
 
 
-@router.post('/universes/{slug}/import', response_model=ImportReport,
-             openapi_extra={'requestBody': {'required': True, 'content': {'application/zip': {'schema': {'type': 'string', 'format': 'binary'}}}}})
-async def import_archive(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None,
-                         dry_run: bool = True, restore_consent: bool = False,
-                         expected: Annotated[str | None, Header(alias='X-Expected-Revisions')] = None):
+async def zip_payload(request):
     if request.headers.get('Content-Type', '').split(';')[0] != 'application/zip':
         raise DomainError('validation_error')
     payload = bytearray()
@@ -255,14 +253,70 @@ async def import_archive(slug: Slug, request: Request, who: Actor, service: Acce
         payload.extend(chunk)
         if len(payload) > MAX_BYTES:
             raise DomainError('validation_error')
+    return bytes(payload)
+
+
+ZIP_BODY = {'requestBody': {'required': True, 'content': {'application/zip': {'schema': {'type': 'string', 'format': 'binary'}}}}}
+
+
+@router.post('/universes/{slug}/import', response_model=ImportReport, openapi_extra=ZIP_BODY)
+async def import_archive(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None,
+                         dry_run: bool = True, restore_consent: bool = False,
+                         expected: Annotated[str | None, Header(alias='X-Expected-Revisions')] = None):
+    payload = await zip_payload(request)
     try:
         revisions = json.loads(expected) if expected is not None else None
         if revisions is not None and not isinstance(revisions, dict):
             raise ValueError()
     except Exception:
         raise DomainError('validation_error') from None
-    return await run_in_threadpool(service.import_archive, who, uid(slug), bytes(payload), campaign_ref=campaign_ref,
+    return await run_in_threadpool(service.import_archive, who, uid(slug), payload, campaign_ref=campaign_ref,
                                   dry_run=dry_run, expected_revisions=revisions, restore_consent=restore_consent)
+
+
+# « Nouvel univers » : quatre points de départ, une vérification commune et le minimum jouable.
+def onboarding(service):
+    from rpg_codex.domain.onboarding import OnboardingService
+    return OnboardingService(service)
+
+
+@router.post('/universes/from-example', status_code=201, **VIEW)
+def create_from_example(value: UniverseCreate, who: Actor, service: Access):
+    return onboarding(service).from_example(who, value)
+
+
+@router.post('/universes/{slug}/notes-import', response_model=NotesReport, openapi_extra=ZIP_BODY)
+async def import_notes(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'fr'):
+    payload = await zip_payload(request)
+    return await run_in_threadpool(onboarding(service).import_notes, who, uid(slug), payload, lang=lang, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/readiness', response_model=Readiness)
+def readiness(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = onboarding(service).readiness(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+    # « Lancer une partie » ouvre la création de campagne du hub, univers et règles préremplis.
+    hub = request.app.state.sso.settings.hub_origin
+    edition = next(item['value'] for item in value['items'] if item['key'] == 'rules')
+    value['launch_url'] = hub + '/dashboard?' + urlencode({'universe': 'codex:' + uid(slug), 'edition': edition}) if value['ready'] else None
+    return value
+
+
+@router.put('/universes/{slug}/start-location', response_model=Readiness)
+def start_location(slug: Slug, value: StartLocation, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    onboarding(service).set_start_location(who, uid(slug), value.location_id, campaign_ref=campaign_ref)
+    return readiness(slug, request, who, service, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/review/gm-only', response_model=ReviewReport)
+def all_gm_only(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return onboarding(service).all_gm_only(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/review/remove', response_model=ReviewReport)
+def remove_entities(slug: Slug, value: Removal, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    if len({item.id for item in value.items}) != len(value.items):
+        raise DomainError('validation_error')
+    return onboarding(service).remove(who, uid(slug), [item.model_dump() for item in value.items], campaign_ref=campaign_ref)
 
 
 # Nested routes retain parent/type validation and share the same entity policy.

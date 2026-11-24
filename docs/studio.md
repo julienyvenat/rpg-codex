@@ -5,6 +5,31 @@ connexion locale. Le Studio privé est servi sur /studio ; le navigateur ne reç
 aucun JWT. Les cookies opaques et les contrôles Origin/CSRF restent ceux du SSO.
 Tous les formulaires passent par la REST et AccessService.
 
+## Nouvel univers
+
+Une seule entrée, « Nouvel univers », propose quatre points de départ :
+
+- **Partir d'un exemple** : la Côte des lanternes, avec un scénario jouable ;
+- **Importer des notes** : un ZIP de notes Markdown ou un coffre Obsidian, triées
+  par dossier ou par front matter (voir [REST](rest.md#nouvel-univers-lot-4)) ;
+- **Générer avec l'IA** : l'univers est créé, puis l'architecte de gm-agents
+  (outil MCP `generate_content` ou `POST /api/v1/generate/universe`) produit un
+  brouillon que le MJ publie ; les fiches arrivent marquées « Généré par IA ».
+  Sans clé, `LLM_PROVIDER=fake` renvoie un brouillon d'exemple ;
+- **Partir de zéro** : un nom et un système de règles.
+
+Les quatre mènent à **Vérification** : fiches triées par type (lieux, PNJ,
+factions, lore, scénarios, autres), chacune gardée, modifiée ou retirée. Tout
+est « MJ seul » par défaut ; un bouton repasse tout en « MJ seul ». Un lieu peut
+y être désigné lieu de départ. **Prêt à jouer** affiche le minimum jouable (nom,
+système de règles, lieu de départ, un scénario) avec une barre de progression.
+« Lancer une partie » reste inactif tant qu'il manque un élément, puis ouvre la
+création de campagne du hub avec l'univers et l'édition préremplis. Le hub ouvre
+directement ce parcours avec `/studio?nouvel-univers`. Le choix « gardée » n'est
+conservé qu'en mémoire, comme le reste de l'état du Studio.
+
+## Édition
+
 Choisir un univers, une campagne et la langue de lecture. Les formulaires d'édition
 présentent séparément English et Français, obtenus par une vue bilingue réservée
 aux lecteurs de la vue complète. Une langue absente ou un texte inchangé, y compris
@@ -47,8 +72,7 @@ Une erreur 409/503 conserve le formulaire et son texte. En cas d'expiration de
 session, ouvrir la connexion dans un autre onglet puis revenir au brouillon ; le
 retour au premier onglet recharge le contexte CSRF. Aucune sauvegarde de brouillon
 ni de token n'est écrite dans localStorage/sessionStorage. Une navigation volontaire
-avec brouillon modifié propose de l'abandonner. Générer reste désactivé tant que
-le service gm-agents ne publie pas son contrat d'architecte d'univers.
+avec brouillon modifié propose de l'abandonner.
 
 HTML et Markdown sont affichés comme texte. Les wikilinks, images et scripts saisis
 n'exécutent rien et ne déclenchent aucune requête externe. Assets locaux inclus dans

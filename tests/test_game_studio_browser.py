@@ -32,8 +32,8 @@ def test_independent_game_studio_journey(tmp_path):
      def openrow(section,name):
       click(section);p.locator('#content').get_by_role('button',name=name,exact=True).click();p.get_by_role('button',name='Modifier la fiche',exact=True).wait_for()
      try:
-      me=login(p,f,'reviewadmin');p.get_by_role('link',name='Ouvrir le Studio',exact=True).click();click('Créer un univers')
-      fill('Identifiant de l’univers','review-world');fill('Nom · English','Frost March');fill('Nom · Français','Marche du givre');fill('Description · Français','Une enquête hivernale indépendante.');click('Enregistrer');p.get_by_role('button',name='Modifier l’univers',exact=True).wait_for()
+      me=login(p,f,'reviewadmin');p.get_by_role('link',name='Ouvrir le Studio',exact=True).click();click('Nouvel univers');click('Partir de zéro')
+      fill('Identifiant de l’univers','review-world');fill('Nom · English','Frost March');fill('Nom · Français','Marche du givre');fill('Description · Français','Une enquête hivernale indépendante.');click('Créer l’univers');p.get_by_role('heading',name='Vérification des fiches',exact=True).wait_for();p.get_by_role('navigation',name='Navigation du Studio').get_by_role('button',name='Univers',exact=True).click();p.get_by_role('button',name='Modifier l’univers',exact=True).wait_for()
       choose('Campagne à associer',f.campaign.id);click('Associer la campagne');p.get_by_role('button',name='Dissocier cette campagne',exact=True).wait_for()
       entity('Lieux','abbey','Abbey','Abbaye',lambda:(fill('Terrain · Français','Neige'),fill('Population','12')))
       entity('Factions','wardens','Wardens','Veilleurs',lambda:fill('Raison d’être · Français','Garder le passage'))
