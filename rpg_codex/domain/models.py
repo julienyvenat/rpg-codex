@@ -145,6 +145,29 @@ class ScenarioPosition(SQLModel, table=True):
     position: int
 
 
+class HouseRule(Versioned, table=True):
+    """Règle maison d'un univers (moteur de règles, lot 8) ; cycle de vie dans domain/house_rules.py."""
+    __tablename__ = "codex_house_rule"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "id"),
+        CheckConstraint("mode IN ('replace','extend','add')", name="codex_house_rule_mode"),
+        CheckConstraint("status IN ('proposed','validated','rejected','superseded','withdrawn')", name="codex_house_rule_status"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    target: str = Field(max_length=200, index=True)
+    mode: str
+    recipe: dict = Field(sa_column=Column(JSON, nullable=False))
+    title: dict = Field(sa_column=Column(JSON, nullable=False))
+    text: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = "proposed"
+    author_sub: str = Field(max_length=200)
+    validator_sub: str | None = Field(default=None, max_length=200)
+    validated_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    history: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 

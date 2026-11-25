@@ -110,6 +110,12 @@ au protocole. Voir [MCP](docs/mcp.md).
 Archives Markdown/YAML/wikilinks : [format Obsidian](docs/markdown.md).
 Exemple synthétique complet : [Lantern Coast](examples/lantern-coast/universe.md).
 
+## Règles maison (moteur de règles, lot 8)
+
+Chaque univers peut porter des règles maison (`house-rule/<slug>`) qui remplacent, complètent ou ajoutent une recette
+du système. Elles sont proposées par les éditeurs de l'univers et validées par son MJ (propriétaire) seul. Les règles
+validées sont publiées pour `context.house_rules` de rpg-rules. Voir [docs/house-rules.md](docs/house-rules.md).
+
 ## Validation
 
 ```sh

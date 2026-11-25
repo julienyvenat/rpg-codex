@@ -10,7 +10,7 @@ from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from rpg_kit.secrets import read_token_file
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -24,6 +24,7 @@ from rpg_codex.core.observability import LOGGER, REQUEST_ID
 from rpg_codex.core.runtime import DomainRuntime
 from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
+from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import EntityPatch, EntityType, LocalId
 
@@ -46,6 +47,28 @@ class ServiceInfo(BaseModel):
 class LocationResult(BaseModel):
     location: ResourceView
     relations: Page
+
+
+class HouseRuleResult(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    target: str
+    mode: str
+    status: str
+    revision: int
+
+
+class HouseRulePage(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    items: list[HouseRuleResult]
+    total: int
+
+
+class HouseRulesContext(BaseModel):
+    universe_id: str
+    edition_id: str
+    house_rules: list[dict]
+    sha256: str
 
 
 class SceneResult(BaseModel):
@@ -109,7 +132,8 @@ class SafeMCPServer(MCPServer):
             # Never log supplied/unknown tool names or arguments.
             LOGGER.info('MCP invocation completed', extra={'event': 'mcp_tool', 'request_id': request_id,
                         'tool': name if name in ('service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene',
-                                                'list_scenes', 'reveal', 'create_entity', 'update_entity') else 'unknown',
+                                                'list_scenes', 'reveal', 'create_entity', 'update_entity', 'list_house_rules',
+                                                'get_house_rules_context', 'propose_house_rule', 'decide_house_rule') else 'unknown',
                         'status': status})
             REQUEST_ID.reset(token)
 
@@ -242,5 +266,25 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def update_entity(universe_id: LocalId, entity_id: LocalId, patch: EntityPatch, ctx: Context,
                             campaign_ref: CampaignRef | None = None) -> ResourceView:
         return await invoke(ctx, lambda service, who: service.update_entity(who, universe_id, entity_id, patch, campaign_ref=campaign_ref))
+
+    @server.tool(description='Lister les règles maison d’un univers (lot 8 du moteur de règles) : cible, mode replace/extend/add, recette en briques, statut et historique. Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
+    async def list_house_rules(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                               status: Literal['proposed', 'validated', 'rejected', 'superseded', 'withdrawn'] | None = None,
+                               limit: Limit = 50, offset: Offset = 0) -> HouseRulePage:
+        return await invoke(ctx, lambda service, who: service.list_house_rules(who, universe_id, campaign_ref=campaign_ref,
+            status=status, limit=limit, offset=offset))
+
+    @server.tool(description='Règles maison VALIDÉES de l’univers, au format `context.house_rules` de rpg-rules (à joindre à chaque requête de résolution de cet univers). Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
+    async def get_house_rules_context(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> HouseRulesContext:
+        return await invoke(ctx, lambda service, who: service.house_rules_context(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Proposer une règle maison (statut proposed) : elle ne s’applique pas tant que le MJ de l’univers ne l’a pas validée. Écriture codex:write.', annotations=WRITE)
+    async def propose_house_rule(universe_id: LocalId, rule: HouseRuleCreate, ctx: Context,
+                                 campaign_ref: CampaignRef | None = None) -> HouseRuleResult:
+        return await invoke(ctx, lambda service, who: service.propose_house_rule(who, universe_id, rule, campaign_ref=campaign_ref))
+
+    @server.tool(description='Valider, refuser ou retirer une règle maison. Réservé au MJ de l’univers (propriétaire, jeton utilisateur) ; expected_revision obligatoire.', annotations=UPDATE)
+    async def decide_house_rule(universe_id: LocalId, rule_id: HouseRuleId, decision: HouseRuleDecision, ctx: Context) -> HouseRuleResult:
+        return await invoke(ctx, lambda service, who: service.decide_house_rule(who, universe_id, rule_id, decision))
 
     return server

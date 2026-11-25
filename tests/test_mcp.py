@@ -86,7 +86,9 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
     reveal = call(client, 'reveal', {'universe_id': 'universe/coast', 'resource_id': 'location/new', 'campaign_ref': 'campaign/a', 'scope': 'presence'})
     assert not reveal.get('isError')
     tools = rpc(client, 'tools/list')['tools']
-    assert {row['name'] for row in tools} == {'service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes', 'reveal', 'create_entity', 'update_entity'}
+    assert {row['name'] for row in tools} == {'service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes', 'reveal', 'create_entity', 'update_entity',
+                                                   # Règles maison (moteur de règles, lot 8)
+                                                   'list_house_rules', 'get_house_rules_context', 'propose_house_rule', 'decide_house_rule'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']
@@ -119,7 +121,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 10
+                        assert len(listed.tools) == 14  # dont 4 outils de règles maison (lot 8)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())
