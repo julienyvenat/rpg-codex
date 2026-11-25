@@ -1,7 +1,6 @@
 # Studio Codex
 
-Après connexion avec RPG Hub, choisir « Ouvrir le Studio » depuis la page de
-connexion locale. Le Studio privé est servi sur /studio ; le navigateur ne reçoit
+Depuis RPG Hub, ouvrir Univers : la connexion et le retour au Studio sont automatiques. Le Studio privé est servi sur /studio ; le navigateur ne reçoit
 aucun JWT. Les cookies opaques et les contrôles Origin/CSRF restent ceux du SSO.
 Tous les formulaires passent par la REST et AccessService.
 
@@ -17,6 +16,10 @@ Une seule entrée, « Nouvel univers », propose quatre points de départ :
   brouillon que le MJ publie ; les fiches arrivent marquées « Généré par IA ».
   Sans clé, `LLM_PROVIDER=fake` renvoie un brouillon d'exemple ;
 - **Partir de zéro** : un nom et un système de règles.
+
+Dans chaque formulaire, les règles se choisissent dans la liste des éditions et
+l'identifiant est créé automatiquement depuis le nom (« Options avancées ·
+identifiant » permet de le fixer).
 
 Les quatre mènent à **Vérification** : fiches triées par type (lieux, PNJ,
 factions, lore, scénarios, autres), chacune gardée, modifiée ou retirée. Tout
@@ -79,3 +82,5 @@ n'exécutent rien et ne déclenchent aucune requête externe. Assets locaux incl
 le package, CSP sans script/style inline, mise en page à 390 px. Les tests couvrent
 la session SSO réelle propriétaire/joueur, la projection et les révélations,
 les formulaires, règles/archives, conflits, indisponibilité et expiration.
+
+Importer un univers extérieur : le bouton **Importer un univers** prépare des fichiers, pages web, API JSON et ressources MCP, avec aperçu modifiable puis création privée. Voir [le guide](external-import.md) pour les formats, la correspondance JSON et les limites.

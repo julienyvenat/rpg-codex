@@ -25,7 +25,17 @@ recherche/export utilisent read et import utilise write. Membership actuel et
 politiques de visibilité sont ceux d'AccessService. Aucun paramètre de restauration
 interne ni fournisseur/upstream configurable par un client.
 
-Le service lit le credential membership depuis CODEX_HUB_MEMBERSHIP_TOKEN_FILE :
+Credential membership, mode recommandé : CODEX_HUB_SECRET_FILE (fichier privé 0600,
+secret ASCII de 32 à 128 caractères du client hub `codex`, qui doit avoir le grant
+`rpg-hub: [hub:membership]`). Codex appelle `POST /api/v1/auth/service-token`
+({service: codex, secret, audience: rpg-hub, scopes: [hub:membership]}), met le jeton
+en cache jusqu'à 30 s avant expiration (une seule émission concurrente), attend 5 s
+après un échec (Retry-After respecté pour un 429) et 300 s après un 401/403 sauf si
+le fichier de secret change. Le secret n'est jamais journalisé ni placé dans une
+erreur. Si le secret et le fichier de jeton sont configurés, le secret l'emporte.
+
+Repli (rétrocompatibilité) : sans CODEX_HUB_SECRET_FILE, le service lit le credential
+depuis CODEX_HUB_MEMBERSHIP_TOKEN_FILE :
 fichier régulier privé (permissions 0600), sans symlink, au plus 16 Kio, relu lors
 de chaque vérification pour permettre la rotation. Le token de service doit avoir
 l'audience hub et scope hub:membership. CODEX_HUB_ORIGIN configure l'origine hub
@@ -73,7 +83,7 @@ Un seul parcours, quatre points de départ, une vérification commune.
 
 | Route | Rôle |
 |---|---|
-| `POST /universes/from-example` | Corps `UniverseCreate`. Crée l'univers et l'exemple « Côte des lanternes » (lieux, PNJ, faction, lore, objet, scénario avec acte, scènes et indice). Identifiants préfixés par le slug de l'univers, tout en « MJ seul ». |
+| `POST /universes/from-example` | Corps `UniverseCreate`. Crée l'univers et l'exemple « Côte des lanternes » (lieux, PNJ, faction, lore, objet, scénario avec acte, scènes et indice). Identifiants propres à l'univers (schéma 7 : deux univers d'exemple ont les mêmes identifiants courts), tout en « MJ seul ». |
 | `POST /universes/{slug}/notes-import?lang=fr` | ZIP brut `application/zip` (20 Mio, 500 notes de 1 Mio au plus) de notes Markdown libres ou d'un coffre Obsidian. Une note `.md` = une fiche « MJ seul » taguée `import-notes`. Type : front matter `type:` (lieu, pnj, faction, lore, objet, scénario…) sinon nom de dossier (Lieux, PNJ, Factions, Lore, Objets, Scénarios…), sinon lore. Titre : `title`/`name`, sinon premier `# titre`, sinon nom du fichier. `depart: true` désigne le lieu de départ. Dossiers cachés (`.obsidian`), `_modèles`, images et autres fichiers sont listés dans `ignored`. Les identifiants existants ou retirés ne sont jamais réutilisés (suffixe `-2`). |
 | `GET /universes/{slug}/readiness` | Minimum jouable : `name`, `rules` (édition), `start_location` (lieu tagué `lieu-de-depart`), `scenario`. Renvoie `done`/`total`, `ready`, une suggestion de lieu (lieu de la première scène, ou lieu unique), le nombre de fiches par type et de fiches éligibles aux joueurs, et `launch_url` (création de campagne du hub, univers et édition préremplis) seulement quand `ready`. Vue complète requise. |
 | `PUT /universes/{slug}/start-location` | `{location_id}` : un seul lieu de départ par univers. |

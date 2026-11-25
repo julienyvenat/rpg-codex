@@ -20,9 +20,9 @@ def test_ability_tab_creation_labels_and_390px_layout():
         page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
         try:
             login(page, fixture, 'reviewadmin')
-            page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
             page.get_by_role('button', name='Nouvel univers', exact=True).click()
             page.get_by_role('button', name='Partir de zéro', exact=True).click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('ability-world')
             page.get_by_label('Nom · English', exact=True).fill('Ability world')
             page.get_by_role('button', name='Créer l’univers', exact=True).click()
@@ -30,6 +30,7 @@ def test_ability_tab_creation_labels_and_390px_layout():
             page.get_by_role('button', name='Associer la campagne', exact=True).wait_for()
             page.get_by_role('button', name='Capacités', exact=True).click()
             page.get_by_role('button', name='Créer · Capacités', exact=True).click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de la fiche', exact=True).fill('night-sight')
             page.get_by_label('Nom · English', exact=True).fill('Night sight')
             page.get_by_label('Nom · Français', exact=True).fill('Vision nocturne')

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import re
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -17,6 +18,9 @@ from rpg_codex.domain.schemas import ItemReference, MonsterOverrides, MonsterRef
 
 
 class UnavailableRules:
+    def editions(self, lang="fr"):
+        raise DomainError("service_unavailable")
+
     def options(self, edition_id, type, *, q='', lang='en'):
         raise DomainError('service_unavailable')
 
@@ -39,7 +43,7 @@ class RulesProvider:
         self.origin = origin.rstrip("/")
         self.transport, self.timeout, self.max_bytes = transport, timeout, max_bytes
 
-    def _get(self, path, lang, params=None):
+    def _get(self, path, lang, params=None, *, attribution_required=True):
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("GET", self.origin + path, params={**(params or {}), "lang": lang},
@@ -55,13 +59,27 @@ class RulesProvider:
                     def nonfinite(value):
                         raise ValueError()
                     result = json.loads(content, parse_constant=nonfinite)
-            if not isinstance(result, dict) or result.get("lang") != lang or not isinstance(result.get("license"), str) or not result["license"] or not isinstance(result.get("attribution"), str) or not result["attribution"]:
+            if not isinstance(result, dict) or result.get("lang") != lang or (attribution_required and (not isinstance(result.get("license"), str) or not result["license"] or not isinstance(result.get("attribution"), str) or not result["attribution"])):
                 raise ValueError()
             return result
         except DomainError:
             raise
         except Exception:
             raise DomainError("service_unavailable") from None
+
+    def editions(self, lang='fr'):
+        result=self._get('/api/v1/editions',lang,attribution_required=False)
+        rows=result.get('data')
+        if not isinstance(rows,list): raise DomainError('service_unavailable')
+        items=[]
+        for row in rows:
+            if (not isinstance(row,dict) or not isinstance(row.get('id'),str) or len(row['id'])>128
+                    or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',row['id'])): raise DomainError('service_unavailable')
+            name=row.get('name')
+            if isinstance(name,dict): name=next((name[k] for k in ('text',lang,'en','fr') if isinstance(name.get(k),str) and name[k]),row['id'])
+            if not isinstance(name,str): name=row['id']
+            items.append({'id':row['id'],'name':name[:200]})
+        return {'items':items}
 
     def options(self, edition_id, type, *, q='', lang='en'):
         from pydantic import TypeAdapter

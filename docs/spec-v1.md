@@ -35,10 +35,14 @@ Un identifiant local est `<type>/<slug>` ; la référence externe correspondante
 est `codex:<type>/<slug>`. Types et slugs suivent
 `[a-z0-9]+(?:[_-][a-z0-9]+)*`. Exemples : `universe/grey-coast`,
 `location/old-port`, `npc/mara`, `scenario/missing-light`, `scene/arrival`.
-Les identifiants sont uniques dans codex, même entre univers. Le slug est
+Les identifiants d'univers sont uniques dans codex. Ceux des entités et des
+relations sont uniques **par univers** : `(univers, id)` (schéma version 7), le même
+`location/rusty-flagon` peut exister dans deux univers sans interférence ni
+signal d'existence (un `conflict` ne se produit que pour un doublon dans l'univers
+visé). Le slug est
 créé à partir du nom EN si disponible, sinon de la langue d'origine ; une
 collision reçoit un suffixe stable. Renommer/traduire ne change jamais l'id.
-Un id supprimé est réservé et ne peut pas être réattribué.
+Un id supprimé est réservé dans son univers et ne peut pas y être réattribué.
 
 Chaque référence rules est un objet `{ref, edition_id}`. Son édition doit
 correspondre à celle de l'univers. Un changement d'édition exige une
@@ -72,7 +76,7 @@ Les schémas import/export portent `schema_version: 1`.
 | `Revelation` | `campaign_ref`, `universe_id`, `resource_id`, `scope=presence|all_fields|field`, `field_path` requis seulement pour `field`, `revealed_by`, `revealed_at` ; clé unique campagne/ressource/scope/champ |
 | `EntityIndex` | ressource, champ/langue, révision, modèle/dimension embedding, texte/vector ; donnée dérivée, jamais vérité métier |
 | `IndexJob` | ressource/révision, état, tentatives ; créé transactionnellement avec une mutation |
-| `ReservedId` | identifiant supprimé réservé ; empêche sa réutilisation |
+| `ReservedId` | `(universe_id, id)` ; identifiant supprimé réservé dans son univers ; empêche sa réutilisation |
 
 Les types de base sont `location`, `npc`, `faction`, `item`, `ability`, `lore` ;
 `scenario`, `act`, `scene`, `encounter`, `clue` complètent le même modèle.

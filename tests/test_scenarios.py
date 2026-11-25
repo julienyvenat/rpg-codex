@@ -160,9 +160,10 @@ def test_recursive_player_refs_hidden_creature_counts_and_parent_visibility(setu
     assert access.get_entity(p, "universe/coast", "clue/sign", campaign_ref="campaign/a")["data"]["target_entity_ids"] == ["npc/public"]
 
 
-def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(engine, actors):
+def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(engine, actors, tmp_path):
+    from tests.legacy_seed import same_instants, scratch, transplant
     assert migrate(engine, target_version=2) == 2
-    old_access = AccessService(Repository(engine), Membership())
+    old_access, scratch_engine = scratch(tmp_path, Membership())
     owner = actors()
     old_access.create_universe(owner, UniverseCreate(id="universe/coast", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "coast"}))
     old_access.link_campaign(owner, "universe/coast", "campaign/a")
@@ -172,14 +173,16 @@ def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(en
     before = old_access.get_entity(owner, "universe/coast", "location/child", bilingual=True)
     old_access.reveal(owner, "universe/coast", "location/child", "campaign/a", scope="all_fields")
     revelations_before = old_access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"]
+    transplant(scratch_engine, engine)
+    scratch_engine.dispose()
     with pytest.raises(IntegrityError):
         with Session(engine) as session:
             session.add(Entity(**story_entity("scenario", "blocked").model_dump()))
             session.commit()
-    assert migrate(engine) == 6 and migrate(engine) == 6
+    assert migrate(engine) == 7 and migrate(engine) == 7
     access = AccessService(Repository(engine), Membership())
-    assert access.get_entity(owner, "universe/coast", "location/child", bilingual=True) == before
-    assert access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"] == revelations_before
+    assert same_instants(access.get_entity(owner, "universe/coast", "location/child", bilingual=True)) == same_instants(before)
+    assert same_instants(access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"]) == same_instants(revelations_before)
     assert access.list_relations(owner, "universe/coast")["total"] == 1
     hierarchy(access, owner)
     assert access.get_entity(owner, "universe/coast", "scenario/light")["type"] == "scenario"

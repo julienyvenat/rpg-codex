@@ -93,6 +93,8 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
     from rpg_codex.api.routes import router
     register_errors(app)
     app.include_router(router)
+    from rpg_codex.api.external_import import router as external_router
+    app.include_router(external_router)
     from rpg_codex.core.sso import SSOSettings, register_sso
     register_sso(app, sso_settings, identity, transport=sso_transport)
     from rpg_codex.api.studio import register_studio

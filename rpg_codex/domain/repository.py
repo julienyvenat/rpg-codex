@@ -6,12 +6,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from hashlib import sha256
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from .database import current_version
+from .database import current_version, index_job_id
 from .models import Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Universe, utc_now
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
 
@@ -32,7 +31,7 @@ class DomainError(Exception):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -62,11 +61,18 @@ class Repository:
         return universe
 
     @staticmethod
-    def _reserve(session, resource_id):
-        if session.get(ReservedId, resource_id) is not None:
+    def _reserve(session, universe_id, resource_id):
+        """Reserve an id inside one universe; a clash can only reveal what is already inside that universe."""
+        if current_version_in_session(session) < 7:
+            raise DomainError("schema_not_initialized")  # per-universe identity needs migration 7
+        if session.get(ReservedId, {"id": resource_id, "universe_id": universe_id}) is not None:
             raise DomainError("conflict")
-        session.add(ReservedId(id=resource_id))
+        session.add(ReservedId(id=resource_id, universe_id=universe_id))
         session.flush()
+
+    @staticmethod
+    def _reserved(session, universe_id, resource_id):
+        return session.get(ReservedId, {"id": resource_id, "universe_id": universe_id})
 
     @staticmethod
     def _revision(resource, expected):
@@ -79,15 +85,15 @@ class Repository:
 
     @staticmethod
     def _resource(session, model, universe_id, resource_id):
-        resource = session.get(model, resource_id)
-        if resource is None or resource.universe_id != universe_id:
+        resource = session.get(model, {"id": resource_id, "universe_id": universe_id})
+        if resource is None:
             raise DomainError("not_found")
         return resource
 
     def create_universe(self, value: UniverseCreate) -> Universe:
         value = UniverseCreate.model_validate(value.model_dump())
         with self.transaction() as session:
-            self._reserve(session, value.id)
+            self._reserve(session, value.id, value.id)
             resource = Universe(**value.model_dump())
             session.add(resource)
             session.flush()
@@ -116,7 +122,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, value.universe_id)
             self._validate_entity(session, value)
-            self._reserve(session, value.id)
+            self._reserve(session, value.universe_id, value.id)
             resource = Entity(**value.model_dump())
             session.add(resource)
             session.flush()
@@ -149,7 +155,8 @@ class Repository:
             return
         from .search import segments
         current_fragments = set(segments(resource.model_dump())) if not deleted else set()
-        for segment in session.exec(select(DocumentSegment).where(DocumentSegment.resource_id == resource.id)):
+        for segment in session.exec(select(DocumentSegment).where(
+                DocumentSegment.universe_id == resource.universe_id, DocumentSegment.resource_id == resource.id)):
             if (segment.field_path, segment.lang, segment.body_text) in current_fragments:
                 # Preserve every model generation of an unchanged fragment. A private
                 # edit must not invalidate public scores or reveal a pending update.
@@ -158,7 +165,7 @@ class Repository:
             else:
                 session.delete(segment)
         session.flush()
-        job_id = sha256(f"{resource.id}:{resource.revision}".encode()).hexdigest()
+        job_id = index_job_id(resource.universe_id, resource.id, resource.revision)
         job = session.get(IndexJob, job_id)
         if job is None:
             job = IndexJob(id=job_id, universe_id=resource.universe_id, resource_id=resource.id,
@@ -234,7 +241,7 @@ class Repository:
     def _sync_position(session, resource):
         if resource.type not in PARENTS:
             return
-        slot = session.get(ScenarioPosition, resource.id)
+        slot = session.get(ScenarioPosition, {"entity_id": resource.id, "universe_id": resource.universe_id})
         if slot is None:
             slot = ScenarioPosition(entity_id=resource.id, universe_id=resource.universe_id,
                                     parent_id=resource.data[PARENTS[resource.type][0]],
@@ -317,7 +324,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, value.universe_id)
             self._validate_relation(session, value)
-            self._reserve(session, value.id)
+            self._reserve(session, value.universe_id, value.id)
             resource = Relation(**value.model_dump())
             session.add(resource)
             session.flush()
@@ -342,18 +349,18 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Entity, universe_id, entity_id)
-            if session.exec(select(Relation).where(
+            if session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
                     (Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
                 raise DomainError("conflict")
             for candidate in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.id != entity_id)):
                 if entity_id in self._entity_references(candidate.type, candidate.data):
                     raise DomainError("conflict")
-            slot = session.get(ScenarioPosition, entity_id) if current_version_in_session(session) >= 3 else None
+            slot = session.get(ScenarioPosition, {"entity_id": entity_id, "universe_id": universe_id}) if current_version_in_session(session) >= 3 else None
             if slot is not None:
                 session.delete(slot)
                 session.flush()
             self._revision(resource, expected_revision)
-            session.get(ReservedId, entity_id).deleted = True
+            self._reserved(session, universe_id, entity_id).deleted = True
             self._enqueue_index(session, resource, deleted=True)
             session.delete(resource)
 
@@ -362,7 +369,7 @@ class Repository:
             self._universe(session, universe_id)
             resource = self._resource(session, Relation, universe_id, relation_id)
             self._revision(resource, expected_revision)
-            session.get(ReservedId, relation_id).deleted = True
+            self._reserved(session, universe_id, relation_id).deleted = True
             session.delete(resource)
 
     def raw_get_universe(self, universe_id: str):
