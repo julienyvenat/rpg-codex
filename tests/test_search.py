@@ -13,7 +13,9 @@ from rpg_codex.domain.database import migrate
 from rpg_codex.domain.models import DocumentSegment, IndexJob
 from rpg_codex.domain.repository import Repository
 from rpg_codex.domain.schemas import EntityCreate, EntityPatch, ReorderRequest, UniverseCreate
-from rpg_codex.domain.search import IndexWorker, job_id
+from rpg_codex.domain.database import index_job_id
+from rpg_codex.domain.search import IndexWorker
+from tests.legacy_seed import same_instants, scratch, transplant
 from tests.test_access import Membership, actors, engine, failure, player, setup, visible
 from tests.test_scenarios import hierarchy, story_entity
 
@@ -162,15 +164,18 @@ def test_external_opt_in_provider_failures_and_no_silent_semantic_fallback(index
     assert access.search(owner, "universe/coast", "Public", mode="text")["total"] == 1
 
 
-def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actors):
+def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actors, tmp_path):
     assert migrate(engine, target_version=3) == 3
     owner = actors()
+    seeded, scratch_engine = scratch(tmp_path, Membership())
+    seeded.create_universe(owner, UniverseCreate(id="universe/coast", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "Coast"}))
+    hierarchy(seeded, owner)
+    before = seeded.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)
+    transplant(scratch_engine, engine)
+    scratch_engine.dispose()
+    assert migrate(engine) == 7
     access = AccessService(Repository(engine), Membership())
-    access.create_universe(owner, UniverseCreate(id="universe/coast", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "Coast"}))
-    hierarchy(access, owner)
-    before = access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)
-    assert migrate(engine) == 6
-    assert access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True) == before
+    assert same_instants(access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)) == same_instants(before)
     with Session(engine) as session:
         assert len(session.exec(select(IndexJob)).all()) == 3
     provider = DeterministicEmbeddings(development=True)
@@ -180,7 +185,7 @@ def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actor
     access.reorder(owner, "universe/coast", ReorderRequest(parent_id="act/arrival", child_type="scene",
         items=[{"id": "scene/dock", "position": 2, "expected_revision": 1}]))
     with Session(engine) as session:
-        assert session.get(IndexJob, job_id("scene/dock", 2)).state == "queued"
+        assert session.get(IndexJob, index_job_id("universe/coast", "scene/dock", 2)).state == "queued"
     assert worker.run()["done"] == 1
     with failure("unauthorized"):
         access.search({"sub": "user/owner"}, "universe/coast", "Coast")

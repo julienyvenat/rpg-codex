@@ -9,9 +9,11 @@ CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_fo
          405: 'bad_request', 409: 'conflict', 422: 'validation_error', 429: 'rate_limited',
          500: 'internal_error', 503: 'service_unavailable'}
 STATUS = {value: key for key, value in CODES.items() if key != 405}
+STATUS.update(external_source_invalid=422, external_source_too_large=413, external_source_unavailable=503, external_mapping_invalid=422, external_pdf_invalid=422)
 MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication required',
             'forbidden': 'Access denied', 'not_found': 'Resource not found', 'conflict': 'Revision or resource conflict',
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
+            'external_source_invalid': 'Unsupported or invalid external source', 'external_source_too_large': 'External source exceeds import limits', 'external_source_unavailable': 'External source unavailable', 'external_mapping_invalid': 'JSON mapping does not match the source', 'external_pdf_invalid': 'PDF text extraction failed',
             'internal_error': 'Request failed', 'service_unavailable': 'Service unavailable'}
 
 

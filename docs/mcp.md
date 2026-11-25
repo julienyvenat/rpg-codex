@@ -25,7 +25,7 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | search_lore | Page de lore autorisé, q/mode text ou semantic, campagne, langue, types/tags, limit/offset |
 | get_location | location projetée et relations incidentes autorisées paginées |
 | get_npc | PNJ projeté, statistiques rules seulement si référence visible, attribution exacte |
-| get_ability | capacité d'univers `ability/...` projetée selon visibilité/campagne, texte descriptif sans moteur d'effet |
+| get_ability | capacité d'univers `ability/...` projetée selon visibilité/campagne (`view`), texte descriptif sans moteur d'effet |
 | get_scene | scène projetée, pages ordonnées de rencontres et indices autorisés |
 | list_scenes | scènes d'un scénario, acte facultatif, ordre acte/scène/id ; parents secrets exclus avant total |
 | reveal | mutation scope codex:reveal, campagne et portée presence/all_fields/field explicites |
@@ -41,6 +41,23 @@ projections, total, langue de repli, attributions et règles d'accès proviennen
 d'AccessService comme REST ; les champs absents des vues joueurs restent absents.
 Les comptes service ont besoin d'une délégation explicite par univers/campagne
 et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un outil.
+
+### Vue joueur (`view`)
+
+Les six outils de lecture de lore (`search_lore`, `get_location`, `get_npc`, `get_ability`,
+`get_scene`, `list_scenes`) acceptent `view: "gm" | "player"` (défaut `gm`, enum fermé, autre valeur =
+`validation_error`). Les autres outils, dont les écritures, n'exposent pas
+l'argument. `view="player"` ne fait que **réduire** les droits : un accès en vue complète
+(propriétaire, MJ, service délégué) est servi avec la projection joueur de la campagne, celle
+de `GET .../preview-player` (même `_project_entity`/`_project_relation`, révélations par campagne
+comprises). Une entité `gm` ou sans révélation de présence → `not_found` ; les champs non
+`players` ou non révélés sont absents ; ni `revision`, ni `visibility`, ni `field_visibility`.
+Identité, délégation de service et membership MJ actuel restent vérifiés comme pour la vue
+complète (un jeton sans délégation reste refusé). Jamais d'élévation : un joueur reçoit la même
+chose avec `view="gm"`, `view="player"` ou sans argument. Le service d'accès n'est pas modifié :
+`AccessService.as_player_view()` renvoie une copie dédiée à l'appel (aucun état global ni partagé,
+donc pas de contamination entre appels concurrents). Il sert à un agent qui doit raconter sans
+dévoiler le lore réservé au MJ ; tests : `tests/test_mcp_player_view.py`.
 
 Outils et entrées/sorties ont un JSON Schema ; champs inconnus refusés. Les
 annotations précisent lecture, idempotence et risque de remplacement des données.

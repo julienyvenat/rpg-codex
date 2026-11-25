@@ -15,8 +15,10 @@ class DomainRuntime:
     def __init__(self, settings, *, hub_origin, access_service=None, membership=None, membership_transport=None):
         self.instance = access_service
         self.engine = make_engine(settings) if settings.database_url and access_service is None else None
+        # With hub_secret_file codex obtains and renews its own hub service tokens; otherwise it reads the legacy
+        # deployment-managed token file (read at each check, for rotation). The secret wins when both are set.
         self.membership = membership or HubMembership(hub_origin, lambda: read_token_file(settings.membership_token_file),
-            development=settings.development, transport=membership_transport)
+            secret_file=settings.hub_secret_file, development=settings.development, transport=membership_transport)
         self.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
         self.embeddings = from_settings(settings)
         self.lock = Lock()

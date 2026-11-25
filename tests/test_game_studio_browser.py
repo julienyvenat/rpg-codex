@@ -14,7 +14,13 @@ def test_independent_game_studio_journey(tmp_path):
      b=pw.chromium.launch(headless=True);c=b.new_context(viewport={'width':390,'height':844});p=c.new_page();errors=[]
      p.on('pageerror',lambda e:errors.append(str(e)))
      def click(s):p.get_by_role('button',name=s,exact=True).click()
-     def fill(s,v):p.get_by_label(s,exact=True).fill(v)
+     def fill(s,v):
+      if s.startswith('Identifiant de '):
+       p.get_by_text('Options avancées · identifiant',exact=True).click()
+      if s=='Référence':
+       p.get_by_label('Rechercher par nom',exact=True).fill(v.rsplit('/',1)[-1])
+       click('Rechercher');p.get_by_label('Choisir dans les résultats',exact=True).select_option(v)
+      else:p.get_by_label(s,exact=True).fill(v)
      def choose(s,v):p.get_by_label(s,exact=True).select_option(v)
      def save():
       with p.expect_response(lambda r:r.request.method in ('POST','PATCH') and '/api/v1/' in r.url) as response:click('Enregistrer')
@@ -32,7 +38,7 @@ def test_independent_game_studio_journey(tmp_path):
      def openrow(section,name):
       click(section);p.locator('#content').get_by_role('button',name=name,exact=True).click();p.get_by_role('button',name='Modifier la fiche',exact=True).wait_for()
      try:
-      me=login(p,f,'reviewadmin');p.get_by_role('link',name='Ouvrir le Studio',exact=True).click();click('Nouvel univers');click('Partir de zéro')
+      me=login(p,f,'reviewadmin');click('Nouvel univers');click('Partir de zéro')
       fill('Identifiant de l’univers','review-world');fill('Nom · English','Frost March');fill('Nom · Français','Marche du givre');fill('Description · Français','Une enquête hivernale indépendante.');click('Créer l’univers');p.get_by_role('heading',name='Vérification des fiches',exact=True).wait_for();p.get_by_role('navigation',name='Navigation du Studio').get_by_role('button',name='Univers',exact=True).click();p.get_by_role('button',name='Modifier l’univers',exact=True).wait_for()
       choose('Campagne à associer',f.campaign.id);click('Associer la campagne');p.get_by_role('button',name='Dissocier cette campagne',exact=True).wait_for()
       entity('Lieux','abbey','Abbey','Abbaye',lambda:(fill('Terrain · Français','Neige'),fill('Population','12')))
@@ -67,7 +73,7 @@ def test_independent_game_studio_journey(tmp_path):
       # Explicit worker is an operator action, distinct from UI writes.
       service=f.codex.state.runtime.get();IndexWorker(service.repository,service.embeddings).run(limit=100)
       p.locator('#lang').select_option('fr');click('Recherche');fill('Rechercher dans le nom et le récit','cire');choose('Type de fiche','clue');click('Rechercher');expect(p.get_by_text('1 résultat(s)',exact=True)).to_be_visible();expect(p.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible()
-      pc=b.new_context(viewport={'width':390,'height':844});pp=pc.new_page();login(pp,f,'reviewplayer');pp.get_by_role('link',name='Ouvrir le Studio',exact=True).click();pp.get_by_role('button',name='Indices',exact=True).wait_for();pp.locator('#lang').select_option('fr');pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();expect(pp.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible();assert 'SECRET_DISCOVERY_GM' not in pp.locator('body').inner_text();assert pp.get_by_role('button',name='Modifier la fiche',exact=True).count()==0
+      pc=b.new_context(viewport={'width':390,'height':844});pp=pc.new_page();login(pp,f,'reviewplayer');pp.get_by_role('button',name='Indices',exact=True).wait_for();pp.locator('#lang').select_option('fr');pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();expect(pp.get_by_text('Des traces de cire bleue.',exact=True)).to_be_visible();assert 'SECRET_DISCOVERY_GM' not in pp.locator('body').inner_text();assert pp.get_by_role('button',name='Modifier la fiche',exact=True).count()==0
       click('Révélations');row=p.locator('#content li').filter(has_text='Informations / Texte');expect(row).to_have_count(1);row.get_by_role('button',name='Retirer cette révélation',exact=True).click();expect(p.get_by_role('status')).to_have_text('Révélation retirée.')
       pp.reload();pp.get_by_role('button',name='Indices',exact=True).click();pp.locator('#content').get_by_role('button',name='clue/wax',exact=True).click();assert pp.get_by_text('Des traces de cire bleue.',exact=True).count()==0
       # Remove presence too, resource disappears from the player's list.

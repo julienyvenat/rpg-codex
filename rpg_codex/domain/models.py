@@ -24,8 +24,10 @@ class SchemaVersion(SQLModel, table=True):
 
 
 class ReservedId(SQLModel, table=True):
+    """Ids are unique per universe (never reused, even after deletion); a universe reserves itself under its own id."""
     __tablename__ = "codex_reserved_id"
     id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, max_length=200)
     deleted: bool = False
 
 
@@ -47,8 +49,9 @@ class Entity(Versioned, table=True):
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("revision >= 1"),
     )
+    # Identity is (universe_id, id): the same local id may exist in several universes.
     id: str = Field(primary_key=True, max_length=200)
-    universe_id: str = Field(foreign_key="codex_universe.id", index=True)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
     type: str = Field(index=True)
     name: dict = Field(sa_column=Column(JSON, nullable=False))
     body: dict | None = Field(default=None, sa_column=Column(JSON))
@@ -69,11 +72,11 @@ class Relation(Versioned, table=True):
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("source_id <> target_id"),
         CheckConstraint("revision >= 1"),
-        Index("codex_one_location_parent", "target_id", unique=True,
+        Index("codex_one_location_parent", "universe_id", "target_id", unique=True,
               sqlite_where=text("kind = 'contains'"), postgresql_where=text("kind = 'contains'")),
     )
     id: str = Field(primary_key=True, max_length=200)
-    universe_id: str = Field(foreign_key="codex_universe.id", index=True)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
     source_id: str
     target_id: str
     kind: str
@@ -136,7 +139,7 @@ class ScenarioPosition(SQLModel, table=True):
         CheckConstraint("position >= 0"),
     )
     entity_id: str = Field(primary_key=True, max_length=200)
-    universe_id: str = Field(index=True)
+    universe_id: str = Field(primary_key=True, index=True)
     parent_id: str = Field(index=True, max_length=200)
     child_type: str
     position: int
@@ -175,7 +178,7 @@ class DocumentSegment(SQLModel, table=True):
 
 class IndexJob(SQLModel, table=True):
     __tablename__ = "codex_index_job"
-    __table_args__ = (UniqueConstraint("resource_id", "revision"),
+    __table_args__ = (UniqueConstraint("universe_id", "resource_id", "revision"),
                       CheckConstraint("operation IN ('upsert','delete')"),
                       CheckConstraint("state IN ('queued','done','stale','error')"))
     id: str = Field(primary_key=True, max_length=64)

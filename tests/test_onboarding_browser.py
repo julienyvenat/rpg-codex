@@ -38,7 +38,6 @@ def test_new_universe_four_starts_review_and_ready_to_play():
         nav = lambda name: page.get_by_role('navigation', name='Navigation du Studio').get_by_role('button', name=name, exact=True)
         try:
             login(page, fixture, 'reviewadmin')
-            page.get_by_role('link', name='Ouvrir le Studio', exact=True).click()
 
             # U-1 : une seule entrée, quatre points de départ.
             button('Nouvel univers').click()
@@ -49,6 +48,7 @@ def test_new_universe_four_starts_review_and_ready_to_play():
 
             # Exemple → vérification (U-2, U-3).
             button('Partir d’un exemple').click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('demo-world')
             button('Créer l’univers').click()
             expect(page.get_by_role('heading', name='Vérification des fiches', exact=True)).to_be_visible()
@@ -78,6 +78,7 @@ def test_new_universe_four_starts_review_and_ready_to_play():
             # De zéro : 2/4, lancement inactif, puis scénario et lieu de départ.
             button('Nouvel univers').click()
             button('Partir de zéro').click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('blank-world')
             page.get_by_label('Nom · Français', exact=True).fill('Monde vierge')
             button('Créer l’univers').click()
@@ -86,6 +87,7 @@ def test_new_universe_four_starts_review_and_ready_to_play():
             expect(page.get_by_label('Minimum jouable : 2 sur 4', exact=True)).to_have_attribute('value', '2')
             expect(button('Lancer une partie')).to_be_disabled()
             button('Créer un scénario').click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de la fiche', exact=True).fill('opening')
             page.get_by_label('Nom · Français', exact=True).fill('Ouverture')
             button('Enregistrer').click()
@@ -95,6 +97,7 @@ def test_new_universe_four_starts_review_and_ready_to_play():
             # Import de notes Obsidian → même vérification, lieu de départ repris du front matter.
             button('Nouvel univers').click()
             button('Importer des notes').click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('vault-world')
             page.get_by_label('Nom · Français', exact=True).fill('Coffre')
             page.get_by_label('Notes à importer (ZIP)', exact=True).set_input_files({'name': 'vault.zip', 'mimeType': 'application/zip', 'buffer': notes_zip()})
@@ -109,6 +112,7 @@ def test_new_universe_four_starts_review_and_ready_to_play():
             # Génération IA : univers créé puis guide vers l’architecte et la vérification.
             button('Nouvel univers').click()
             button('Générer avec l’IA').click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
             page.get_by_label('Identifiant de l’univers', exact=True).fill('ai-world')
             page.get_by_label('Nom · Français', exact=True).fill('Monde IA')
             button('Créer l’univers').click()

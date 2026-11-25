@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import HTTPException, Request
+from rpg_codex.core.sso import login_redirect
 from starlette.responses import FileResponse, RedirectResponse
 
 ASSETS = Path(__file__).resolve().parent.parent / 'studio'
@@ -19,8 +20,9 @@ def register_studio(app):
     def studio(request: Request):
         try:
             actor = request.app.state.sso.actor(request.cookies.get(request.app.state.sso.settings.cookie))
-        except HTTPException:
-            return RedirectResponse('/', 303, headers=HEADERS)
+        except HTTPException as exc:
+            if exc.status_code != 401: raise
+            return login_redirect(request)
         try:
             actor.require('codex:read')
         except Exception:

@@ -17,7 +17,7 @@ from sqlmodel import select
 import yaml
 
 from .archive import MAX_BYTES, MAX_FILES, SafeUniqueLoader
-from .models import Entity, Relation, ReservedId, Revelation, ScenarioPosition
+from .models import Entity, Relation, Revelation, ScenarioPosition
 from .repository import DomainError, PARENTS
 from .schemas import EntityCreate, EntityPatch, RelationCreate, RelationPatch, UniverseCreate
 
@@ -170,27 +170,17 @@ class OnboardingService:
     def from_example(self, actor, value: UniverseCreate):
         """Création à partir de l'exemple : tout reste « MJ seul »."""
         self.access._actor(actor, "write")
-        prefix = value.id.split("/")[1] + "-"
-        # Entity identifiers are global: the example is namespaced by its universe.
-        ids = {kind + "/" + slug: kind + "/" + prefix + slug for kind, slug, *_ in EXAMPLE_ENTITIES}
-
-        def rename(data):
-            if isinstance(data, dict):
-                return {key: rename(child) for key, child in data.items()}
-            if isinstance(data, list):
-                return [rename(child) for child in data]
-            return ids.get(data, data) if isinstance(data, str) else data
-
         with self.repository.transaction():
             # One policy check; the example has no rules bindings, so entities go straight to storage.
             self.access.create_universe(actor, value)
             for kind, slug, en, fr, data, body in EXAMPLE_ENTITIES:
+                # Identifiers are unique per universe (schema 7): the example keeps its own short ids.
                 self.repository.create_entity(EntityCreate(
-                    id=ids[kind + "/" + slug], universe_id=value.id, type=kind, name={"en": en, "fr": fr}, body=body,
-                    data=rename(data), tags=[START_TAG] if kind + "/" + slug == "location/harbor" else []))
+                    id=kind + "/" + slug, universe_id=value.id, type=kind, name={"en": en, "fr": fr}, body=body,
+                    data=data, tags=[START_TAG] if kind + "/" + slug == "location/harbor" else []))
             for slug, source, target, kind in EXAMPLE_RELATIONS:
-                self.repository.create_relation(RelationCreate(id="relation/" + prefix + slug, universe_id=value.id,
-                                                                  source_id=ids[source], target_id=ids[target], kind=kind))
+                self.repository.create_relation(RelationCreate(id="relation/" + slug, universe_id=value.id,
+                                                                  source_id=source, target_id=target, kind=kind))
             return self.access.get_universe(actor, value.id, bilingual=True)
 
     def import_notes(self, actor, universe_id, payload, *, lang="fr", campaign_ref=None):
@@ -205,8 +195,8 @@ class OnboardingService:
             for note in notes:
                 base = note["type"] + "/" + note["slug"]
                 entity_id, index = base, 2
-                # Identifiers are global and never reused, even after deletion.
-                while entity_id in taken or session.get(ReservedId, entity_id) is not None:
+                # Identifiers are never reused inside their universe, even after deletion.
+                while entity_id in taken or self.repository._reserved(session, universe_id, entity_id) is not None:
                     entity_id, index = f"{base}-{index}", index + 1
                 tags = list(dict.fromkeys([IMPORT_TAG, *[tag for tag in note["tags"] if tag], *([START_TAG] if note["start"] else [])]))
                 try:
@@ -329,21 +319,23 @@ class OnboardingService:
                     updated.append(row.id)
             for relation in session.exec(select(Relation).where(Relation.universe_id == universe_id)):
                 if relation.source_id in removed or relation.target_id in removed:
-                    for revelation in session.exec(select(Revelation).where(Revelation.resource_id == relation.id)):
+                    for revelation in session.exec(select(Revelation).where(
+                            Revelation.universe_id == universe_id, Revelation.resource_id == relation.id)):
                         self.access._delete_revelation(session, revelation)
                     self.repository.delete_relation(universe_id, relation.id, relation.revision)
             # Scenario slots reference their parent entity: drop them all before any entity.
             for entity_id in removed:
-                slot = session.get(ScenarioPosition, entity_id)
+                slot = session.get(ScenarioPosition, {"entity_id": entity_id, "universe_id": universe_id})
                 if slot is not None:
                     session.delete(slot)
             session.flush()
             for entity_id in sorted(removed):
                 row = rows[entity_id]
-                for revelation in session.exec(select(Revelation).where(Revelation.resource_id == entity_id)):
+                for revelation in session.exec(select(Revelation).where(
+                        Revelation.universe_id == universe_id, Revelation.resource_id == entity_id)):
                     self.access._delete_revelation(session, revelation)
                 row.revision += 1
-                session.get(ReservedId, entity_id).deleted = True
+                self.repository._reserved(session, universe_id, entity_id).deleted = True
                 self.repository._enqueue_index(session, row, deleted=True)
                 session.delete(row)
             session.flush()

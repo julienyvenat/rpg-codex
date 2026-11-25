@@ -67,7 +67,7 @@ def test_full_roundtrip_preserves_languages_secrets_dates_revisions_links_author
     with Session(target_engine) as session:
         jobs = session.exec(select(IndexJob)).all()
         assert len(jobs) == len(session.exec(select(Entity)).all())
-        assert all(job.revision == session.get(Entity, job.resource_id).revision for job in jobs)
+        assert all(job.revision == session.get(Entity, {"id": job.resource_id, "universe_id": job.universe_id}).revision for job in jobs)
     target_engine.dispose()
 
 

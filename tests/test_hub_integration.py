@@ -67,10 +67,9 @@ def login(browser,client,username):
     if prior.status_code==200:
         assert client.post('/auth/logout',headers={'Origin':UI,'X-CSRF-Token':prior.json()['csrf_token']},follow_redirects=False).status_code==303
     assert browser.post('/api/v1/auth/login',headers={'Origin':HUB},json={'username':username,'password':PASSWORD}).status_code==200
-    started=client.post('/auth/start',data=Inputs(client.get('/').text).values,headers={'Origin':UI},follow_redirects=False)
+    started=client.post('/auth/start',data=Inputs(client.get('/auth/manual').text).values,headers={'Origin':UI},follow_redirects=False)
     assert started.status_code==303
-    consent=browser.get(started.headers['Location'])
-    confirm=browser.post('/oauth/authorize/confirm',data=Inputs(consent.text).values,headers={'Origin':HUB},follow_redirects=False)
+    confirm=browser.get(started.headers['Location'],follow_redirects=False)
     assert confirm.status_code==303
     assert client.get(confirm.headers['Location'],follow_redirects=False).status_code==303
     return client.get('/auth/me').json()
@@ -108,7 +107,7 @@ def test_actual_hub_sso_cookie_api_and_membership_revocation(connected):
     assert revoked.status_code==404,revoked.text
     assert all(request_id for path,request_id in calls if path=='/api/v1/identity/check')
     assert len(client.cookies.get('__Host-rpg-session'))==43
-    assert 'access_token' not in player_me and 'eyJ' not in client.get('/').text
+    assert 'access_token' not in player_me and 'eyJ' not in client.get('/auth/manual').text
     assert client.post('/auth/logout',headers={'Origin':UI,'X-CSRF-Token':player_me['csrf_token']},follow_redirects=False).status_code==303
     assert client.get('/auth/me').status_code==401
 

@@ -40,21 +40,22 @@ def test_from_zero_starts_with_name_and_rules_only(http):
     assert state['items'][0]['value'] == 'Monde zero' and state['items'][1]['value'] == 'dnd5e-srd-5.2.1'
 
 
-def test_example_is_gm_only_namespaced_and_ready_to_play(http):
+def test_example_is_gm_only_universe_scoped_and_ready_to_play(http):
     client, *_ = http
     r = client.post('/api/v1/universes/from-example', json=new_universe(client, 'demo'))
     assert r.status_code == 201, r.text
     entities = client.get('/api/v1/universes/demo/entities?limit=200').json()['items']
     assert entities and all(row['visibility'] == 'gm' and row['field_visibility'] == {} for row in entities)
-    assert all(row['id'].split('/')[1].startswith('demo-') for row in entities)
+    # Ids are unique per universe (schema 7): the example keeps short, readable ids.
+    assert {'location/harbor', 'scenario/missing-light', 'npc/mara'} <= {row['id'] for row in entities}
     assert {row['type'] for row in entities} >= {'location', 'npc', 'faction', 'lore', 'scenario', 'act', 'scene', 'clue'}
     state = readiness(client, 'demo')
     assert state['ready'] and state['done'] == 4
-    assert state['items'][2]['value'] == 'location/demo-harbor'
+    assert state['items'][2]['value'] == 'location/harbor'
     assert state['launch_url'].endswith('/dashboard?universe=codex%3Auniverse%2Fdemo&edition=dnd5e-srd-5.2.1')
     # A second example universe does not collide with the first one.
     assert client.post('/api/v1/universes/from-example', json=new_universe(client, 'demo-two')).status_code == 201
-    assert readiness(client, 'demo-two')['ready']
+    assert readiness(client, 'demo-two')['ready'] and readiness(client, 'demo-two')['items'][2]['value'] == 'location/harbor'
     assert client.post('/api/v1/universes/from-example', json=new_universe(client, 'demo')).status_code == 409
     assert client.post('/api/v1/universes/from-example', json=new_universe(client, 'other', owner_sub='user/else')).status_code == 403
 
@@ -114,33 +115,33 @@ def test_read_notes_limits_and_headings():
 def test_start_location_is_unique_and_suggested_from_first_scene(http):
     client, *_ = http
     client.post('/api/v1/universes/from-example', json=new_universe(client, 'pick'))
-    harbor = client.get('/api/v1/universes/pick/entities/location/pick-harbor').json()
-    assert client.patch('/api/v1/universes/pick/entities/location/pick-harbor',
+    harbor = client.get('/api/v1/universes/pick/entities/location/harbor').json()
+    assert client.patch('/api/v1/universes/pick/entities/location/harbor',
                         json={'expected_revision': harbor['revision'], 'tags': []}).status_code == 200
     state = readiness(client, 'pick')
-    assert not state['ready'] and state['suggested_start_location_id'] == 'location/pick-harbor'
-    r = client.put('/api/v1/universes/pick/start-location', json={'location_id': 'location/pick-lighthouse'})
-    assert r.status_code == 200 and r.json()['ready'] and r.json()['items'][2]['value'] == 'location/pick-lighthouse'
-    r = client.put('/api/v1/universes/pick/start-location', json={'location_id': 'location/pick-coast'})
+    assert not state['ready'] and state['suggested_start_location_id'] == 'location/harbor'
+    r = client.put('/api/v1/universes/pick/start-location', json={'location_id': 'location/lighthouse'})
+    assert r.status_code == 200 and r.json()['ready'] and r.json()['items'][2]['value'] == 'location/lighthouse'
+    r = client.put('/api/v1/universes/pick/start-location', json={'location_id': 'location/coast'})
     starts = [row['id'] for row in client.get(f'/api/v1/universes/pick/entities?tags={START_TAG}').json()['items']]
-    assert starts == ['location/pick-coast']
-    assert client.put('/api/v1/universes/pick/start-location', json={'location_id': 'npc/pick-mara'}).status_code == 422
+    assert starts == ['location/coast']
+    assert client.put('/api/v1/universes/pick/start-location', json={'location_id': 'npc/mara'}).status_code == 422
     assert client.put('/api/v1/universes/pick/start-location', json={'location_id': 'location/port'}).status_code == 404
 
 
 def test_all_gm_only_resets_entities_and_relations(http):
     client, *_ = http
     client.post('/api/v1/universes/from-example', json=new_universe(client, 'open'))
-    coast = client.get('/api/v1/universes/open/entities/location/open-coast').json()
-    client.patch('/api/v1/universes/open/entities/location/open-coast', json={
+    coast = client.get('/api/v1/universes/open/entities/location/coast').json()
+    client.patch('/api/v1/universes/open/entities/location/coast', json={
         'expected_revision': coast['revision'], 'visibility': 'players', 'field_visibility': {'name': 'players'}})
-    link = client.get('/api/v1/universes/open/relations/open-coast-harbor').json()
-    client.patch('/api/v1/universes/open/relations/open-coast-harbor', json={'expected_revision': link['revision'], 'visibility': 'players'})
+    link = client.get('/api/v1/universes/open/relations/coast-harbor').json()
+    client.patch('/api/v1/universes/open/relations/coast-harbor', json={'expected_revision': link['revision'], 'visibility': 'players'})
     assert readiness(client, 'open')['players_visible'] == 1
     r = client.post('/api/v1/universes/open/review/gm-only')
-    assert r.status_code == 200 and r.json() == {'removed': [], 'updated': ['location/open-coast', 'relation/open-coast-harbor']}
+    assert r.status_code == 200 and r.json() == {'removed': [], 'updated': ['location/coast', 'relation/coast-harbor']}
     assert readiness(client, 'open')['players_visible'] == 0
-    assert client.get('/api/v1/universes/open/relations/open-coast-harbor').json()['visibility'] == 'gm'
+    assert client.get('/api/v1/universes/open/relations/coast-harbor').json()['visibility'] == 'gm'
     assert client.post('/api/v1/universes/open/review/gm-only').json()['updated'] == []
 
 
@@ -150,32 +151,32 @@ def test_remove_cascades_scenario_tree_and_cleans_references(http):
     get = lambda entity: client.get('/api/v1/universes/trim/entities/' + entity).json()
     # Removing a location referenced by a scene and a clue, plus an NPC with a relation.
     r = client.post('/api/v1/universes/trim/review/remove', json={'items': [
-        {'id': 'location/trim-lighthouse', 'expected_revision': get('location/trim-lighthouse')['revision']},
-        {'id': 'npc/trim-mara', 'expected_revision': get('npc/trim-mara')['revision']}]})
+        {'id': 'location/lighthouse', 'expected_revision': get('location/lighthouse')['revision']},
+        {'id': 'npc/mara', 'expected_revision': get('npc/mara')['revision']}]})
     assert r.status_code == 200, r.text
-    assert r.json() == {'removed': ['location/trim-lighthouse', 'npc/trim-mara'],
-                        'updated': ['clue/trim-burn-mark', 'scene/trim-harbor', 'scene/trim-lighthouse']}
-    assert 'location_id' not in get('scene/trim-lighthouse')['data'] and get('scene/trim-harbor')['data']['npc_ids'] == []
-    assert get('clue/trim-burn-mark')['data']['target_entity_ids'] == []
+    assert r.json() == {'removed': ['location/lighthouse', 'npc/mara'],
+                        'updated': ['clue/burn-mark', 'scene/harbor', 'scene/lighthouse']}
+    assert 'location_id' not in get('scene/lighthouse')['data'] and get('scene/harbor')['data']['npc_ids'] == []
+    assert get('clue/burn-mark')['data']['target_entity_ids'] == []
     relations = [row['id'] for row in client.get('/api/v1/universes/trim/relations').json()['items']]
-    assert relations == ['relation/trim-coast-harbor']
+    assert relations == ['relation/coast-harbor']
     # Removing the scenario removes its acts, scenes and clues.
     r = client.post('/api/v1/universes/trim/review/remove', json={'items': [
-        {'id': 'scenario/trim-missing-light', 'expected_revision': get('scenario/trim-missing-light')['revision']}]})
-    assert r.json()['removed'] == ['act/trim-arrival', 'clue/trim-burn-mark', 'scenario/trim-missing-light',
-                                   'scene/trim-harbor', 'scene/trim-lighthouse']
+        {'id': 'scenario/missing-light', 'expected_revision': get('scenario/missing-light')['revision']}]})
+    assert r.json()['removed'] == ['act/arrival', 'clue/burn-mark', 'scenario/missing-light',
+                                   'scene/harbor', 'scene/lighthouse']
     left = sorted(row['id'] for row in client.get('/api/v1/universes/trim/entities').json()['items'])
-    assert left == ['faction/trim-keepers', 'item/trim-copper-key', 'location/trim-coast', 'location/trim-harbor', 'lore/trim-first-lantern']
+    assert left == ['faction/keepers', 'item/copper-key', 'location/coast', 'location/harbor', 'lore/first-lantern']
     state = readiness(client, 'trim')
     assert not state['ready'] and [item['key'] for item in state['items'] if not item['done']] == ['scenario']
     # Stale revisions, unknown or duplicated ids are refused without partial writes.
-    coast = get('location/trim-coast')
-    assert client.post('/api/v1/universes/trim/review/remove', json={'items': [{'id': 'location/trim-coast', 'expected_revision': coast['revision'] + 1}]}).status_code == 409
+    coast = get('location/coast')
+    assert client.post('/api/v1/universes/trim/review/remove', json={'items': [{'id': 'location/coast', 'expected_revision': coast['revision'] + 1}]}).status_code == 409
     assert client.post('/api/v1/universes/trim/review/remove', json={'items': [
-        {'id': 'location/trim-coast', 'expected_revision': coast['revision']}, {'id': 'npc/missing', 'expected_revision': 1}]}).status_code == 404
+        {'id': 'location/coast', 'expected_revision': coast['revision']}, {'id': 'npc/missing', 'expected_revision': 1}]}).status_code == 404
     assert client.post('/api/v1/universes/trim/review/remove', json={'items': [
-        {'id': 'location/trim-coast', 'expected_revision': coast['revision']}] * 2}).status_code == 422
-    assert get('location/trim-coast')['revision'] == coast['revision']
+        {'id': 'location/coast', 'expected_revision': coast['revision']}] * 2}).status_code == 422
+    assert get('location/coast')['revision'] == coast['revision']
     # Removed identifiers stay reserved: a new note import never reuses them.
-    report = zip_post(client, '/api/v1/universes/trim/notes-import', notes_zip({'PNJ/trim-mara.md': 'x'})).json()
-    assert report['created'] == ['npc/trim-mara-2']
+    report = zip_post(client, '/api/v1/universes/trim/notes-import', notes_zip({'PNJ/mara.md': 'x'})).json()
+    assert report['created'] == ['npc/mara-2']
