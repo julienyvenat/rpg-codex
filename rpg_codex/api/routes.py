@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from rpg_codex.domain.archive import MAX_BYTES
+from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
                                      RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
@@ -216,6 +217,41 @@ def grant_service(slug: Slug, value: ServiceGrant, who: Actor, service: Access) 
 def revoke_service(slug: Slug, grant_slug: Slug, who: Actor, service: Access):
     service.revoke_service_id(who, uid(slug), 'service-grant/' + grant_slug)
     return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/house-rules')
+def house_rules(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                status: Literal['proposed', 'validated', 'rejected', 'superseded', 'withdrawn'] | None = None,
+                lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_house_rules(who, uid(slug), campaign_ref=campaign_ref, status=status, lang=lang, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/house-rules/context')
+def house_rules_context(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Règles maison validées, prêtes pour `context.house_rules` de rpg-rules (lot 8)."""
+    return service.house_rules_context(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/house-rules', status_code=201)
+def propose_house_rule(slug: Slug, value: HouseRuleCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.propose_house_rule(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/house-rules/{rule_slug}')
+def house_rule(slug: Slug, rule_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.get_house_rule(who, uid(slug), 'house-rule/' + rule_slug, campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/house-rules/{rule_slug}')
+def update_house_rule(slug: Slug, rule_slug: Slug, patch: HouseRulePatch, who: Actor, service: Access,
+                      campaign_ref: Campaign = None) -> dict:
+    return service.update_house_rule(who, uid(slug), 'house-rule/' + rule_slug, patch, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/house-rules/{rule_slug}/decision')
+def decide_house_rule(slug: Slug, rule_slug: Slug, decision: HouseRuleDecision, who: Actor, service: Access) -> dict:
+    """Valider, refuser ou retirer : le MJ de l'univers (propriétaire) seul."""
+    return service.decide_house_rule(who, uid(slug), 'house-rule/' + rule_slug, decision)
 
 
 @router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])

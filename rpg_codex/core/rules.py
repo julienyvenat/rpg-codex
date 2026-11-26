@@ -27,6 +27,9 @@ class UnavailableRules:
     def load(self, reference):
         raise DomainError("service_unavailable")
 
+    def check_house_rule(self, edition_id, rule):
+        return None  # rules non configuré : la règle reste contrôlée par rpg-rules à chaque résolution
+
 
 class RulesProvider:
     def __init__(self, origin, *, development=False, transport=None, timeout=5, max_bytes=1048576):
@@ -165,6 +168,26 @@ class RulesProvider:
         if entities["en"]["data"] != entities["fr"]["data"]:
             raise DomainError("service_unavailable")
         return {"reference": value.model_dump(), "schema": matching[0]["schema"], "entities": entities, "sources": sources}
+
+    def check_house_rule(self, edition_id, rule):
+        """Contrôle à blanc d'une règle maison par rpg-rules (lot 8) : une résolution neutre qui la porte en contexte.
+
+        Mêmes contrôles qu'en partie (briques, mode, cible). True : acceptée ; DomainError validation_error : refusée ;
+        None : rpg-rules injoignable (la validation reste possible, rpg-rules refusera de toute façon une règle invalide)."""
+        if not isinstance(edition_id, str) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition_id) or len(edition_id) > 100:
+            raise DomainError('validation_error')
+        # Au moins une créature : rpg-rules refuse un contexte vide.
+        body = {"context": {"phase": "out_of_combat", "creatures": [{"id": "house-rule-check"}], "house_rules": [{**rule, "status": "validated"}]},
+                "action": {"kind": "estimate_duration", "activity": {"type": "search"}}}
+        try:
+            with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                response = client.post(self.origin + "/api/v1/editions/" + edition_id + "/resolve", json=body,
+                                       headers={"X-Request-ID": str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())})
+        except Exception:
+            return None
+        if response.status_code == 422:
+            raise DomainError('validation_error')
+        return True if response.status_code == 200 else None
 
 
 def apply_overrides(loaded, overrides, *, lang="en"):
