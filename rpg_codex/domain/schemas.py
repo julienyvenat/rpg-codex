@@ -316,6 +316,8 @@ class EntityCreate(StrictModel):
             raise ValueError("Id type mismatch")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
         self.data = clean_data(validated.model_dump())
+        if self.type == "scenario" and not self.data.get("pregens"):
+            self.data.pop("pregens", None)  # liste vide non stockée : données et archives antérieures inchangées
         allowed = {"name", "body", "tags", "sources", "data"}
         allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:
