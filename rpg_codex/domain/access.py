@@ -880,7 +880,11 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             from .models import utc_now
             consent.updated_at = utc_now()
             session.add(consent)
-            for job in session.exec(select(IndexJob).where(IndexJob.universe_id == universe_id, IndexJob.state == "error")):
+            # Les versions de campagne suivent ce consentement : leurs index repartent aussi.
+            versions = [row.universe_id for row in session.exec(select(UniverseVersion).where(
+                UniverseVersion.base_id == universe_id))] if current_version_in_session(session) >= 9 else []
+            for job in session.exec(select(IndexJob).where(IndexJob.universe_id.in_([universe_id, *versions]),
+                                                           IndexJob.state == "error")):
                 job.state, job.error_code = "queued", None
                 session.add(job)
             return {"universe_id": universe_id, "external_allowed": enabled}
@@ -894,18 +898,23 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             return {"universe_id": universe_id, "external_allowed": consent.external_allowed if consent else False}
 
 
-    def _base_only(self, universe_id, campaign_ref):
-        """Les archives portent sur l'univers de base : jamais par une campagne qui a sa version."""
-        if self._route(universe_id, campaign_ref) != universe_id:
-            raise DomainError("forbidden")
+    def _base_only(self, actor, universe_id, campaign_ref):
+        """Les archives portent sur l'univers de base : jamais par une campagne qui a sa version.
+
+        Contrôle d'accès d'abord : sans droit de lecture, la réponse reste celle d'un univers inconnu."""
+        if self._route(universe_id, campaign_ref) == universe_id:
+            return
+        with self.repository.transaction() as session:
+            self._context(session, actor, universe_id, campaign_ref, "read")
+        raise DomainError("forbidden")
 
     def export_archive(self, actor, universe_id, *, campaign_ref=None):
         from .archive import ArchiveService
-        self._base_only(universe_id, campaign_ref)
+        self._base_only(actor, universe_id, campaign_ref)
         return ArchiveService(self).export(actor, universe_id, campaign_ref=campaign_ref)
 
     def import_archive(self, actor, universe_id, payload, *, dry_run=True, expected_revisions=None, restore_consent=False, campaign_ref=None):
         from .archive import ArchiveService
-        self._base_only(universe_id, campaign_ref)
+        self._base_only(actor, universe_id, campaign_ref)
         return ArchiveService(self).import_archive(actor, universe_id, payload, dry_run=dry_run,
             expected_revisions=expected_revisions, restore_consent=restore_consent, campaign_ref=campaign_ref)

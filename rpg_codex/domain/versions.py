@@ -158,11 +158,21 @@ class VersionsMixin:
                 session.add(VersionBaseline(universe_id=target, resource_id=row.id, kind="entity", content=content(row)))
             for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
                 session.add(VersionBaseline(universe_id=target, resource_id=row.id, kind="relation", content=content(row)))
-        # Ce que les joueurs savaient déjà : révélations de la campagne d'origine (mêmes joueurs) ou, pour une
-        # campagne rattachée avant les versions, ses révélations sur la base.
-        known = source_campaign_ref or campaign_ref
-        for row in session.exec(select(Revelation).where(Revelation.universe_id == origin.id,
-                                                         Revelation.campaign_ref == known)):
+        # Ce que les joueurs savaient déjà : révélations de la campagne d'origine (mêmes joueurs) et celles que la
+        # campagne a reçues sur la base avant d'avoir sa version, pour les éléments présents dans la version.
+        present = {row.id for row in entities} | {row.id for row in session.exec(
+            select(Relation).where(Relation.universe_id == target))}
+        known = [*session.exec(select(Revelation).where(Revelation.universe_id == origin.id,
+                                                        Revelation.campaign_ref == source_campaign_ref))] \
+            if source_campaign_ref is not None else []
+        known += session.exec(select(Revelation).where(Revelation.universe_id == base.id,
+                                                       Revelation.campaign_ref == campaign_ref))
+        seen = set()
+        for row in known:
+            key = (row.resource_id, row.scope, row.field_path)
+            if row.resource_id not in present or key in seen:
+                continue
+            seen.add(key)
             value = Revelation(id="revelation/" + str(uuid4()), universe_id=target, campaign_ref=campaign_ref,
                                resource_id=row.resource_id, scope=row.scope, field_path=row.field_path,
                                revealed_by=row.revealed_by, revealed_at=row.revealed_at)

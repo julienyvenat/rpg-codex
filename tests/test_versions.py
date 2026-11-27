@@ -339,3 +339,25 @@ def test_new_campaign_continuing_a_campaign_without_version_copies_the_base(real
         assert access.version_changes(owner, U, campaign_ref=campaign_ref)["items"] == []
     kill_king(access, owner, B)
     assert king(access, owner, A)["tags"] == ["alive"] and king(access, owner, C)["tags"] == ["alive"]
+
+
+def test_review_round_two_reveals_archive_probe_and_requeued_version_index(realm, actors, engine):
+    from rpg_codex.domain.models import IndexJob
+    access, owner = realm
+    player = actors("user/player", campaigns={B: "player"})
+    access.link_campaign(owner, U, A, version_from="base")
+    access.link_campaign(owner, U, B)                         # B lit la base et reçoit une révélation
+    access.reveal(owner, U, "location/castle", B, scope="all_fields")
+    access.link_campaign(owner, U, B, version_from=A)         # préparation par le hub : suite de A
+    assert access.get_entity(player, U, "location/castle", campaign_ref=B)["name"]["text"] == "Castle"
+    stranger = actors("user/stranger", campaigns={D: "gm"})
+    with failure("not_found"):                                # ni l'univers ni la version ne se devinent
+        access.export_archive(stranger, U, campaign_ref=A)
+    with Session(engine) as session:
+        internal = session.exec(select(UniverseVersion).where(UniverseVersion.campaign_ref == A)).one().universe_id
+        job = session.exec(select(IndexJob).where(IndexJob.universe_id == internal)).first()
+        job.state = "error"
+        session.add(job); session.commit()
+    access.set_embedding_consent(owner, U, True)
+    with Session(engine) as session:
+        assert session.exec(select(IndexJob).where(IndexJob.universe_id == internal, IndexJob.state == "error")).all() == []
