@@ -14,13 +14,19 @@ Schéma **v9** (`rpg-codex migrate`) :
 | `codex_version_baseline` | Pour chaque élément de la version, le contenu de la base qu'elle a vu en dernier (copie, remontée, mise à jour acceptée ou refusée) |
 
 La version est créée par copie (entités, relations, positions, index de recherche, révélations déjà faites aux mêmes
-joueurs) au rattachement de la campagne. Son identifiant interne n'est jamais exposé : les réponses parlent de
-l'univers de base.
+joueurs) au rattachement de la campagne. Son identifiant interne, tiré au hasard, n'est jamais exposé : les réponses
+parlent de l'univers de base. Le consentement aux embeddings externes reste celui de la base : un retrait vaut
+aussitôt pour toutes ses versions.
+
+Dissocier la campagne supprime sa version (contenu, index, révélations) ; un nouveau rattachement repart à neuf.
 
 ## Routage
 
 Toute requête qui porte le `campaign_ref` d'une campagne pourvue d'une version est servie par cette version : REST,
-MCP, recherche, Studio, aperçu joueur. Sans `campaign_ref` (créateur dans le Studio), on lit et écrit la base.
+MCP, recherche, Studio, aperçu joueur, vérification et « prêt à jouer » (lieu de départ, retrait, tout en MJ seul,
+import de notes). Deux exceptions, qui portent sur l'univers de base : les **règles maison** (validées par le MJ de
+l'univers, elles valent pour toutes ses campagnes) et les **archives** Markdown, refusées (403) par une campagne qui a
+sa version. Sans `campaign_ref` (créateur dans le Studio), on lit et écrit la base.
 Les droits restent ceux de l'univers de base ; dans sa version, le MJ autorisé de la campagne peut improviser même
 sans `can_edit` sur la base.
 
@@ -31,7 +37,7 @@ l'envoie à la prochaine préparation de la partie.
 
 | Route | Qui | Effet |
 | --- | --- | --- |
-| `POST /universes/{slug}/campaigns` `{campaign_ref, version_from}` | Créateur, MJ de la campagne | `version_from` : `base`, ou `campaign/…` d'une campagne précédente du même univers dont il est MJ (MC-13). Idempotent ; 409 si la version existe depuis un autre point de départ |
+| `POST /universes/{slug}/campaigns` `{campaign_ref, version_from}` | Créateur, MJ de la campagne | `version_from` : `base`, ou `campaign/…` d'une campagne précédente du même univers dont il est MJ (MC-13 ; si elle n'a pas de version, rattachée ou non, elle lisait la base et la base est copiée). Idempotent : une version existante est gardée telle quelle |
 | `GET /universes/{slug}/versions` | Créateur | Versions de l'univers, point de départ, nombre de changements propres et de mises à jour de la base en attente |
 | `GET /universes/{slug}/version?campaign_ref=` | Créateur, MJ de la campagne | Même vue pour une campagne |
 | `GET /universes/{slug}/version/changes?campaign_ref=` | Créateur, MJ de la campagne | Changements de la campagne par rapport à la base (`added`, `modified`, `deleted`, `conflict`) |

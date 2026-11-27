@@ -22,8 +22,8 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Relation, ReservedId,
-                     Revelation, ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
+from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Relation, ReservedId, Revelation,
+                     ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, EntityCreate, EntityPatch, RelationCreate, RelationPatch
 
@@ -43,9 +43,14 @@ def same(left, right) -> bool:
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def version_id(base_id, campaign_ref):
-    """Identifiant interne, stable : univers de base + campagne."""
-    return f"{base_id}-v-{campaign_ref.removeprefix('campaign/')}"[:200]
+def version_id(base_id):
+    """Identifiant interne, tiré au hasard : personne ne peut le deviner ni le réserver en créant un univers."""
+    return f"{base_id[:170]}-v-{uuid4().hex}"
+
+
+def _versions(service):
+    """L'AccessService lui-même, ou celui d'un service qui s'appuie dessus (onboarding…)."""
+    return service if isinstance(service, VersionsMixin) else service.access
 
 
 def routed(method):
@@ -58,8 +63,9 @@ def routed(method):
             campaign_ref = signature.bind(self, actor, universe_id, *args, **kwargs).arguments.get("campaign_ref")
         except TypeError:
             campaign_ref = None  # la méthode lèvera elle-même l'erreur d'appel
-        target = self._route(universe_id, campaign_ref)
-        return self._unroute(method(self, actor, target, *args, **kwargs), target, universe_id)
+        versions = _versions(self)
+        target = versions._route(universe_id, campaign_ref)
+        return versions._unroute(method(self, actor, target, *args, **kwargs), target, universe_id)
     return wrapper
 
 
@@ -108,20 +114,19 @@ class VersionsMixin:
 
     # ---- création (MC-13) ----
     def _create_version(self, session, actor, base, campaign_ref, source_campaign_ref=None):
+        """Version de la campagne ; une version existante est gardée telle quelle (le point de départ ne change plus)."""
         existing = session.exec(select(UniverseVersion).where(
             UniverseVersion.base_id == base.id, UniverseVersion.campaign_ref == campaign_ref)).first()
         if existing is not None:
             return existing
+        source = None
         if source_campaign_ref is not None:
             source = session.exec(select(UniverseVersion).where(
                 UniverseVersion.base_id == base.id, UniverseVersion.campaign_ref == source_campaign_ref)).first()
-            if source is None:
-                raise DomainError("not_found")
-            origin = self.repository._universe(session, source.universe_id)
-        else:
-            origin = base
-        target = version_id(base.id, campaign_ref)
-        if session.get(Universe, target) is not None or session.get(ReservedId, {"id": target, "universe_id": target}):
+        # Campagne d'origine sans version (rattachée ou non) : elle lisait la base en direct, sa « version » est la base.
+        origin = self.repository._universe(session, source.universe_id) if source is not None else base
+        target = version_id(base.id)
+        if session.get(Universe, target) is not None:
             raise DomainError("conflict")
         session.add(Universe(id=target, owner_sub=base.owner_sub, edition_id=origin.edition_id,
                              name=dict(origin.name), description=dict(origin.description) if origin.description else None))
@@ -144,7 +149,7 @@ class VersionsMixin:
             session.add(Relation(**{**row.model_dump(), "universe_id": target}))
         session.flush()
         self._copy_index(session, origin.id, target, entities)
-        if source_campaign_ref is not None:
+        if source is not None:
             for row in session.exec(select(VersionBaseline).where(VersionBaseline.universe_id == origin.id)):
                 session.add(VersionBaseline(universe_id=target, resource_id=row.resource_id, kind=row.kind,
                                             content=row.content))
@@ -168,9 +173,7 @@ class VersionsMixin:
 
     @staticmethod
     def _copy_index(session, origin_id, target, entities):
-        consent = session.get(EmbeddingConsent, origin_id)
-        if consent is not None:
-            session.add(EmbeddingConsent(universe_id=target, external_allowed=consent.external_allowed))
+        # Pas de copie du consentement aux embeddings externes : celui de la base vaut pour ses versions (search.py).
         revisions = {row.id: row.revision for row in entities}
         indexed = set()
         for row in session.exec(select(DocumentSegment).where(DocumentSegment.universe_id == origin_id)):
@@ -186,6 +189,25 @@ class VersionsMixin:
             state = job.state if job is not None and resource_id in indexed else "queued"
             session.add(IndexJob(id=index_job_id(target, resource_id, revision), universe_id=target,
                                  resource_id=resource_id, revision=revision, state=state))
+
+    @staticmethod
+    def _delete_version(session, version):
+        """Supprime la version d'une campagne dissociée : contenu, index, révélations et références internes."""
+        target = version.universe_id
+        for model in (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent):
+            for row in session.exec(select(model).where(model.universe_id == target)):
+                session.delete(row)
+        session.flush()
+        for row in session.exec(select(Entity).where(Entity.universe_id == target)):
+            session.delete(row)
+        session.flush()
+        for model in (ReservedId, CampaignUniverse):
+            for row in session.exec(select(model).where(model.universe_id == target)):
+                session.delete(row)
+        session.delete(version)
+        session.flush()
+        session.delete(session.get(Universe, target))
+        session.flush()
 
     # ---- comparaison ----
     @staticmethod

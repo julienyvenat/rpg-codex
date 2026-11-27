@@ -14,7 +14,7 @@ from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
 from .versions import VersionsMixin, routed, routed_value
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
@@ -591,8 +591,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
 
         `version_from` donne à la campagne **sa version** de l'univers (MC-12, MC-13) : `"base"` la copie depuis
         l'univers de base, `"campaign/…"` depuis la version d'une campagne précédente du même univers dont l'acteur est
-        MJ (mêmes joueurs). Le hub l'envoie toujours ; sans lui, rattachement d'avant les versions : la campagne lit la
-        base en direct jusqu'à ce qu'une version lui soit donnée."""
+        MJ (mêmes joueurs ; une campagne sans version, rattachée ou non, lisait la base : on copie alors la base). Le hub l'envoie
+        à chaque préparation ; une version existante est gardée telle quelle. Sans lui, la campagne lit la base en
+        direct jusqu'à ce qu'une version lui soit donnée."""
         self._actor(actor, "write")
         self._campaign(campaign_ref)
         source_campaign_ref = None if version_from in (None, "base") else self._source_campaign(version_from)
@@ -607,8 +608,6 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 if actor.campaigns.get(source_campaign_ref) != "gm":
                     raise DomainError("forbidden")
                 self._current(actor, source_campaign_ref, role="gm")
-                if session.get(CampaignUniverse, (source_campaign_ref, universe_id)) is None:
-                    raise DomainError("not_found")
             value = session.get(CampaignUniverse, (campaign_ref, universe_id))
             if value is None:
                 value = CampaignUniverse(campaign_ref=campaign_ref, universe_id=universe_id)
@@ -617,9 +616,7 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             if version_from is not None:
                 if current_version_in_session(session) < 9:
                     raise DomainError("schema_not_initialized")
-                version = self._create_version(session, actor, universe, campaign_ref, source_campaign_ref)
-                if version.source_campaign_ref != source_campaign_ref:
-                    raise DomainError("conflict")  # déjà copiée depuis un autre point de départ
+                self._create_version(session, actor, universe, campaign_ref, source_campaign_ref)
             return value.model_dump()
 
     def unlink_campaign(self, actor, universe_id, campaign_ref):
@@ -641,6 +638,12 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 self.repository._reserved(session, universe_id, grant.id).deleted = True
                 session.delete(grant)
             session.flush()
+            # La version de la campagne part avec le rattachement : un nouveau rattachement repart à neuf.
+            if current_version_in_session(session) >= 9:
+                version = session.exec(select(UniverseVersion).where(
+                    UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
+                if version is not None:
+                    self._delete_version(session, version)
             session.delete(value)
 
     def list_campaigns(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
@@ -891,11 +894,18 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             return {"universe_id": universe_id, "external_allowed": consent.external_allowed if consent else False}
 
 
+    def _base_only(self, universe_id, campaign_ref):
+        """Les archives portent sur l'univers de base : jamais par une campagne qui a sa version."""
+        if self._route(universe_id, campaign_ref) != universe_id:
+            raise DomainError("forbidden")
+
     def export_archive(self, actor, universe_id, *, campaign_ref=None):
         from .archive import ArchiveService
+        self._base_only(universe_id, campaign_ref)
         return ArchiveService(self).export(actor, universe_id, campaign_ref=campaign_ref)
 
     def import_archive(self, actor, universe_id, payload, *, dry_run=True, expected_revisions=None, restore_consent=False, campaign_ref=None):
         from .archive import ArchiveService
+        self._base_only(universe_id, campaign_ref)
         return ArchiveService(self).import_archive(actor, universe_id, payload, dry_run=dry_run,
             expected_revisions=expected_revisions, restore_consent=restore_consent, campaign_ref=campaign_ref)

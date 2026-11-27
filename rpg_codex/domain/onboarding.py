@@ -20,6 +20,7 @@ from .archive import MAX_BYTES, MAX_FILES, SafeUniqueLoader
 from .models import Entity, Relation, Revelation, ScenarioPosition
 from .repository import DomainError, PARENTS
 from .schemas import EntityCreate, EntityPatch, RelationCreate, RelationPatch, UniverseCreate
+from .versions import routed
 
 START_TAG = "lieu-de-depart"
 IMPORT_TAG = "import-notes"
@@ -183,6 +184,7 @@ class OnboardingService:
                                                                   source_id=source, target_id=target, kind=kind))
             return self.access.get_universe(actor, value.id, bilingual=True)
 
+    @routed
     def import_notes(self, actor, universe_id, payload, *, lang="fr", campaign_ref=None):
         """Importe des notes Markdown libres en fiches « MJ seul » à vérifier."""
         self.access._actor(actor, "write")
@@ -232,6 +234,7 @@ class OnboardingService:
             return scenes[0].data["location_id"]
         return locations[0].id if len(locations) == 1 else None
 
+    @routed
     def readiness(self, actor, universe_id, *, campaign_ref=None, lang="en"):
         """Minimum jouable : nom, système de règles, lieu de départ et un scénario."""
         self.access._actor(actor, "read")
@@ -256,6 +259,7 @@ class OnboardingService:
                     "suggested_start_location_id": None if starts else self._suggested_start(rows),
                     "counts": counts, "players_visible": sum(row.visibility == "players" for row in rows)}
 
+    @routed
     def set_start_location(self, actor, universe_id, location_id, *, campaign_ref=None):
         self.access._actor(actor, "write")
         with self.repository.transaction() as session:
@@ -270,6 +274,7 @@ class OnboardingService:
                 self._retag(target, [*target.tags, START_TAG])
         return self.readiness(actor, universe_id, campaign_ref=campaign_ref)
 
+    @routed
     def all_gm_only(self, actor, universe_id, *, campaign_ref=None):
         """« Tout passer en MJ seul » : fiches et relations, révélations conservées mais inactives."""
         self.access._actor(actor, "write")
@@ -286,6 +291,7 @@ class OnboardingService:
                     updated.append(row.id)
         return {"updated": updated}
 
+    @routed
     def remove(self, actor, universe_id, items, *, campaign_ref=None):
         """Retire des fiches, leur arborescence de scénario et les références qui les visent."""
         self.access._actor(actor, "write")

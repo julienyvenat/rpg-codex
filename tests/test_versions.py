@@ -4,7 +4,8 @@ from sqlmodel import Session, select
 
 from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.database import migrate
-from rpg_codex.domain.models import Universe, UniverseVersion
+from rpg_codex.domain.models import EmbeddingConsent, Revelation, Universe, UniverseVersion
+from rpg_codex.domain.onboarding import OnboardingService
 from rpg_codex.domain.repository import Repository
 from rpg_codex.domain.schemas import EntityCreate, EntityPatch, RelationCreate, UniverseCreate
 from tests.rules_fixture import RulesFixture
@@ -196,11 +197,10 @@ def test_versions_copy_revelations_of_the_same_players_and_stay_idempotent(realm
     assert access.get_entity(owner, U, "location/castle", campaign_ref=A)["tags"] == ["live"]
     assert access.get_entity(player, U, "location/castle", campaign_ref=A)["name"]["text"] == "Castle"
     access.link_campaign(owner, U, A, version_from="base")    # idempotent
-    with failure("not_found"):
-        access.link_campaign(owner, U, A, version_from=B)  # B n'est pas rattachée
     access.link_campaign(owner, U, B, version_from="base")
-    with failure("conflict"):
-        access.link_campaign(owner, U, A, version_from=B)
+    access.link_campaign(owner, U, A, version_from=B)  # version existante gardée : le hub peut la renvoyer à chaque préparation
+    assert access.get_version(owner, U, campaign_ref=A)["source"] == "base"
+    assert access.get_entity(owner, U, "location/castle", campaign_ref=A)["tags"] == ["live"]
 
     access.link_campaign(owner, U, C, version_from=A)          # mêmes joueurs : ce qu'ils savaient reste révélé
     assert access.get_entity(player, U, "location/castle", campaign_ref=C)["name"]["text"] == "Castle"
@@ -270,3 +270,72 @@ def test_rest_routes_of_campaign_versions(http):  # noqa: F811
         assert client.get("/api/v1/universes/coast/" + path).status_code == 404
     client.headers["Authorization"] = "Bearer " + token()
     assert client.get("/api/v1/universes/island/version?campaign_ref=campaign/b").status_code == 404
+
+
+def test_unlinking_drops_the_campaign_version_and_relinking_starts_fresh(realm, actors, engine):
+    access, owner = realm
+    player = actors("user/player", campaigns={A: "player"})
+    access.link_campaign(owner, U, A, version_from="base")
+    access.reveal(owner, U, "location/castle", A, scope="all_fields")
+    kill_king(access, owner, A)
+    assert access.get_entity(player, U, "location/castle", campaign_ref=A)
+    access.unlink_campaign(owner, U, A)
+    with Session(engine) as session:
+        assert session.exec(select(UniverseVersion)).all() == []
+        assert session.exec(select(Revelation).where(Revelation.campaign_ref == A)).all() == []
+        assert [row.id for row in session.exec(select(Universe))] == [U]
+    assert access.list_versions(owner, U)["items"] == []
+    access.link_campaign(owner, U, A)
+    with failure("not_found"):  # révélations retirées avec le rattachement
+        access.get_entity(player, U, "location/castle", campaign_ref=A)
+    access.link_campaign(owner, U, A, version_from="base")
+    assert king(access, owner, A)["tags"] == ["alive"]   # nouvelle copie de la base
+
+
+def test_version_follows_the_external_embedding_consent_of_its_base(realm, engine):
+    from rpg_codex.domain.search import external_allowed
+    access, owner = realm
+    access.set_embedding_consent(owner, U, True)
+    access.link_campaign(owner, U, A, version_from="base")
+    with Session(engine) as session:
+        internal = session.exec(select(UniverseVersion)).one().universe_id
+        assert session.get(EmbeddingConsent, internal) is None and external_allowed(session, internal)
+    access.set_embedding_consent(owner, U, False)
+    with Session(engine) as session:
+        assert not external_allowed(session, internal)
+
+
+def test_onboarding_and_archives_with_a_campaign_act_on_its_version_only(realm, actors):
+    access, owner = realm
+    gm, read_only = actors("user/gm", campaigns={A: "gm"}), actors("user/ro", campaigns={A: "gm"})
+    access.grant_gm(owner, U, gm.sub, can_edit=True)
+    access.grant_gm(owner, U, read_only.sub, can_edit=False)
+    access.link_campaign(owner, U, A, version_from="base")
+    onboarding = OnboardingService(access)
+    ready = onboarding.set_start_location(gm, U, "location/castle", campaign_ref=A)
+    assert ready["universe_id"] == U
+    assert access.get_entity(owner, U, "location/castle", campaign_ref=A, bilingual=True)["tags"] == ["lieu-de-depart"]
+    assert access.get_entity(owner, U, "location/castle", bilingual=True)["tags"] == []
+    regent = access.create_entity(gm, EntityCreate(id="npc/regent", universe_id=U, type="npc", name={"en": "Regent"}), campaign_ref=A)
+    assert onboarding.readiness(gm, U, campaign_ref=A)["counts"]["npc"] == 2
+    removed = onboarding.remove(gm, U, [{"id": "npc/regent", "expected_revision": regent["revision"]},
+                                        {"id": "faction/court", "expected_revision": 1}], campaign_ref=A)
+    assert sorted(removed["removed"]) == ["faction/court", "npc/regent"]
+    assert access.get_entity(owner, U, "faction/court")["id"] == "faction/court"  # base intacte
+    onboarding.all_gm_only(read_only, U, campaign_ref=A)   # dans sa version, le MJ en lecture seule improvise
+    assert access.get_entity(owner, U, "npc/king")["visibility"] == "players"
+    with failure("forbidden"):
+        access.export_archive(owner, U, campaign_ref=A)    # les archives portent sur la base
+    assert access.export_archive(owner, U)
+
+
+def test_new_campaign_continuing_a_campaign_without_version_copies_the_base(realm):
+    access, owner = realm
+    access.link_campaign(owner, U, A)                    # A lit la base en direct
+    access.link_campaign(owner, U, B, version_from=A)
+    access.link_campaign(owner, U, C, version_from=D)    # D jamais rattachée (partie jamais préparée) : la base aussi
+    for campaign_ref, source in ((B, A), (C, D)):
+        assert access.get_version(owner, U, campaign_ref=campaign_ref)["source"] == source
+        assert access.version_changes(owner, U, campaign_ref=campaign_ref)["items"] == []
+    kill_king(access, owner, B)
+    assert king(access, owner, A)["tags"] == ["alive"] and king(access, owner, C)["tags"] == ["alive"]
