@@ -116,6 +116,12 @@ Chaque univers peut porter des règles maison (`house-rule/<slug>`) qui remplace
 du système. Elles sont proposées par les éditeurs de l'univers et validées par son MJ (propriétaire) seul. Les règles
 validées sont publiées pour `context.house_rules` de rpg-rules. Voir [docs/house-rules.md](docs/house-rules.md).
 
+## Versions d'univers par campagne (mémoire de campagne, lot 4)
+
+Chaque campagne joue sur sa version de l'univers, copiée de la base ou de la version d'une campagne précédente. Ce qui
+s'y passe ne touche pas la base ; le créateur remonte explicitement ce qu'il veut garder, et les modifications de la
+base sont proposées aux campagnes, jamais imposées. Voir [docs/campaign-versions.md](docs/campaign-versions.md).
+
 ## Validation
 
 ```sh

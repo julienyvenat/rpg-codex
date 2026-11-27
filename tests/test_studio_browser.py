@@ -113,10 +113,14 @@ def test_real_studio_creation_scenarios_visibility_player_xss_and_archive(tmp_pa
             page.get_by_label('Ressource à révéler', exact=True).select_option('location/port')
             page.get_by_label('Portée de la révélation', exact=True).select_option('all_fields')
             page.get_by_role('button', name='Révéler', exact=True).click()
+            # Le formulaire est redessiné après chaque révélation : attendre avant de choisir la suivante.
+            expect(page.locator('#status')).to_have_text('Révélation enregistrée.')
             page.get_by_label('Ressource à révéler', exact=True).select_option('clue/mark')
             page.get_by_label('Portée de la révélation', exact=True).select_option('field')
             page.get_by_label('Champ à révéler', exact=True).select_option('data.text')
+            page.locator('#status').evaluate('node => node.textContent = ""')
             page.get_by_role('button', name='Révéler', exact=True).click()
+            expect(page.locator('#status')).to_have_text('Révélation enregistrée.')
             owner_session=context.request.get(fixture.codex_origin+'/auth/me').json()
             headers={'Origin':fixture.codex_origin,'X-CSRF-Token':owner_session['csrf_token']}
             updated=context.request.patch(fixture.codex_origin+'/api/v1/universes/review-world/entities/location/tavern',

@@ -16,7 +16,7 @@ from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
                       NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
-                      SearchPage, ServiceGrant, Slug, StartLocation)
+                      SearchPage, ServiceGrant, Slug, StartLocation, VersionSelection, BaseUpdateDecision)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
     responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
@@ -194,13 +194,50 @@ def campaigns(slug: Slug, who: Actor, service: Access, lang: Lang = 'en', limit:
 
 @router.post('/universes/{slug}/campaigns', status_code=201, response_model=CampaignUniverse)
 def link_campaign(slug: Slug, value: CampaignLink, who: Actor, service: Access) -> dict:
-    return service.link_campaign(who, uid(slug), value.campaign_ref)
+    return service.link_campaign(who, uid(slug), value.campaign_ref, version_from=value.version_from)
 
 
 @router.delete('/universes/{slug}/campaigns/{campaign_slug}', status_code=204)
 def unlink_campaign(slug: Slug, campaign_slug: Slug, who: Actor, service: Access):
     service.unlink_campaign(who, uid(slug), 'campaign/' + campaign_slug)
     return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/versions')
+def versions(slug: Slug, who: Actor, service: Access, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> dict:
+    """Versions de campagne de l'univers (créateur seul) avec leurs écarts à la base."""
+    return service.list_versions(who, uid(slug), lang=lang, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/version')
+def version(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en') -> dict:
+    return service.get_version(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.get('/universes/{slug}/version/changes')
+def version_changes(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en') -> dict:
+    """Ce que la campagne a changé par rapport à la base (MC-14)."""
+    return service.version_changes(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/version/promote')
+def promote(slug: Slug, value: VersionSelection, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()]) -> dict:
+    """Remonte des changements de la campagne dans l'univers de base (créateur seul, MC-14)."""
+    return service.promote(who, uid(slug), campaign_ref=campaign_ref, resource_ids=value.resource_ids)
+
+
+@router.get('/universes/{slug}/version/base-updates')
+def base_updates(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en') -> dict:
+    """Modifications de la base proposées à la campagne (MC-15)."""
+    return service.base_updates(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/version/base-updates')
+def decide_base_updates(slug: Slug, value: BaseUpdateDecision, who: Actor, service: Access,
+                        campaign_ref: Annotated[CampaignRef, Query()]) -> dict:
+    """Accepte ou refuse des modifications de la base pour la campagne ; jamais imposées (MC-15)."""
+    return service.decide_base_updates(who, uid(slug), campaign_ref=campaign_ref, resource_ids=value.resource_ids,
+                                       decision=value.decision)
 
 
 @router.get('/universes/{slug}/service-grants', response_model=PolicyPage[UniverseServiceGrant])
