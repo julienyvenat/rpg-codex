@@ -109,7 +109,8 @@ class Repository:
             # Edition migration of referenced rules is delivered by ticket 05.
             if patch.edition_id and patch.edition_id != resource.edition_id:
                 for entity in session.exec(select(Entity).where(Entity.universe_id == universe_id)):
-                    if entity.type == "encounter" or entity.data.get("stat_block") or entity.data.get("rules_ref"):
+                    if (entity.type == "encounter" or entity.data.get("stat_block") or entity.data.get("rules_ref")
+                            or any(pregen.get("class_ref") for pregen in entity.data.get("pregens", []))):
                         raise DomainError("conflict")
             self._revision(resource, patch.expected_revision)
             for field, value in changes.items():

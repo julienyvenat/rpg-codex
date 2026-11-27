@@ -9,6 +9,14 @@ class RulesFixture:
         self.calls = []
         self.unavailable = False
 
+    def check_ref(self, edition_id, ref):
+        self.calls.append({"check": ref, "edition_id": edition_id})
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        if ref.endswith("/missing") or edition_id != "dnd5e-srd-5.2.1":
+            raise DomainError("validation_error")
+        return True
+
     def load(self, reference):
         self.calls.append(deepcopy(reference))
         if self.unavailable:

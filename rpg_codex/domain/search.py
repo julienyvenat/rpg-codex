@@ -39,7 +39,8 @@ def segments(value):
                         visit(content, path, code)
             else:
                 for key, content in child.items():
-                    if key not in {"id", "ref", "edition_id", "mode", "sources"} and not key.endswith("_id") and not key.endswith("_ids"):
+                    if (key not in {"id", "ref", "edition_id", "mode", "sources", "portrait_asset"} and not key.endswith("_id")
+                            and not key.endswith("_ids") and not key.endswith("_ref")):
                         visit(content, path + "." + key, lang)
         elif isinstance(child, list):
             for content in child:
