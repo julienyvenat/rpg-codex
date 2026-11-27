@@ -39,14 +39,17 @@ def scenario(*pregens, **over):
 
 
 def test_pregen_schema_constraints():
-    data = ScenarioData.model_validate({"pregens": [rules_pregen(), text_pregen(), rules_pregen("both", text_sheet={"en": "x"})]})
-    assert [p.id for p in data.pregens] == ["mara", "vagabond", "both"] and ScenarioData.model_validate({}).pregens == []
+    data = ScenarioData.model_validate({"pregens": [rules_pregen(), text_pregen(), rules_pregen("both", text_sheet={"en": "x"}),
+                                                    rules_pregen("long", name={"fr": "x" * 120}, summary={"fr": "y" * 2000})]})
+    assert [p.id for p in data.pregens] == ["mara", "vagabond", "both", "long"] and ScenarioData.model_validate({}).pregens == []
     for bad in ([rules_pregen(), rules_pregen()],  # id en double
                 [rules_pregen(class_ref=None)],  # les trois références ou aucune
                 [{"id": "x", "name": {"fr": "X"}}],  # ni références ni fiche texte
                 [rules_pregen(id="Bad Id")], [rules_pregen(class_ref="rules:class/fighter")], [rules_pregen(species_ref="class/elf")],
                 [rules_pregen(portrait_asset="media:asset/nope")], [rules_pregen(portrait_asset="asset/" + str(uuid4()))],
                 [rules_pregen(portrait_prompt="x" * 601)], [text_pregen(text_sheet={"fr": "x" * 20001})],
+                [rules_pregen(name={"fr": "x" * 121})], [rules_pregen(name={"en": "ok", "fr": "x" * 121})],
+                [rules_pregen(summary={"en": "x" * 2001})],
                 [rules_pregen(extra=1)], [rules_pregen(f"p{i}") for i in range(7)]):
         with pytest.raises(ValidationError):
             ScenarioData.model_validate({"pregens": bad})
@@ -166,5 +169,9 @@ def test_http_rules_provider_check_ref():
             rules.check_ref(edition, ref)
     liar = RulesProvider("https://rules.example", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={
         "data": {"id": "class/other", "type": "class"}, "lang": "en", "license": "x", "attribution": "y"})))
-    with pytest.raises(DomainError, match="service_unavailable"):
+    with pytest.raises(DomainError, match="validation_error"):  # recherche par nom résolue vers une autre entité
         liar.check_ref("dnd5e-srd-5.2.1", "class/fighter")
+    broken = RulesProvider("https://rules.example", transport=httpx.MockTransport(lambda r: httpx.Response(200, json={
+        "data": ["not", "an", "entity"], "lang": "en", "license": "x", "attribution": "y"})))
+    with pytest.raises(DomainError, match="service_unavailable"):
+        broken.check_ref("dnd5e-srd-5.2.1", "class/fighter")

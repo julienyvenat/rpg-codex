@@ -170,8 +170,10 @@ class Pregen(StrictModel):
             raise ValueError("A pregen needs its class, species and background references together")
         if not all(refs) and self.text_sheet is None:
             raise ValueError("A pregen needs rules references or a text sheet")
-        if self.text_sheet is not None and any(len(text or "") > 20000 for text in (self.text_sheet.en, self.text_sheet.fr)):
-            raise ValueError("Text sheet too long")
+        # bornes compatibles avec rpg-characters (nom ≤ 200, description ≤ 16000) : un siège ne doit jamais échouer
+        for value, limit in ((self.name, 120), (self.summary, 2000), (self.text_sheet, 20000)):
+            if value is not None and any(len(text or "") > limit for text in (value.en, value.fr)):
+                raise ValueError("Pregen text too long")
         return self
 
 

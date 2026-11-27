@@ -178,8 +178,10 @@ class RulesProvider:
                 or not isinstance(ref, str) or not re.fullmatch(r'(class|species|background)/[a-z0-9]+(?:[_-][a-z0-9]+)*', ref) or len(ref) > 128):
             raise DomainError('validation_error')
         entity = self._get('/api/v1/editions/' + edition_id + '/entities/' + ref, 'en').get('data')
-        if not isinstance(entity, dict) or entity.get('id') != ref or entity.get('type') != ref.split('/', 1)[0]:
+        if not isinstance(entity, dict):
             raise DomainError('service_unavailable')
+        if entity.get('id') != ref or entity.get('type') != ref.split('/', 1)[0]:
+            raise DomainError('validation_error')  # résolu par nom vers une autre option : la référence exacte n'existe pas
         return True
 
     def check_house_rule(self, edition_id, rule):
