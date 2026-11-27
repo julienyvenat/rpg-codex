@@ -115,6 +115,17 @@ class ServiceGrant(StrictModel):
 
 class CampaignLink(StrictModel):
     campaign_ref: CampaignRef
+    # Version de l'univers propre à la campagne (MC-12, MC-13) : copiée de la base (`base`) ou de la version d'une
+    # campagne précédente du même univers dont l'appelant est MJ. Absent : rattachement sans version (lit la base).
+    version_from: Literal['base'] | CampaignRef | None = None
+
+
+class VersionSelection(StrictModel):
+    resource_ids: list[LocalId] = Field(min_length=1, max_length=500)
+
+
+class BaseUpdateDecision(VersionSelection):
+    decision: Literal['accept', 'decline']
 
 
 class Reveal(StrictModel):

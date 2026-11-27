@@ -168,6 +168,33 @@ class HouseRule(Versioned, table=True):
     history: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
+class UniverseVersion(SQLModel, table=True):
+    """Version d'un univers propre à une campagne (mémoire de campagne, MC-12) ; cycle de vie dans domain/versions.py.
+
+    La version est un univers interne complet (entités, relations, positions) que le codex sert à la place de la base
+    dès qu'une requête porte le `campaign_ref` de la campagne ; elle n'est jamais adressée directement."""
+    __tablename__ = "codex_universe_version"
+    __table_args__ = (UniqueConstraint("base_id", "campaign_ref"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    base_id: str = Field(foreign_key="codex_universe.id", index=True, max_length=200)
+    campaign_ref: str = Field(max_length=200)
+    # Campagne dont la version a servi de point de départ ; None : repartie de l'univers de base (MC-13).
+    source_campaign_ref: str | None = Field(default=None, max_length=200)
+    created_by: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class VersionBaseline(SQLModel, table=True):
+    """Contenu de la base pour un élément tel qu'une version l'a vu en dernier (copie, remontée, mise à jour acceptée
+    ou refusée). Version ≠ référence : changement local à remonter ; base ≠ référence : mise à jour à proposer."""
+    __tablename__ = "codex_version_baseline"
+    __table_args__ = (CheckConstraint("kind IN ('entity','relation')", name="codex_version_baseline_kind"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe_version.universe_id", max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    kind: str
+    content: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 

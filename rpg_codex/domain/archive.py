@@ -221,7 +221,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8):
+        if current_version(access.repository.engine) not in (7, 8, 9):
             raise DomainError("schema_not_initialized")
         self.access = access
 

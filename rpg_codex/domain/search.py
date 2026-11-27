@@ -13,8 +13,8 @@ from sqlmodel import Session, select
 
 from rpg_codex.core.embeddings import DisabledEmbeddings, checked_vectors
 from .database import current_version, index_job_id
-from .models import DocumentSegment, EmbeddingConsent, Entity, IndexJob
-from .repository import DomainError, Repository
+from .models import DocumentSegment, EmbeddingConsent, Entity, IndexJob, UniverseVersion
+from .repository import DomainError, Repository, current_version_in_session
 from .schemas import DATA_SCHEMAS
 
 
@@ -54,14 +54,16 @@ def segments(value):
 
 
 def external_allowed(session, universe_id):
-    consent = session.get(EmbeddingConsent, universe_id)
+    # Une version de campagne suit le consentement de son univers de base : un retrait vaut aussitôt pour elle.
+    version = session.get(UniverseVersion, universe_id) if current_version_in_session(session) >= 9 else None
+    consent = session.get(EmbeddingConsent, version.base_id if version is not None else universe_id)
     return consent is not None and consent.external_allowed
 
 
 class IndexWorker:
     """Trusted operator API; never register these raw operations as HTTP/MCP tools."""
     def __init__(self, repository: Repository, provider=None):
-        if current_version(repository.engine) not in (4, 5, 6, 7, 8):
+        if current_version(repository.engine) not in (4, 5, 6, 7, 8, 9):
             raise DomainError("schema_not_initialized")
         self.repository, self.provider = repository, provider or DisabledEmbeddings()
 
@@ -145,7 +147,7 @@ class IndexWorker:
 
 class SearchService:
     def __init__(self, access, provider=None):
-        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8):
+        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8, 9):
             raise DomainError("schema_not_initialized")
         self.access, self.provider = access, provider or DisabledEmbeddings()
 
