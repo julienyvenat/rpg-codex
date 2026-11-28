@@ -14,14 +14,15 @@ from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
 from .versions import VersionsMixin, routed, routed_value
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
+from .preparation import PreparationMixin, enqueue
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
 
-class AccessService(HouseRulesMixin, VersionsMixin):
+class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -309,10 +310,12 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         with self.repository.transaction() as session:
             self._author(session, actor)
             try:
-                return self.repository.create_universe(value).model_dump()
+                created = self.repository.create_universe(value).model_dump()
             except DomainError as error:
                 error.details = []  # universe ids are global: never hint at another member's universe
                 raise
+            enqueue(session, value.id, value.id)  # stock de textes d'attente de l'univers
+            return created
 
     @routed
     def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en", bilingual=False):
@@ -390,7 +393,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_universe(universe_id, patch).model_dump()
+            updated = self.repository.update_universe(universe_id, patch).model_dump()
+            self._prepare_after_universe(session, universe_id)
+            return updated
 
     @staticmethod
     def _rules_bindings(entity_type, data):
@@ -463,7 +468,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
             value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
-            return self.repository.create_entity(value).model_dump()
+            created = self.repository.create_entity(value)
+            self._prepare_after_entity(session, created)  # préparation automatique à l'enregistrement (PS-1, PS-3)
+            return created.model_dump()
 
     @routed
     def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
@@ -476,7 +483,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             prepared = self._prepare_rules(session, EntityCreate.model_validate({**original, **changes}), current)
             if self._rules_bindings(current.type, current.data) or self._rules_bindings(prepared.type, prepared.data):
                 patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "sources": [source.model_dump() for source in prepared.sources]})
-            return self.repository.update_entity(universe_id, entity_id, patch).model_dump()
+            updated = self.repository.update_entity(universe_id, entity_id, patch)
+            self._prepare_after_entity(session, updated)
+            return updated.model_dump()
 
     @routed
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
@@ -500,6 +509,7 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 if not named:
                     error.details = [value for value in error.details if value["issue"] != "still_referenced"]
                 raise
+            self._forget_entity(session, universe_id, resource)
 
     @routed
     def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False, resolve_rules=False):
@@ -514,18 +524,27 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             return self._resolve_rules(projection, resource.type, lang) if resolve_rules else projection
 
     @routed
-    def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0):
+    def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0,
+                      improvised=None):
+        """`improvised` (vue MJ complète) : seulement les entités marquées « improvisé en partie », ou seulement les autres."""
         self._actor(actor, "read")
         self._lang(lang)
         if types is not None and (not isinstance(types, list) or any(value not in DATA_SCHEMAS for value in types)):
             raise DomainError("validation_error")
         if tags is not None and (not isinstance(tags, list) or any(not isinstance(value, str) for value in tags)):
             raise DomainError("validation_error")
+        if improvised is not None and type(improvised) is not bool:
+            raise DomainError("validation_error")
         with self.repository.transaction() as session:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if improvised is not None and mode != "full":
+                raise DomainError("forbidden")  # la marque d'improvisation est une information MJ
+            marked = self._improvised_ids(session, universe_id) if improvised is not None else set()
             values = []
             for resource in session.exec(select(Entity).where(Entity.universe_id == universe_id).order_by(Entity.id)):
                 if types and resource.type not in types:
+                    continue
+                if improvised is not None and (resource.id in marked) != improvised:
                     continue
                 projection = self._project_entity(session, resource, mode, campaign_ref, lang)
                 if projection is not None and (not tags or all(tag in projection.get("tags", []) for tag in tags)):
@@ -682,6 +701,11 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                     UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
                 if version is not None:
                     self._delete_version(session, version)
+            if current_version_in_session(session) >= 11:
+                # Le suivi d'usage appartient à la campagne ; les marques « improvisé » restent sur les entités de l'univers.
+                for usage in session.exec(select(ScenarioUsage).where(
+                        ScenarioUsage.universe_id == universe_id, ScenarioUsage.campaign_ref == campaign_ref)):
+                    session.delete(usage)
             session.delete(value)
 
     def list_campaigns(self, actor, universe_id, *, limit=50, offset=0, lang="en"):

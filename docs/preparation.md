@@ -1,0 +1,95 @@
+# Préparation du scénario en amont (lot 0)
+
+CDC « Préparation du scénario en amont » v1.0 (validé le 27/11/2026), lot 0 : modèle de données
+des éléments préparés, statuts, « corrigé à la main », marquage « improvisé », suivi d'usage
+(PS-5, PS-6, PS-8, PS-13). Code : `rpg_codex/domain/preparation.py`. Tests : `tests/test_preparation.py`.
+
+## Migration 11
+
+Quatre tables, créées par `rpg-codex migrate` (le codex ne migre jamais au démarrage) :
+
+| Table | Contenu |
+| --- | --- |
+| `codex_prepared_element` | élément préparé d'une scène ou de l'univers ; versionné (`revision`) |
+| `codex_preparation_request` | file : une ligne par scène ou univers, `requested_revision` > `processed_revision` = à préparer |
+| `codex_improvisation` | marque « improvisé en partie » d'une entité : campagne, session, auteur (`human_gm` / `ai_gm`) |
+| `codex_scenario_usage` | éléments de l'univers joués dans un scénario d'une campagne |
+
+La migration met en file l'existant (chaque univers de base et ses scènes, `reason: migration`) : il est préparé sans
+devoir être réenregistré. Avant la migration 11, le codex fonctionne comme avant : rien n'est mis en file, l'export
+ignore ces tables, et les outils de préparation comme un import qui en contient répondent `schema_not_initialized`.
+
+## Éléments préparés
+
+- **Rattachement** : une scène (`scene/<slug>`) ou l'univers lui-même (stock de textes d'attente, PS-7).
+- **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`. Une scène peut tout porter ; l'univers
+  ne porte que des `waiting_text`.
+- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente), `<npc>#<n>` (réplique d'un PNJ présent),
+  `live-<hex>` (élément improvisé). L'id `prepared/…` est dérivé de (rattachement, type, clé) : il est le même d'une
+  préparation à l'autre et d'un export à l'import.
+- **Statuts** : `in_progress`, `ready`, `error` (avec `error_code`). « Corrigé par le créateur » est le drapeau `corrected`.
+- **Origine** : `generated`, `sound_bank` (licence obligatoire : source, licence, attribution, PS-4), `creator`, `improvised`.
+- **Empreinte d'entrée** (`source_hash`) : calculée par l'agent sur ce qui a servi à produire l'élément. Le codex la garde ;
+  l'agent compare pour ne repréparer que les éléments touchés (PS-3).
+- **MJ seul** : ces éléments ne se lisent qu'en vue MJ complète (créateur, MJ autorisé, service délégué). Aucune vue ni
+  projection joueur ne les sert.
+
+## Cycle de vie
+
+1. **Mise en file automatique** (PS-1, PS-3) : créer ou modifier une scène la met en file ; modifier un PNJ, un lieu,
+   un acte ou un scénario met en file les scènes qui le lisent (`reason: dependency`) ; créer un univers met en file son
+   stock, le modifier met en file son stock et toutes ses scènes. L'agent compare ses empreintes : une demande sans
+   changement réel n'appelle pas le modèle. Une remontée d'une version de campagne vers la base est mise en file comme
+   un enregistrement au Studio.
+2. **Préparation** par l'agent de rpg-gm-agents : `preparation_queue`, puis `preparation_material` (scène, lieu, PNJ
+   présents, acte, scénario, éléments existants), puis `store_prepared_elements` avec la `request_revision` lue.
+   Une modification arrivée pendant la préparation laisse la demande en file (`pending: true`). Un échec de l'agent
+   (`request_revision: 0`) repasse la demande en fin de file.
+3. **Corrigé à la main** (PS-6) : `correct_prepared_element` verrouille l'élément. `store_prepared_elements` ne l'écrit
+   ni ne le retire jamais, même si l'agent le renvoie (`skipped_corrected`). L'agent ne doit même pas le regénérer.
+4. **Regénération explicite** : seule `regenerate_prepared_element` (le créateur) déverrouille un élément corrigé et
+   remet sa scène en file (`reason: regenerate`).
+5. **Validation jamais bloquante** (PS-5) : tout élément `ready` est jouable ; un élément manquant ou en erreur ne bloque rien.
+6. **Avancement** (`preparation_progress`) : par scène `todo`, `in_progress`, `ready` ou `review` (au moins une erreur),
+   et le stock de l'univers.
+
+Supprimer une scène supprime ses éléments, sa demande en file, sa marque d'improvisation et son suivi d'usage.
+
+**Versions de campagne** (mémoire de campagne) : une version n'est jamais mise en file ni préparée. Le contenu préparé
+appartient à l'univers de base, que le Studio édite. Dissocier une campagne supprime sa version (avec ses éventuelles
+lignes de préparation) et le suivi d'usage de la campagne ; les marques « improvisé » restent sur les entités.
+
+## Improvisation (PS-12, PS-13) et suivi d'usage (PS-15)
+
+- `add_improvised_element` : élément inventé en direct (texte, réplique, image…), `origin: improvised`, session et auteur.
+- `mark_improvised` : marque une entité créée en partie ; la première marque fait foi. `list_entities(improvised=…)` et
+  `list_prepared_elements(improvised=…)` filtrent pour le Studio ; `unmark_improvised` la range parmi les éléments ordinaires.
+- `record_usage` / `scenario_usage` : par campagne et scénario, éléments joués ; les PNJ, lieux, scènes et éléments
+  préparés inutilisés, ceux du scénario d'abord, servent aux suggestions hors scénario.
+
+Ces trois écritures exigent un `campaign_ref` : une improvisation vient toujours d'une partie.
+
+## Agent de préparation : scope `codex:prepare`
+
+La préparation a lieu dans le Studio, avant toute campagne : la délégation par campagne (`codex_service_grant`) ne s'y
+applique pas. `codex:prepare` est donc une autorité d'opérateur de confiance, comme l'indexeur : réservée aux jetons
+**service** (un jeton humain portant ce scope est refusé, `forbidden`), émise par le hub au seul compte de service de
+rpg-gm-agents. Elle donne la file de tous les univers, leur matière en vue MJ complète et l'écriture des seuls éléments
+préparés (jamais des entités).
+
+## Export / import (PS-8)
+
+Les éléments préparés (`prepared/…md`) et les marques d'improvisation (`improvisations/…md`) font partie de l'archive.
+À l'import, ils sont créés ou remplacés à l'identique ; le rapport liste `preparation_changes`. Remplacer un élément
+préparé qui diffère exige sa révision (`required_revisions` / `expected_revisions`), comme pour une entité : une
+correction du créateur n'est jamais écrasée par une archive plus ancienne sans demande explicite.
+
+## Interfaces
+
+REST (`/api/v1`) : `GET /preparation/queue`, `GET|POST /universes/{slug}/preparation/material|elements`,
+`GET /universes/{slug}/preparation/progress`, `GET|POST /universes/{slug}/prepared`, `GET|PATCH
+/universes/{slug}/prepared/{id}`, `POST /universes/{slug}/prepared/{id}/regenerate`, improvisations et usage.
+
+MCP : `get_preparation_queue`, `get_preparation_material`, `store_prepared_elements` (scope `codex:prepare`) ;
+`list_prepared_elements`, `get_preparation_progress`, `add_improvised_element`, `mark_improvised`, `record_usage`,
+`get_scenario_usage` (droits habituels du codex). Voir [MCP](mcp.md).

@@ -26,6 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
+from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
                                       RelationCreate, RelationPatch, ReorderRequest, Source, UniverseCreate, UniversePatch)
@@ -112,6 +113,10 @@ AUTHORING_CONVENTIONS = [
     'Every update or delete needs expected_revision from your last read; on `conflict`, read again, merge, retry.',
     'Each call writes one element atomically; a refused call changes nothing. Read error.details to fix and retry.',
 ]
+
+
+class OpenResult(BaseModel):
+    model_config = ConfigDict(extra='allow')
 
 
 class SceneResult(BaseModel):
@@ -445,5 +450,51 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Valider, refuser ou retirer une règle maison. Réservé au MJ de l’univers (propriétaire, jeton utilisateur) ; expected_revision obligatoire.', annotations=UPDATE)
     async def decide_house_rule(universe_id: LocalId, rule_id: HouseRuleId, decision: HouseRuleDecision, ctx: Context) -> HouseRuleResult:
         return await invoke(ctx, lambda service, who: service.decide_house_rule(who, universe_id, rule_id, decision))
+
+    # ---------- Préparation du scénario en amont (lot 0, docs/preparation.md) ----------
+    @server.tool(description='File de préparation : scènes et univers enregistrés à (re)préparer, du plus ancien au plus récent. Agent de préparation seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
+    async def get_preparation_queue(ctx: Context, limit: Limit = 20, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_queue(who, limit=limit, offset=offset))
+
+    @server.tool(description='Matériau de préparation d’une scène (scène, lieu, PNJ présents, acte, scénario, vue MJ complète) ou de l’univers (owner_id = universe_id), avec ses éléments préparés actuels et la révision de la demande. Scope codex:prepare ; aucune écriture.', annotations=READ)
+    async def get_preparation_material(universe_id: LocalId, owner_id: LocalId, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_material(who, universe_id, owner_id))
+
+    @server.tool(description='Enregistrer les éléments préparés d’une scène ou du stock de l’univers et retirer ceux qui ne s’appliquent plus. Un élément corrigé à la main n’est jamais réécrit ni retiré (skipped_corrected). Scope codex:prepare.', annotations=UPDATE)
+    async def store_prepared_elements(universe_id: LocalId, owner_id: LocalId, submit: PreparationSubmit, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.store_prepared_elements(who, universe_id, owner_id, submit))
+
+    @server.tool(description='Lister les éléments préparés d’un univers (filtres scène, type, statut in_progress/ready/error/corrected, improvisé). Contenu MJ seul : jamais en vue joueur ; aucune écriture.', annotations=READ)
+    async def list_prepared_elements(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                     owner_id: LocalId | None = None,
+                                     kind: Literal['narration', 'image', 'music', 'npc_line', 'waiting_text'] | None = None,
+                                     status: Literal['in_progress', 'ready', 'error', 'corrected'] | None = None,
+                                     improvised: bool | None = None, limit: Limit = 50, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_prepared_elements(who, universe_id, campaign_ref=campaign_ref,
+            owner_id=owner_id, kind=kind, status=status, improvised=improvised, limit=limit, offset=offset))
+
+    @server.tool(description='Avancement de la préparation par scène (todo, in_progress, ready, review) et du stock de l’univers, pour un scénario ou tout l’univers. Vue MJ ; aucune écriture.', annotations=READ)
+    async def get_preparation_progress(universe_id: LocalId, ctx: Context, scenario_id: LocalId | None = None,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_progress(who, universe_id, scenario_id=scenario_id,
+            campaign_ref=campaign_ref))
+
+    @server.tool(description='Réintégrer dans l’univers un élément inventé en partie (texte, réplique, image…), marqué « improvisé » avec la session d’origine et l’auteur (human_gm/ai_gm). Écriture codex:write, campagne obligatoire.', annotations=WRITE)
+    async def add_improvised_element(universe_id: LocalId, element: ImprovisedElementCreate, campaign_ref: CampaignRef,
+                                     ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.add_improvised_element(who, universe_id, element, campaign_ref=campaign_ref))
+
+    @server.tool(description='Marquer une entité créée en partie (PNJ, lieu, scène…) « improvisé en partie », avec session d’origine et auteur ; la première marque fait foi. Écriture codex:write, campagne obligatoire.', annotations=WRITE)
+    async def mark_improvised(universe_id: LocalId, mark: ImprovisationMark, campaign_ref: CampaignRef, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.mark_improvised(who, universe_id, mark, campaign_ref=campaign_ref))
+
+    @server.tool(description='Noter les éléments de l’univers (entités ou éléments préparés) joués dans un scénario de cette campagne. Écriture codex:write ; renvoie le suivi d’usage à jour.', annotations=WRITE)
+    async def record_usage(universe_id: LocalId, record: UsageRecord, campaign_ref: CampaignRef, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.record_usage(who, universe_id, record, campaign_ref=campaign_ref))
+
+    @server.tool(description='Éléments utilisés et inutilisés (PNJ, lieux, scènes, éléments préparés) d’un scénario dans cette campagne, pour les suggestions hors scénario. Vue MJ ; aucune écriture.', annotations=READ)
+    async def get_scenario_usage(universe_id: LocalId, scenario_id: LocalId, campaign_ref: CampaignRef, ctx: Context,
+                                 lang: Lang = 'en') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.scenario_usage(who, universe_id, scenario_id, campaign_ref=campaign_ref, lang=lang))
 
     return server

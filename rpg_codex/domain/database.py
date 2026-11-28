@@ -11,9 +11,9 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
+from .models import (Entity, IndexJob, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -25,6 +25,7 @@ MIGRATION_TABLES = {
     8: ("codex_house_rule",),
     9: ("codex_universe_version", "codex_version_baseline"),
     10: ("codex_provenance",),
+    11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
 }
 
 
@@ -420,6 +421,19 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                     legacy_table("codex_index_job").create(connection)
             connection.execute(SchemaVersion.__table__.insert().values(version=version))
             existing.update(names)
+            if version == 11:
+                # Préparation du scénario : l'existant entre dans la file, comme s'il venait d'être enregistré au Studio
+                # (univers de base et leurs scènes ; jamais une version de campagne).
+                bases = [row[0] for row in connection.exec_driver_sql(
+                    "SELECT id FROM codex_universe WHERE id NOT IN (SELECT universe_id FROM codex_universe_version) ORDER BY id")]
+                for universe_id in bases:
+                    owners = [universe_id] + [row[0] for row in connection.execute(text(
+                        "SELECT id FROM codex_entity WHERE universe_id = :universe AND type = 'scene' ORDER BY id"),
+                        {"universe": universe_id})]
+                    for owner_id in owners:
+                        connection.execute(PreparationRequest.__table__.insert().values(
+                            universe_id=universe_id, owner_id=owner_id, requested_revision=1, processed_revision=0,
+                            reason="migration", requested_at=utc_now()))
             if version == 4:
                 # Bootstrap current entities as jobs without reading prose outside the database.
                 rows = connection.exec_driver_sql("SELECT id, universe_id, revision FROM codex_entity").all()

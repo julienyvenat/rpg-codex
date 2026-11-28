@@ -44,7 +44,7 @@ def test_migration_6_expands_type_constraint_and_keeps_data(tmp_path):
     with engine.begin() as connection:
         sql = connection.execute(text("SELECT sql FROM sqlite_master WHERE name='codex_entity'")).scalar()
     assert "ability" not in sql
-    assert migrate(engine) == migrate(engine) == 10
+    assert migrate(engine) == migrate(engine) == 11
     with engine.begin() as connection:
         sql = connection.execute(text("SELECT sql FROM sqlite_master WHERE name='codex_entity'")).scalar()
     assert "'ability'" in sql
@@ -63,7 +63,7 @@ def test_ability_requires_schema_6(tmp_path, actors):
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     with failure("schema_not_initialized"):
         access.create_entity(owner, ability())
-    assert migrate(engine) == 10
+    assert migrate(engine) == 11
     assert access.create_entity(owner, ability())["id"] == "ability/night-sight"
 
 
@@ -159,7 +159,7 @@ def test_migration_5_to_6_populated_sqlite_keeps_relations_positions_and_foreign
         with engine.begin() as connection:  # le CHECK v5 refuse encore `ability`
             connection.execute(text("INSERT INTO codex_entity (id, universe_id, type, name, body, visibility, field_visibility, data, tags, sources, revision, created_at, updated_at)"
                                     " VALUES ('ability/x','universe/coast','ability','{}','{}','gm','{}','{}','[]','[]',1,'2026-01-01','2026-01-01')"))
-    assert migrate(engine) == 10
+    assert migrate(engine) == 11
     assert snapshot() == before
     with engine.connect() as connection:
         assert connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
@@ -167,7 +167,7 @@ def test_migration_5_to_6_populated_sqlite_keeps_relations_positions_and_foreign
         assert not [n for n in inspect(connection).get_table_names() if n.startswith("_")]
         for table in ("codex_relation", "codex_scenario_position"):
             assert {row[2] for row in connection.exec_driver_sql(f"PRAGMA foreign_key_list({table})")} >= {"codex_entity"}
-    assert migrate(engine) == 10 and snapshot() == before
+    assert migrate(engine) == 11 and snapshot() == before
     assert access.create_entity(owner, ability())["id"] == "ability/night-sight"
     with pytest.raises(Exception):  # les FK enfants sont réellement appliquées après reconstruction
         with engine.begin() as connection:

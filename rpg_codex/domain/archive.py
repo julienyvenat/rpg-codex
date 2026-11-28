@@ -17,9 +17,10 @@ from sqlmodel import select
 import yaml
 
 from .database import current_version
-from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, IndexJob, Relation,
-                     ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
-from .repository import DomainError, PARENTS
+from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparedElement,
+                     Relation, ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
+from .preparation import KINDS, STATUSES, ElementLicense, bounded, check_key, element_id
+from .repository import DomainError, PARENTS, current_version_in_session
 from .schemas import (EntityCreate, EntityPatch, LocalId, RelationCreate, RelationPatch, SLUG,
                       UniverseCreate, UniversePatch)
 
@@ -29,7 +30,8 @@ BODY_START = "<!-- codex:body:start -->\n"
 BODY_END = "\n<!-- codex:body:end -->"
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "campaign": CampaignUniverse,
           "gm_grant": UniverseGMGrant, "service_grant": UniverseServiceGrant, "revelation": Revelation,
-          "embedding_consent": EmbeddingConsent}
+          "embedding_consent": EmbeddingConsent, "prepared": PreparedElement, "improvisation": Improvisation}
+PREPARATION_KINDS = ("prepared", "improvisation")  # schéma 11 : préparation du scénario (docs/preparation.md)
 
 
 class SafeUniqueLoader(yaml.SafeLoader):
@@ -95,6 +97,10 @@ def path_for(kind, value):
         return "grants/services/" + value["id"].split("/", 1)[1] + ".md"
     if kind == "revelation":
         return "revelations/" + value["id"].split("/", 1)[1] + ".md"
+    if kind == "prepared":
+        return "prepared/" + value["id"].split("/", 1)[1] + ".md"
+    if kind == "improvisation":
+        return "improvisations/" + value["resource_id"] + ".md"
     return "policies/embedding-consent.md"
 
 
@@ -195,7 +201,7 @@ def read_zip(payload):
                     raise ValueError()
                 if info.is_dir():
                     continue
-                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/"))
+                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/", "prepared/", "improvisations/"))
                 if not recognized:
                     unknown.append(name)
                     continue
@@ -221,7 +227,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9, 10):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -245,7 +251,7 @@ class ArchiveService:
             universe = self._editor(session, actor, universe_id, campaign_ref, "read")
             records = [("universe", universe.model_dump())]
             for kind, model in MODELS.items():
-                if kind == "universe":
+                if kind == "universe" or kind in PREPARATION_KINDS and current_version_in_session(session) < 11:
                     continue
                 values = session.exec(select(model).where(model.universe_id == universe_id)).all()
                 records.extend((kind, value.model_dump()) for value in values)
@@ -309,10 +315,88 @@ class ArchiveService:
                     raise DomainError("validation_error")
             if kind == "embedding_consent" and type(resource["external_allowed"]) is not bool:
                 raise DomainError("validation_error")
+            if kind == "prepared":
+                ArchiveService._validate_prepared(resource)
+            if kind == "improvisation":
+                TypeAdapter(LocalId).validate_python(resource["resource_id"], strict=True)
+                if (not re.fullmatch("campaign/" + SLUG, resource["campaign_ref"]) or resource["author_kind"] not in ("human_gm", "ai_gm")
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:/_.-]{0,199}", resource["session_ref"])
+                        or not re.fullmatch("(user|service)/" + SLUG, resource["author_sub"])):
+                    raise DomainError("validation_error")
             if record["path"] in seen:
                 raise DomainError("conflict")
             seen.add(record["path"])
         return universes[0]
+
+    @staticmethod
+    def _validate_prepared(resource):
+        try:
+            TypeAdapter(LocalId).validate_python(resource["owner_id"], strict=True)
+            improvised = resource["improvised_session"] is not None
+            if (resource["kind"] not in KINDS or resource["status"] not in STATUSES or type(resource["corrected"]) is not bool
+                    or resource["origin"] not in ("generated", "sound_bank", "creator", "improvised")
+                    or (resource["origin"] == "improvised") != improvised
+                    or resource["improvised_by"] not in ((None,) if not improvised else ("human_gm", "ai_gm"))
+                    or resource["npc_id"] is not None and not re.fullmatch(SLUG + "/" + SLUG, resource["npc_id"])
+                    or resource["source_hash"] is not None and not re.fullmatch(r"[0-9a-f]{64}", resource["source_hash"])
+                    or type(resource["position"]) is not int or not 0 <= resource["position"] <= 1000
+                    or not isinstance(resource["key"], str) or len(resource["key"]) > 200
+                    or resource["id"] != element_id(resource["owner_id"], resource["kind"], resource["key"])
+                    or not re.fullmatch("(user|service)/" + SLUG, resource["author_sub"])):
+                raise ValueError()
+            check_key(resource["kind"], resource["key"], resource["npc_id"], improvised=improvised)
+            for name in ("text", "media", "license", "generator"):
+                if resource[name] is not None and not isinstance(resource[name], dict):
+                    raise ValueError()
+            if resource["license"] is not None:
+                ElementLicense.model_validate(resource["license"], strict=True)
+            bounded({"text": resource["text"], "data": resource["data"], "media": resource["media"]})
+        except (KeyError, ValueError, ValidationError):
+            raise DomainError("validation_error") from None
+
+    def _preparation_records(self, session, universe_id, records, report, expected, dry_run):
+        """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8).
+
+        Remplacer un élément préparé qui diffère exige sa révision, comme pour une entité : une correction du créateur
+        n'est jamais écrasée par une archive plus ancienne sans qu'il l'ait demandé (`required_revisions`)."""
+        report["preparation_changes"] = []
+        for record in sorted((record for record in records if record["kind"] in PREPARATION_KINDS), key=lambda item: item["path"]):
+            value = deepcopy(record["resource"])
+            if record["kind"] == "prepared":
+                try:
+                    self.access._owner_entity(session, universe_id, value["owner_id"])
+                except DomainError:
+                    raise DomainError("validation_error") from None
+                row = session.get(PreparedElement, (value["id"], universe_id))
+                clash = session.exec(select(PreparedElement).where(PreparedElement.universe_id == universe_id,
+                    PreparedElement.owner_id == value["owner_id"], PreparedElement.kind == value["kind"],
+                    PreparedElement.key == value["key"], PreparedElement.id != value["id"])).first()
+                if clash is not None:
+                    raise DomainError("conflict")
+            else:
+                if session.get(Entity, {"id": value["resource_id"], "universe_id": universe_id}) is None:
+                    raise DomainError("validation_error")
+                row = session.get(Improvisation, (universe_id, value["resource_id"]))
+            mutable = {key: child for key, child in value.items() if key not in ("revision", "created_at", "updated_at")}
+            if row is None:
+                session.add(MODELS[record["kind"]](**value))
+                change = "created"
+            elif any(canonical(getattr(row, key)) != canonical(child) for key, child in mutable.items()):
+                if record["kind"] == "prepared":
+                    report["required_revisions"][value["id"]] = row.revision
+                    if value["id"] in expected and expected[value["id"]] != row.revision or not dry_run and value["id"] not in expected:
+                        raise DomainError("conflict")
+                for key, child in mutable.items():
+                    setattr(row, key, child)
+                if record["kind"] == "prepared":
+                    row.revision += 1
+                    row.updated_at = datetime.now(timezone.utc)
+                session.add(row)
+                change = "updated"
+            else:
+                change = "unchanged"
+            report["preparation_changes"].append({"path": record["path"], "kind": record["kind"], "change": change})
+        session.flush()
 
     def _subject(self, subject, campaign_ref=None, role=None):
         try:
@@ -447,6 +531,10 @@ class ArchiveService:
                             **{key: child for key, child in fields.items() if key in RelationPatch.model_fields}), campaign_ref=campaign_ref)
                     self._restore_metadata(session, session.get(Relation, {"id": value["id"], "universe_id": universe_id}), value, fresh)
                 self._authority_records(session, actor, universe_id, records, report, restore_consent)
+                if any(record["kind"] in PREPARATION_KINDS for record in records):
+                    if current_version_in_session(session) < 11:
+                        raise DomainError("schema_not_initialized")
+                    self._preparation_records(session, universe_id, records, report, expected, dry_run)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
                     previous = row.payload if row is not None else {}

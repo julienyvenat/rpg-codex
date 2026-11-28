@@ -40,5 +40,5 @@ def strict_query(request: Request):
     for key, value in request.query_params.multi_items():
         if key in ('limit', 'offset', 'expected_revision') and not re.fullmatch(r'0|[1-9][0-9]*', value):
             raise DomainError('validation_error')
-        if key in ('dry_run', 'restore_consent', 'resolve_rules') and value not in ('true', 'false'):
+        if key in ('dry_run', 'restore_consent', 'resolve_rules', 'improvised') and value not in ('true', 'false'):
             raise DomainError('validation_error')
