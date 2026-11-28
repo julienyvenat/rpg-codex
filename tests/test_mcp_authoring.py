@@ -7,6 +7,7 @@ from sqlalchemy import inspect
 from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.database import migrate
 from rpg_codex.domain.onboarding import OnboardingService
+from rpg_codex.domain.pending import PendingDecision
 from rpg_codex.domain.repository import Repository
 from rpg_codex.domain.schemas import EntityPatch, UniverseCreate
 from tests.test_access import Membership, actors, engine, setup, visible  # noqa: F401 (fixtures)
@@ -198,8 +199,9 @@ def test_two_writes_on_the_same_element_the_second_is_refused(http):
 
 def test_concurrent_writes_on_one_element_only_one_wins(setup, actors):
     access, membership, owner = setup
-    access.create_entity(owner, visible('port'))
     author = access.as_author('ai', 'race')
+    # Créé par l'IA : ses écritures restent directes (un élément corrigé à la main passerait par l'avant / après, lot 5).
+    author.create_entity(owner, visible('port'))
 
     def write(index):
         try:
@@ -282,7 +284,7 @@ def test_migration_10_adds_race_calendar_and_provenance_and_keeps_data(engine, a
                                                  name={'en': 'coast'}))
     access.create_entity(owner, visible('port', visibility='gm'))
     assert 'codex_provenance' not in inspect(engine).get_table_names()
-    assert migrate(engine) == 11 and migrate(engine) == 11
+    assert migrate(engine) == 12 and migrate(engine) == 12
     assert 'codex_provenance' in inspect(engine).get_table_names()
     access = AccessService(Repository(engine), Membership())
     assert access.get_entity(owner, 'universe/coast', 'location/port')['revision'] == 1
@@ -339,8 +341,11 @@ def test_every_studio_write_path_records_provenance(setup, actors):
 
     # Versions: a campaign version keeps the provenance it copies; promote and accepted base updates sign their writes.
     access.create_entity(owner, visible('port'))
-    access.as_author('ai', CONV).update_entity(owner, 'universe/coast', 'location/port',
-                                               EntityPatch(expected_revision=1, body={'en': 'AI text'}))
+    # Élément écrit à la main : la modification de l'IA attend le créateur (lot 5), qui la confirme.
+    proposal = access.as_author('ai', CONV).update_entity(owner, 'universe/coast', 'location/port',
+                                                          EntityPatch(expected_revision=1, body={'en': 'AI text'}))
+    assert proposal['revision'] == 1 and proposal['pending_change']['status'] == 'pending'
+    access.decide_pending_change(owner, 'universe/coast', proposal['pending_change']['id'], PendingDecision(decision='accept'))
     access.link_campaign(owner, 'universe/coast', 'campaign/a', version_from='base')
     copied = access.get_provenance(owner, 'universe/coast', 'location/port', campaign_ref='campaign/a')['provenance']
     assert copied['updated']['origin'] == 'ai' and copied['updated']['conversation_id'] == CONV
@@ -394,7 +399,7 @@ def test_migration_10_keeps_a_populated_version_9_database(engine, actors):
         with engine.connect() as connection:
             return {name: connection.execute(sql(f'SELECT COUNT(*) FROM {name}')).scalar() for name in tables}
     before = counts()
-    assert migrate(engine) == 11
+    assert migrate(engine) == 12
     assert counts() == before
     if engine.dialect.name == 'sqlite':
         with engine.connect() as connection:

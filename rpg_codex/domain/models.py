@@ -292,6 +292,86 @@ class ScenarioUsage(SQLModel, table=True):
     last_used_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
+class PendingChange(SQLModel, table=True):
+    """Modification de l'IA d'un élément corrigé à la main, en attente du choix du créateur (univers par chat, UC-8).
+
+    `before` et `after` sont les contenus éditables avant et après (`after` vide : suppression) ; `patch` est l'écriture
+    à rejouer, telle que validée à la proposition, sur la révision `base_revision`. Règles dans domain/pending.py."""
+    __tablename__ = "codex_pending_change"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_pending_kind"),
+        CheckConstraint("operation IN ('update','delete')", name="codex_pending_operation"),
+        CheckConstraint("status IN ('pending','accepted','rejected','superseded')", name="codex_pending_status"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    resource_id: str = Field(max_length=200, index=True)
+    resource_kind: str
+    operation: str
+    base_revision: int
+    before: dict = Field(sa_column=Column(JSON, nullable=False))
+    after: dict | None = Field(default=None, sa_column=Column(JSON))
+    patch: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = "pending"
+    proposed_by: str = Field(max_length=200)
+    conversation_id: str | None = Field(default=None, max_length=200)
+    proposed_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    decided_by: str | None = Field(default=None, max_length=200)
+    decided_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class WriteJournal(SQLModel, table=True):
+    """Journal des écritures de l'IA par conversation, pour les annuler (univers par chat, UC-10).
+
+    Une ligne par élément écrit ; `group_id` regroupe les lignes d'un même appel d'outil (unité d'annulation)."""
+    __tablename__ = "codex_write_journal"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_journal_kind"),
+        CheckConstraint("operation IN ('create','update','delete')", name="codex_journal_operation"),
+    )
+    seq: int | None = Field(default=None, primary_key=True)
+    universe_id: str = Field(foreign_key="codex_universe.id", index=True, max_length=200)
+    conversation_id: str = Field(index=True, max_length=200)
+    group_id: str = Field(max_length=64)
+    resource_id: str = Field(max_length=200)
+    resource_kind: str
+    operation: str
+    before: dict | None = Field(default=None, sa_column=Column(JSON))
+    before_provenance: dict | None = Field(default=None, sa_column=Column(JSON))
+    after_revision: int | None = None
+    actor_sub: str = Field(max_length=200)
+    at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    undone_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    undone_by: str | None = Field(default=None, max_length=200)
+    # Révision laissée par l'annulation (None : élément supprimé) ; une annulation plus ancienne repart de celle-ci.
+    undone_revision: int | None = None
+
+
+class UniverseTask(SQLModel, table=True):
+    """Tâche de la liste de l'univers (UC-17, UC-18) : portrait ou voix d'un PNJ, image d'un lieu.
+
+    Les scènes à préparer viennent de la file de préparation ; ces tâches-ci ont leur propre file, traitée par
+    l'agent de rpg-gm-agents (scope codex:prepare) quand processed_revision < requested_revision."""
+    __tablename__ = "codex_universe_task"
+    __table_args__ = (
+        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image')", name="codex_task_kind"),
+        CheckConstraint("status IN ('queued','in_progress','ready','error')", name="codex_task_status"),
+        CheckConstraint("requested_revision >= processed_revision"),
+    )
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    kind: str = Field(primary_key=True, max_length=40)
+    target_id: str = Field(primary_key=True, max_length=200)
+    status: str = "queued"
+    requested_revision: int = 1
+    processed_revision: int = 0
+    reason: str = Field(default="created", max_length=40)
+    error_code: str | None = Field(default=None, max_length=100)
+    result: dict | None = Field(default=None, sa_column=Column(JSON))
+    worker_sub: str | None = Field(default=None, max_length=200)
+    requested_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 

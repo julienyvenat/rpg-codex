@@ -11,9 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
+from .models import (Entity, IndexJob, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion,
+                     UniverseTask, utc_now)
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -26,6 +27,7 @@ MIGRATION_TABLES = {
     9: ("codex_universe_version", "codex_version_baseline"),
     10: ("codex_provenance",),
     11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
+    12: ("codex_pending_change", "codex_write_journal", "codex_universe_task"),
 }
 
 
@@ -434,6 +436,18 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                         connection.execute(PreparationRequest.__table__.insert().values(
                             universe_id=universe_id, owner_id=owner_id, requested_revision=1, processed_revision=0,
                             reason="migration", requested_at=utc_now()))
+            if version == 12:
+                # Liste de tâches de l'univers (UC-18) : les PNJ et lieux existants des univers de base entrent dans la file,
+                # comme s'ils venaient d'être créés.
+                from .tasks import TARGET_KINDS
+                rows = connection.exec_driver_sql(
+                    "SELECT universe_id, id, type FROM codex_entity WHERE type IN ('npc','location') AND universe_id NOT IN "
+                    "(SELECT universe_id FROM codex_universe_version) ORDER BY universe_id, id").all()
+                for universe_id, target_id, entity_type in rows:
+                    for kind in TARGET_KINDS[entity_type]:
+                        connection.execute(UniverseTask.__table__.insert().values(
+                            universe_id=universe_id, kind=kind, target_id=target_id, status="queued", requested_revision=1,
+                            processed_revision=0, reason="migration", requested_at=utc_now(), updated_at=utc_now()))
             if version == 4:
                 # Bootstrap current entities as jobs without reading prose outside the database.
                 rows = connection.exec_driver_sql("SELECT id, universe_id, revision FROM codex_entity").all()
