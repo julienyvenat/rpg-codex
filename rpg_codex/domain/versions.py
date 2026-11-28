@@ -22,7 +22,7 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Relation, ReservedId, Revelation,
+from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Provenance, Relation, ReservedId, Revelation,
                      ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, EntityCreate, EntityPatch, RelationCreate, RelationPatch
@@ -204,7 +204,10 @@ class VersionsMixin:
     def _delete_version(session, version):
         """Supprime la version d'une campagne dissociée : contenu, index, révélations et références internes."""
         target = version.universe_id
-        for model in (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent):
+        models = (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent)
+        if current_version_in_session(session) >= 10:
+            models += (Provenance,)
+        for model in models:
             for row in session.exec(select(model).where(model.universe_id == target)):
                 session.delete(row)
         session.flush()

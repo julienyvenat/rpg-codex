@@ -15,7 +15,7 @@ from .database import current_version
 from .house_rules import HouseRulesMixin
 from .versions import VersionsMixin, routed, routed_value
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
-from .repository import DomainError, PARENTS, Repository, current_version_in_session
+from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
 
@@ -39,6 +39,21 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         narrowed = copy(self)
         narrowed._read_as_player = True
         return narrowed
+
+    # Provenance des écritures (UC-9) : « manual » pour le Studio et REST, « ai » pour les outils MCP d'écriture.
+    _origin = "manual"
+    _conversation = None
+
+    def as_author(self, origin, conversation_id=None):
+        """Copie superficielle de ce service dont les écritures portent cette provenance ; les droits ne changent pas."""
+        if origin not in ("ai", "manual") or conversation_id is not None and not isinstance(conversation_id, str):
+            raise DomainError("validation_error")
+        author = copy(self)
+        author._origin, author._conversation = origin, conversation_id
+        return author
+
+    def _record(self, session, actor, universe_id, resource_id):
+        self.repository.record_provenance(session, universe_id, resource_id, actor.sub, self._origin, self._conversation)
 
     def _narrow(self, operation, mode):
         return "player" if self._read_as_player and operation == "read" and mode == "full" else mode
@@ -283,7 +298,10 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         if actor.token_use != "user" or value.owner_sub != actor.sub:
             raise DomainError("forbidden")
         self._current(actor)
-        return self.repository.create_universe(value).model_dump()
+        with self.repository.transaction() as session:
+            created = self.repository.create_universe(value).model_dump()
+            self._record(session, actor, value.id, value.id)
+            return created
 
     @routed
     def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en", bilingual=False):
@@ -361,7 +379,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_universe(universe_id, patch).model_dump()
+            updated = self.repository.update_universe(universe_id, patch).model_dump()
+            self._record(session, actor, universe_id, universe_id)
+            return updated
 
     @staticmethod
     def _rules_bindings(entity_type, data):
@@ -434,7 +454,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
             value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
-            return self.repository.create_entity(value).model_dump()
+            created = self.repository.create_entity(value).model_dump()
+            self._record(session, actor, value.universe_id, value.id)
+            return created
 
     @routed
     def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
@@ -447,7 +469,9 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             prepared = self._prepare_rules(session, EntityCreate.model_validate({**original, **changes}), current)
             if self._rules_bindings(current.type, current.data) or self._rules_bindings(prepared.type, prepared.data):
                 patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "sources": [source.model_dump() for source in prepared.sources]})
-            return self.repository.update_entity(universe_id, entity_id, patch).model_dump()
+            updated = self.repository.update_entity(universe_id, entity_id, patch).model_dump()
+            self._record(session, actor, universe_id, entity_id)
+            return updated
 
     @routed
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
@@ -455,9 +479,11 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             resource = self.repository._resource(session, Entity, universe_id, entity_id)
-            if session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
-                    (Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
-                raise DomainError("conflict")
+            linked = session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
+                (Relation.source_id == entity_id) | (Relation.target_id == entity_id)).order_by(Relation.id)).first()
+            if linked:
+                raise DomainError("conflict", [detail("entity_id", "still_linked", f"{linked.id} still links this "
+                    "element. Delete that relation first.")])
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.resource_id == resource.id)):
                 self._delete_revelation(session, revelation)
@@ -499,14 +525,18 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
-            return self.repository.create_relation(value).model_dump()
+            created = self.repository.create_relation(value).model_dump()
+            self._record(session, actor, value.universe_id, value.id)
+            return created
 
     @routed
     def update_relation(self, actor, universe_id, relation_id, patch: RelationPatch, *, campaign_ref=None):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+            updated = self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+            self._record(session, actor, universe_id, relation_id)
+            return updated
 
     @routed
     def delete_relation(self, actor, universe_id, relation_id, expected_revision, *, campaign_ref=None):
@@ -789,7 +819,24 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
-            return [value.model_dump() for value in self.repository.reorder(universe_id, request)]
+            values = [value.model_dump() for value in self.repository.reorder(universe_id, request)]
+            for value in values:
+                self._record(session, actor, universe_id, value["id"])
+            return values
+
+    @routed
+    def get_provenance(self, actor, universe_id, resource_id, *, campaign_ref=None):
+        """Provenance d'un univers, d'une entité ou d'une relation (UC-9) : vue complète (créateur ou MJ autorisé) seulement."""
+        self._actor(actor, "read")
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if mode != "full":
+                raise DomainError("forbidden")
+            if resource_id != universe_id:
+                model = Relation if isinstance(resource_id, str) and resource_id.startswith("relation/") else Entity
+                self.repository._resource(session, model, universe_id, resource_id)
+            return {"universe_id": universe_id, "resource_id": resource_id,
+                    "provenance": self.repository.provenance(session, universe_id, resource_id)}
 
     @routed
     def list_children(self, actor, universe_id, parent_id, child_type, *, campaign_ref=None, lang="en", limit=50, offset=0):

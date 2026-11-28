@@ -210,7 +210,7 @@ class Repository:
             raise DomainError("schema_not_initialized")
         if value.type == "ability" and current_version_in_session(session) < 6:
             raise DomainError("schema_not_initialized")
-        if value.type in ("race", "calendar") and current_version_in_session(session) < 9:
+        if value.type in ("race", "calendar") and current_version_in_session(session) < 10:
             raise DomainError("schema_not_initialized")
 
         def reference(resource_id, expected_type=None, path="data"):
@@ -409,7 +409,7 @@ class Repository:
     # Provenance (UC-9) is written in the transaction of the write it describes, so it can never diverge from it.
     @staticmethod
     def record_provenance(session, universe_id, resource_id, actor_sub, origin="manual", conversation_id=None):
-        if origin not in ("ai", "manual") or current_version_in_session(session) < 9:
+        if origin not in ("ai", "manual") or current_version_in_session(session) < 10:
             return None
         now = utc_now()
         row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
@@ -425,7 +425,7 @@ class Repository:
 
     @staticmethod
     def forget_provenance(session, universe_id, resource_id):
-        if current_version_in_session(session) < 9:
+        if current_version_in_session(session) < 10:
             return
         row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
         if row is not None:
@@ -433,7 +433,7 @@ class Repository:
 
     @staticmethod
     def provenance(session, universe_id, resource_id):
-        if current_version_in_session(session) < 9:
+        if current_version_in_session(session) < 10:
             return None
         row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
         if row is None:
