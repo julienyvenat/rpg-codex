@@ -24,6 +24,18 @@ def current_version_in_session(session):
     return max(session.exec(select(SchemaVersion.version)).all())
 
 
+# Allowed (source types, target types) of each relation kind.
+RELATION_TYPES = {
+    "contains": ({"location"}, {"location"}),
+    "member_of": ({"npc"}, {"faction"}),
+    "located_in": ({"npc", "faction", "item"}, {"location"}),
+    "knows": ({"npc"}, {"npc"}),
+    "allied_with": ({"faction"}, {"faction"}),
+    "opposed_to": ({"faction"}, {"faction"}),
+    "related_to": ({"lore"}, set(DATA_SCHEMAS)),
+}
+
+
 class DomainError(Exception):
     """Business error. ``details`` are safe, caller-actionable hints (field path, issue, message) for the MCP write tools:
     they never contain stored lore nor a value supplied by the caller."""
@@ -109,6 +121,7 @@ class Repository:
             resource = Universe(**value.model_dump())
             session.add(resource)
             session.flush()
+            self._authored(session, value.id, value.id)
         return resource
 
     def update_universe(self, universe_id: str, patch: UniversePatch) -> Universe:
@@ -127,6 +140,7 @@ class Repository:
             for field, value in changes.items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._authored(session, universe_id, universe_id)
         return resource
 
     def create_entity(self, value: EntityCreate) -> Entity:
@@ -140,6 +154,7 @@ class Repository:
             session.flush()
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._authored(session, value.universe_id, value.id)
         return resource
 
     def update_entity(self, universe_id: str, entity_id: str, patch: EntityPatch) -> Entity:
@@ -159,6 +174,7 @@ class Repository:
             session.add(resource)
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._authored(session, universe_id, entity_id)
         return resource
 
     @staticmethod
@@ -312,23 +328,16 @@ class Repository:
                 session.add(resource)
                 self._sync_position(session, resource)
                 self._enqueue_index(session, resource)
+                self._authored(session, universe_id, resource.id)
             return [resource for resource, _ in sorted(resources, key=lambda pair: (pair[1].data["position"], pair[0].id))]
 
     def _validate_relation(self, session, value: RelationCreate, exclude_id=None):
         source = self._resource(session, Entity, value.universe_id, value.source_id)
         target = self._resource(session, Entity, value.universe_id, value.target_id)
-        allowed = {
-            "contains": ({"location"}, {"location"}),
-            "member_of": ({"npc"}, {"faction"}),
-            "located_in": ({"npc", "faction", "item"}, {"location"}),
-            "knows": ({"npc"}, {"npc"}),
-            "allied_with": ({"faction"}, {"faction"}),
-            "opposed_to": ({"faction"}, {"faction"}),
-            "related_to": ({"lore"}, set(DATA_SCHEMAS)),
-        }
-        source_types, target_types = allowed[value.kind]
+        source_types, target_types = RELATION_TYPES[value.kind]
         if source.type not in source_types or target.type not in target_types:
-            raise DomainError("validation_error")
+            raise DomainError("validation_error", [detail("kind", "relation_types", f"A {value.kind} relation goes from "
+                f"{' or '.join(sorted(source_types))} to {' or '.join(sorted(target_types))}.")])
         if value.kind in {"allied_with", "opposed_to"} and value.source_id > value.target_id:
             value.source_id, value.target_id = value.target_id, value.source_id
         if value.kind == "contains":
@@ -336,7 +345,8 @@ class Repository:
                 Relation.universe_id == value.universe_id, Relation.kind == "contains")))
             edges = [edge for edge in edges if edge.id != exclude_id]
             if any(edge.target_id == value.target_id for edge in edges):
-                raise DomainError("conflict")
+                raise DomainError("conflict", [detail("target_id", "already_contained", "This location is already "
+                    "contained in another one; a location has a single parent.")])
             descendants = {value.target_id}
             pending = [value.target_id]
             adjacency = {}
@@ -348,7 +358,8 @@ class Repository:
                         descendants.add(child)
                         pending.append(child)
             if value.source_id in descendants:
-                raise DomainError("conflict")
+                raise DomainError("conflict", [detail("source_id", "containment_cycle", "This contains relation would "
+                    "create a cycle (a location inside itself).")])
 
     def create_relation(self, value: RelationCreate) -> Relation:
         value = RelationCreate.model_validate(value.model_dump())
@@ -359,6 +370,7 @@ class Repository:
             resource = Relation(**value.model_dump())
             session.add(resource)
             session.flush()
+            self._authored(session, value.universe_id, value.id)
         return resource
 
     def update_relation(self, universe_id: str, relation_id: str, patch: RelationPatch) -> Relation:
@@ -374,6 +386,7 @@ class Repository:
             for field, value in validated.model_dump().items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._authored(session, universe_id, relation_id)
         return resource
 
     def delete_entity(self, universe_id: str, entity_id: str, expected_revision: int):
@@ -407,6 +420,15 @@ class Repository:
             session.delete(resource)
 
     # Provenance (UC-9) is written in the transaction of the write it describes, so it can never diverge from it.
+    # The author is attached to the session by the access policy once it has authorized a write (AccessService.
+    # _author); every repository write of that transaction (Studio, onboarding, versions, MCP) then records it.
+    AUTHOR = "codex_author"
+
+    def _authored(self, session, universe_id, resource_id):
+        author = session.info.get(self.AUTHOR)
+        if author is not None:
+            self.record_provenance(session, universe_id, resource_id, *author)
+
     @staticmethod
     def record_provenance(session, universe_id, resource_id, actor_sub, origin="manual", conversation_id=None):
         if origin not in ("ai", "manual") or current_version_in_session(session) < 10:

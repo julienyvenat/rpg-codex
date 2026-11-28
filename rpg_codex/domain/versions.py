@@ -147,6 +147,11 @@ class VersionsMixin:
             session.add(ScenarioPosition(**{**row.model_dump(), "universe_id": target}))
         for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
             session.add(Relation(**{**row.model_dump(), "universe_id": target}))
+        if current_version_in_session(session) >= 10:
+            # La version garde la provenance de ce qu'elle copie (UC-9) ; l'univers lui-même change d'id.
+            for row in session.exec(select(Provenance).where(Provenance.universe_id == origin.id)):
+                resource_id = target if row.resource_id == origin.id else row.resource_id
+                session.add(Provenance(**{**row.model_dump(), "universe_id": target, "resource_id": resource_id}))
         session.flush()
         self._copy_index(session, origin.id, target, entities)
         if source is not None:

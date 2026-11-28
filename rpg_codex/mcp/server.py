@@ -24,9 +24,9 @@ from rpg_codex.core.observability import LOGGER, REQUEST_ID
 from rpg_codex.core.runtime import DomainRuntime
 from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
-from rpg_codex.domain.authoring import schema_details, validation_details
+from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
-from rpg_codex.domain.repository import DomainError, detail
+from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
                                       RelationCreate, RelationPatch, ReorderRequest, Source, UniverseCreate, UniversePatch)
 
@@ -85,7 +85,7 @@ class HouseRulesContext(BaseModel):
 
 class AuthoringSchema(BaseModel):
     entity_types: dict[str, str]
-    relation_kinds: list[str]
+    relation_kinds: dict[str, dict[str, list[str]]]
     schemas: dict[str, dict]
     conventions: list[str]
 
@@ -189,7 +189,7 @@ class SafeMCPServer(MCPServer):
         try:
             self._tool_manager.get_tool(name).fn_metadata.arg_model.model_validate(arguments)
         except ValidationError as error:
-            details = validation_details(error)
+            details = validation_details(error, known=schema_names(validator.schema))
         return details or schema_details(validator, arguments)
 
 
@@ -326,7 +326,8 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                 schemas.update(definition.pop('$defs', {}))
                 schemas[model.__name__] = definition
             return {'entity_types': {kind: model.__name__ for kind, model in DATA_SCHEMAS.items()},
-                    'relation_kinds': list(RelationCreate.model_fields['kind'].annotation.__args__),
+                    'relation_kinds': {kind: {'source_types': sorted(sources), 'target_types': sorted(targets)}
+                                       for kind, (sources, targets) in RELATION_TYPES.items()},
                     'schemas': schemas, 'conventions': AUTHORING_CONVENTIONS}
         return await authoring(ctx, read)
 
