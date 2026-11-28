@@ -249,7 +249,10 @@ class ArchiveService:
         self.access._actor(actor, "read")
         with self.access.repository.transaction() as session:
             universe = self._editor(session, actor, universe_id, campaign_ref, "read")
-            records = [("universe", universe.model_dump())]
+            values = universe.model_dump()
+            if values.get("rules_system") is None:
+                values.pop("rules_system")  # only text-only universes carry it: older archives stay identical
+            records = [("universe", values)]
             for kind, model in MODELS.items():
                 if kind == "universe" or kind in PREPARATION_KINDS and current_version_in_session(session) < 11:
                     continue

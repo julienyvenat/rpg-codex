@@ -137,7 +137,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 44  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario et 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5)
+                        assert len(listed.tools) == 54  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5) et 10 cartes/système de règles (lots 6 et 8)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())
