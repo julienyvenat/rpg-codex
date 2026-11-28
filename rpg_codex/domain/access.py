@@ -19,7 +19,7 @@ from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
 from .pending import PendingMixin
 from .tasks import TasksMixin
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
                       SLUG, UniverseCreate, UniversePatch)
@@ -930,7 +930,8 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
                 raise DomainError("forbidden")
             stored_id = target if resource_id == universe_id else resource_id
             if resource_id != universe_id:
-                model = Relation if isinstance(resource_id, str) and resource_id.startswith("relation/") else Entity
+                prefix = resource_id.split("/", 1)[0] if isinstance(resource_id, str) else ""
+                model = {"relation": Relation, "map": UniverseMap}.get(prefix, Entity)
                 self.repository._resource(session, model, target, resource_id)
             return {"universe_id": universe_id, "resource_id": resource_id,
                     "provenance": self.repository.provenance(session, target, stored_id)}
