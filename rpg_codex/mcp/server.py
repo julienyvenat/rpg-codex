@@ -83,6 +83,13 @@ class HouseRulesContext(BaseModel):
     sha256: str
 
 
+class AuthoringSchema(BaseModel):
+    entity_types: dict[str, str]
+    relation_kinds: list[str]
+    schemas: dict[str, dict]
+    conventions: list[str]
+
+
 class DeleteResult(BaseModel):
     deleted: str
 
@@ -310,7 +317,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return invoke(ctx, operation, authoring=True, conversation_id=conversation_id)
 
     @server.tool(description='Guide des schémas d’écriture : types d’éléments (univers, lieux, PNJ, factions, races, objets, capacités, lore, calendrier, scénarios/actes/scènes/rencontres/indices), schéma JSON de `data` par type, liens possibles et conventions (ids `type/slug`, textes {en, fr}, visibilité gm par défaut, expected_revision). Lecture seule.', annotations=READ)
-    async def get_authoring_schema(ctx: Context) -> dict:
+    async def get_authoring_schema(ctx: Context) -> AuthoringSchema:
         def read(service, who):
             service._actor(who, 'read')
             schemas = {}

@@ -88,7 +88,11 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
     tools = rpc(client, 'tools/list')['tools']
     assert {row['name'] for row in tools} == {'service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes', 'reveal', 'create_entity', 'update_entity',
                                                    # Règles maison (moteur de règles, lot 8)
-                                                   'list_house_rules', 'get_house_rules_context', 'propose_house_rule', 'decide_house_rule'}
+                                                   'list_house_rules', 'get_house_rules_context', 'propose_house_rule', 'decide_house_rule',
+                                                   # Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
+                                                   'get_authoring_schema', 'create_universe', 'get_universe', 'update_universe',
+                                                   'list_entities', 'get_entity', 'delete_entity', 'create_relation',
+                                                   'update_relation', 'delete_relation', 'reorder_children', 'get_provenance'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']
@@ -121,7 +125,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 14  # dont 4 outils de règles maison (lot 8)
+                        assert len(listed.tools) == 26  # dont 4 outils de règles maison (lot 8) et 12 d'écriture du créateur (univers par chat, lot 0)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())

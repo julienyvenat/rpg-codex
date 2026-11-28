@@ -103,7 +103,8 @@ fournisseur externe exige la configuration serveur et le consentement explicite
 de chaque univers. Voir [recherche](docs/search.md).
 
 MCP propose service_info, search_lore, get_location/get_npc/get_scene, list_scenes,
-reveal, create_entity et update_entity. HTTP utilise uniquement Bearer, sans cookie ;
+reveal, create_entity et update_entity, les règles maison et les outils d'écriture
+de l'IA du créateur (univers, éléments, liens, ordre, provenance). HTTP utilise uniquement Bearer, sans cookie ;
 stdio relit RPG_TOKEN_FILE privé avant chaque appel protégé, stdout étant réservé
 au protocole. Voir [MCP](docs/mcp.md).
 
