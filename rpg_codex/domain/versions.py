@@ -22,8 +22,9 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Provenance, Relation, ReservedId, Revelation,
-                     ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
+from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
+                     PreparedElement, Provenance, Relation, ReservedId, Revelation, ScenarioPosition, ScenarioUsage, Universe,
+                     UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, EntityCreate, EntityPatch, RelationCreate, RelationPatch
 
@@ -212,6 +213,8 @@ class VersionsMixin:
         models = (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent)
         if current_version_in_session(session) >= 10:
             models += (Provenance,)
+        if current_version_in_session(session) >= 11:
+            models += (PreparedElement, PreparationRequest, Improvisation, ScenarioUsage)
         for model in models:
             for row in session.exec(select(model).where(model.universe_id == target)):
                 session.delete(row)
@@ -302,11 +305,13 @@ class VersionsMixin:
                     self._delete_revelation(session, revelation)
                 if kind == "entity":
                     self.repository.delete_entity(target_id, resource_id, existing.revision)
+                    self._forget_entity(session, target_id, existing)
                 else:
                     self.repository.delete_relation(target_id, resource_id, existing.revision)
             elif existing is None:
                 if kind == "entity":
-                    self.repository.create_entity(EntityCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
+                    created = self.repository.create_entity(EntityCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
+                    self._prepare_after_entity(session, created)  # remontée vers la base : préparée comme au Studio
                 else:
                     self.repository.create_relation(RelationCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
             elif not same(content(existing), wanted):
@@ -314,8 +319,9 @@ class VersionsMixin:
                     if wanted["type"] != existing.type:
                         raise DomainError("conflict")
                     patch = {key: value for key, value in wanted.items() if key != "type"}
-                    self.repository.update_entity(target_id, resource_id, EntityPatch.model_validate(
+                    updated = self.repository.update_entity(target_id, resource_id, EntityPatch.model_validate(
                         {**patch, "expected_revision": existing.revision}))
+                    self._prepare_after_entity(session, updated)
                 else:
                     self.repository.update_relation(target_id, resource_id, RelationPatch.model_validate(
                         {**wanted, "expected_revision": existing.revision}))

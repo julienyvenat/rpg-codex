@@ -27,7 +27,8 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
-from .models import Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, utc_now
+from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
+                     utc_now)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, LocalId, Localized, StrictModel
 
@@ -218,9 +219,18 @@ def entity_material(entity: Entity | None) -> dict | None:
             "tags": entity.tags, "revision": entity.revision}
 
 
-def enqueue(session, universe_id, owner_id, reason="saved"):
-    """Place une scène ou l'univers dans la file de préparation (sans effet avant le schéma 11)."""
+def prepared_schema(session):
+    """Les tables de la préparation n'existent qu'à partir du schéma 11 (`rpg-codex migrate`)."""
     if current_version_in_session(session) < 11:
+        raise DomainError("schema_not_initialized")
+
+
+def enqueue(session, universe_id, owner_id, reason="saved"):
+    """Place une scène ou l'univers dans la file de préparation (sans effet avant le schéma 11).
+
+    Une version de campagne (mémoire de campagne) n'est jamais préparée : le contenu préparé appartient à l'univers de
+    base, que le Studio édite ; une version n'en reçoit pas de copie."""
+    if current_version_in_session(session) < 11 or session.get(UniverseVersion, universe_id) is not None:
         return
     row = session.get(PreparationRequest, (universe_id, owner_id))
     if row is None:
@@ -231,12 +241,18 @@ def enqueue(session, universe_id, owner_id, reason="saved"):
     session.add(row)
 
 
-def scenes_using(session, universe_id, entity_id):
-    """Scènes dont la préparation dépend de cette entité (lieu de la scène, PNJ présents)."""
+def scenes_using(session, universe_id, entity):
+    """Scènes dont la préparation lit cette entité : lieu ou PNJ présent, acte de la scène, scénario de cet acte."""
+    scenes = list(session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == "scene")))
+    if entity.type == "scenario":
+        acts = {act.id for act in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == "act"))
+                if (act.data or {}).get("scenario_id") == entity.id}
+        return [scene.id for scene in scenes if (scene.data or {}).get("act_id") in acts]
     found = []
-    for scene in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == "scene")):
+    for scene in scenes:
         data = scene.data or {}
-        if data.get("location_id") == entity_id or entity_id in (data.get("npc_ids") or []):
+        if (data.get("location_id") == entity.id or entity.id in (data.get("npc_ids") or [])
+                or data.get("act_id") == entity.id):
             found.append(scene.id)
     return found
 
@@ -248,9 +264,16 @@ class PreparationMixin:
     def _prepare_after_entity(self, session, entity):
         if entity.type == "scene":
             enqueue(session, entity.universe_id, entity.id)
-        elif entity.type in ("npc", "location"):
-            for scene_id in scenes_using(session, entity.universe_id, entity.id):
+        elif entity.type in ("npc", "location", "act", "scenario"):
+            for scene_id in scenes_using(session, entity.universe_id, entity):
                 enqueue(session, entity.universe_id, scene_id, "dependency")
+
+    def _prepare_after_universe(self, session, universe_id):
+        """L'univers (nom, description) entre dans toutes les préparations : son stock et toutes ses scènes repassent en
+        file. L'agent compare ses empreintes et n'appelle le modèle que pour ce qui a vraiment changé."""
+        enqueue(session, universe_id, universe_id)
+        for scene_id in session.exec(select(Entity.id).where(Entity.universe_id == universe_id, Entity.type == "scene")).all():
+            enqueue(session, universe_id, scene_id, "dependency")
 
     def _forget_entity(self, session, universe_id, entity):
         """Entité supprimée : ses éléments préparés (scène), sa marque d'improvisation et son suivi d'usage partent avec."""
@@ -291,6 +314,7 @@ class PreparationMixin:
         """Scènes et univers à (re)préparer, du plus ancien au plus récent."""
         self._preparer(actor)
         with self.repository.transaction() as session:
+            prepared_schema(session)
             rows = session.exec(select(PreparationRequest).where(
                 PreparationRequest.requested_revision > PreparationRequest.processed_revision).order_by(
                 PreparationRequest.requested_at, PreparationRequest.universe_id, PreparationRequest.owner_id)).all()
@@ -302,6 +326,7 @@ class PreparationMixin:
         """Tout ce dont l'agent a besoin pour préparer une scène (vue MJ complète) ou le stock de l'univers."""
         self._preparer(actor)
         with self.repository.transaction() as session:
+            prepared_schema(session)
             universe = self.repository._universe(session, universe_id)
             scene = self._owner_entity(session, universe_id, owner_id)
             request = session.get(PreparationRequest, (universe_id, owner_id))
@@ -328,6 +353,7 @@ class PreparationMixin:
         for value in submit.elements:
             bounded({"text": value.text.model_dump() if value.text else None, "data": value.data, "media": value.media})
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self.repository._universe(session, universe_id)
             scene = self._owner_entity(session, universe_id, owner_id)
             allowed = SCENE_KINDS if scene is not None else UNIVERSE_KINDS
@@ -375,6 +401,9 @@ class PreparationMixin:
                 report["retired"].append(ident)
             request = session.get(PreparationRequest, (universe_id, owner_id))
             if request is not None:
+                if submit.request_revision == 0:
+                    request.requested_at = utc_now()  # échec de l'agent : la demande repasse en fin de file
+                    session.add(request)
                 if submit.request_revision > request.processed_revision:
                     request.processed_revision = min(submit.request_revision, request.requested_revision)
                     request.processed_at = utc_now()
@@ -401,6 +430,7 @@ class PreparationMixin:
         if improvised is not None and type(improvised) is not bool:
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
             query = select(PreparedElement).where(PreparedElement.universe_id == universe_id)
             if owner_id is not None:
@@ -421,6 +451,7 @@ class PreparationMixin:
     def get_prepared_element(self, actor, universe_id, element_id_, *, campaign_ref=None):
         self._actor(actor, "read")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
             return view(self._element(session, universe_id, element_id_))
 
@@ -430,6 +461,7 @@ class PreparationMixin:
         patch = PreparedCorrection.model_validate(patch.model_dump())
         bounded({"text": patch.text.model_dump() if patch.text else None, "data": patch.data, "media": patch.media})
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
             row = self._element(session, universe_id, element_id_)
             if row.revision != patch.expected_revision:
@@ -454,6 +486,7 @@ class PreparationMixin:
         """Seule voie de regénération d'un élément corrigé : la demande explicite du créateur (PS-6)."""
         self._actor(actor, "write")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
             row = self._element(session, universe_id, element_id_)
             if row.revision != request.expected_revision or row.improvised_session is not None:
@@ -471,6 +504,7 @@ class PreparationMixin:
         `review` (à revoir : au moins un élément en erreur)."""
         self._actor(actor, "read")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
             entities = {row.id: row for row in session.exec(select(Entity).where(Entity.universe_id == universe_id))}
             if scenario_id is not None and (scenario_id not in entities or entities[scenario_id].type != "scenario"):
@@ -521,6 +555,7 @@ class PreparationMixin:
         value = ImprovisedElementCreate.model_validate(value.model_dump())
         bounded({"text": value.text.model_dump() if value.text else None, "data": value.data, "media": value.media})
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")
             self._owner_entity(session, universe_id, value.owner_id)
             key = "live-" + uuid.uuid4().hex[:12]
@@ -540,6 +575,7 @@ class PreparationMixin:
         self._actor(actor, "write")
         mark = ImprovisationMark.model_validate(mark.model_dump())
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")
             if session.get(Entity, {"id": mark.resource_id, "universe_id": universe_id}) is None:
                 raise DomainError("not_found")
@@ -556,6 +592,7 @@ class PreparationMixin:
         """Le créateur a trié l'improvisation : elle devient un élément ordinaire de l'univers."""
         self._actor(actor, "write")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
             row = session.get(Improvisation, (universe_id, resource_id))
             if row is None:
@@ -565,6 +602,7 @@ class PreparationMixin:
     def list_improvisations(self, actor, universe_id, *, campaign_ref=None, session_ref=None, limit=50, offset=0):
         self._actor(actor, "read")
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
             query = select(Improvisation).where(Improvisation.universe_id == universe_id)
             if session_ref is not None:
@@ -583,6 +621,7 @@ class PreparationMixin:
         self._actor(actor, "write")
         record = UsageRecord.model_validate(record.model_dump())
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")
             scenario = session.get(Entity, {"id": record.scenario_id, "universe_id": universe_id})
             if scenario is None or scenario.type != "scenario":
@@ -608,6 +647,7 @@ class PreparationMixin:
         self._actor(actor, "read")
         self._lang(lang)
         with self.repository.transaction() as session:
+            prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "read")
             scenario = session.get(Entity, {"id": scenario_id, "universe_id": universe_id})
             if scenario is None or scenario.type != "scenario":

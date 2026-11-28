@@ -354,8 +354,11 @@ class ArchiveService:
         except (KeyError, ValueError, ValidationError):
             raise DomainError("validation_error") from None
 
-    def _preparation_records(self, session, universe_id, records, report):
-        """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8)."""
+    def _preparation_records(self, session, universe_id, records, report, expected, dry_run):
+        """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8).
+
+        Remplacer un élément préparé qui diffère exige sa révision, comme pour une entité : une correction du créateur
+        n'est jamais écrasée par une archive plus ancienne sans qu'il l'ait demandé (`required_revisions`)."""
         report["preparation_changes"] = []
         for record in sorted((record for record in records if record["kind"] in PREPARATION_KINDS), key=lambda item: item["path"]):
             value = deepcopy(record["resource"])
@@ -379,6 +382,10 @@ class ArchiveService:
                 session.add(MODELS[record["kind"]](**value))
                 change = "created"
             elif any(canonical(getattr(row, key)) != canonical(child) for key, child in mutable.items()):
+                if record["kind"] == "prepared":
+                    report["required_revisions"][value["id"]] = row.revision
+                    if value["id"] in expected and expected[value["id"]] != row.revision or not dry_run and value["id"] not in expected:
+                        raise DomainError("conflict")
                 for key, child in mutable.items():
                     setattr(row, key, child)
                 if record["kind"] == "prepared":
@@ -527,7 +534,7 @@ class ArchiveService:
                 if any(record["kind"] in PREPARATION_KINDS for record in records):
                     if current_version_in_session(session) < 11:
                         raise DomainError("schema_not_initialized")
-                    self._preparation_records(session, universe_id, records, report)
+                    self._preparation_records(session, universe_id, records, report, expected, dry_run)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
                     previous = row.payload if row is not None else {}

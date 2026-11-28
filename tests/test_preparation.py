@@ -17,7 +17,7 @@ from rpg_codex.domain.models import PreparedElement
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord, element_id)
 from rpg_codex.domain.repository import DomainError, Repository
-from rpg_codex.domain.schemas import EntityPatch
+from rpg_codex.domain.schemas import EntityPatch, UniverseCreate, UniversePatch
 from tests.rules_fixture import RulesFixture
 from tests.test_access import Membership, actors, engine, failure, player, setup, visible  # noqa: F401 - fixtures partagées
 from tests.test_mcp import call, rpc
@@ -287,6 +287,90 @@ def test_prepared_elements_and_improvisations_follow_the_universe_archive(setup,
     # Après import, la scène revient dans la file mais l'agent ne touchera pas l'élément corrigé.
     assert restored.store_prepared_elements(agent, U, "scene/dock", submit(0, *five("v9")))["skipped_corrected"] == [narration]
     target.dispose()
+
+
+def test_act_scenario_and_universe_edits_requeue_the_scenes_that_read_them(setup, actors):
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    for owner_id, item in queue(access, agent).items():
+        access.store_prepared_elements(agent, U, owner_id, submit(item["revision"]))
+    assert queue(access, agent) == {}
+    act = access.get_entity(owner, U, "act/arrival")
+    access.update_entity(owner, U, "act/arrival", EntityPatch(expected_revision=act["revision"], body={"en": "Night falls."}))
+    assert queue(access, agent)["scene/dock"]["reason"] == "dependency"
+    access.store_prepared_elements(agent, U, "scene/dock", submit(queue(access, agent)["scene/dock"]["revision"]))
+    scenario = access.get_entity(owner, U, "scenario/light")
+    access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=scenario["revision"], body={"en": "Darker."}))
+    assert set(queue(access, agent)) == {"scene/dock"}
+    access.store_prepared_elements(agent, U, "scene/dock", submit(queue(access, agent)["scene/dock"]["revision"]))
+    universe = access.get_universe(owner, U)
+    access.update_universe(owner, U, UniversePatch(expected_revision=universe["revision"], description={"en": "Stormy coast"}))
+    assert set(queue(access, agent)) == {U, "scene/dock"}  # le stock et toutes les scènes ; l'agent compare ses empreintes
+
+
+def test_campaign_versions_are_never_prepared_and_unlinking_still_works(setup, actors):
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    for owner_id, item in queue(access, agent).items():
+        access.store_prepared_elements(agent, U, owner_id, submit(item["revision"], *(five() if owner_id == "scene/dock" else ())))
+    access.record_usage(owner, U, UsageRecord(scenario_id="scenario/light", resource_ids=["npc/mara"]), campaign_ref="campaign/b")
+    access.unlink_campaign(owner, U, "campaign/b")
+    access.link_campaign(owner, U, "campaign/b", version_from="base")
+    # usage de la campagne dissociée : supprimé avec le rattachement
+    assert access.scenario_usage(owner, U, "scenario/light", campaign_ref="campaign/b")["used"] == []
+    scene = access.get_entity(owner, U, "scene/dock", campaign_ref="campaign/b")
+    access.update_entity(owner, U, "scene/dock", EntityPatch(expected_revision=scene["revision"], body={"en": "Only here."}),
+                         campaign_ref="campaign/b")
+    assert {item["universe_id"] for item in access.preparation_queue(agent, limit=200)["items"]} <= {U, "universe/island"}  # aucune version
+    assert queue(access, agent) == {}
+    access.unlink_campaign(owner, U, "campaign/b")  # ne bute plus sur des lignes de préparation de la version
+    # une remontée vers la base est préparée comme un enregistrement au Studio
+    access.link_campaign(owner, U, "campaign/b", version_from="base")
+    scene = access.get_entity(owner, U, "scene/dock", campaign_ref="campaign/b")
+    access.update_entity(owner, U, "scene/dock", EntityPatch(expected_revision=scene["revision"], body={"en": "Promoted."}),
+                         campaign_ref="campaign/b")
+    access.promote(owner, U, campaign_ref="campaign/b", resource_ids=["scene/dock"])
+    assert queue(access, agent)["scene/dock"]["reason"] == "saved"
+
+
+def test_import_never_overwrites_a_correction_without_its_revision(setup, actors):
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    access.store_prepared_elements(agent, U, "scene/dock", submit(0, *five()))
+    exported = access.export_archive(owner, U)
+    narration = element_id("scene/dock", "narration", "main")
+    access.correct_prepared_element(owner, U, narration, PreparedCorrection(expected_revision=1, text={"fr": "Ma version."}))
+    report = access.import_archive(owner, U, exported, dry_run=True)
+    assert report["required_revisions"][narration] == 2
+    with pytest.raises(DomainError) as refused:
+        access.import_archive(owner, U, exported, dry_run=False, expected_revisions={
+            key: value for key, value in report["required_revisions"].items() if key != narration})
+    assert refused.value.code == "conflict"
+    assert access.get_prepared_element(owner, U, narration)["text"] == {"fr": "Ma version."}
+    access.import_archive(owner, U, exported, dry_run=False, expected_revisions=report["required_revisions"])
+    assert not access.get_prepared_element(owner, U, narration)["corrected"]  # restauration demandée explicitement
+
+
+def test_schema_10_refuses_preparation_and_migration_11_queues_existing_scenes(tmp_path, actors):
+    engine = make_engine(Settings(development=True, database_url=f"sqlite:///{tmp_path / 'old.db'}"))
+    migrate(engine, target_version=10)
+    access = AccessService(Repository(engine), Membership(), RulesFixture())
+    owner, agent = actors(), preparer(actors)
+    access.create_universe(owner, UniverseCreate(id=U, owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "coast"}))
+    access.link_campaign(owner, U, "campaign/a")
+    world(access, owner)
+    for call_ in (lambda: access.preparation_queue(agent), lambda: access.list_prepared_elements(owner, U),
+                  lambda: access.preparation_progress(owner, U)):
+        with pytest.raises(DomainError) as refused:
+            call_()
+        assert refused.value.code == "schema_not_initialized"
+    assert migrate(engine) == 11
+    access = AccessService(Repository(engine), Membership(), RulesFixture())
+    assert {owner_id: item["reason"] for owner_id, item in queue(access, agent).items()} == {U: "migration", "scene/dock": "migration"}
+    engine.dispose()
 
 
 def test_rest_and_mcp_surfaces(http):

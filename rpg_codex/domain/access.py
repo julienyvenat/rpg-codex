@@ -15,7 +15,7 @@ from .database import current_version
 from .house_rules import HouseRulesMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
@@ -394,7 +394,7 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             updated = self.repository.update_universe(universe_id, patch).model_dump()
-            enqueue(session, universe_id, universe_id)
+            self._prepare_after_universe(session, universe_id)
             return updated
 
     @staticmethod
@@ -701,6 +701,11 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
                     UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
                 if version is not None:
                     self._delete_version(session, version)
+            if current_version_in_session(session) >= 11:
+                # Le suivi d'usage appartient à la campagne ; les marques « improvisé » restent sur les entités de l'univers.
+                for usage in session.exec(select(ScenarioUsage).where(
+                        ScenarioUsage.universe_id == universe_id, ScenarioUsage.campaign_ref == campaign_ref)):
+                    session.delete(usage)
             session.delete(value)
 
     def list_campaigns(self, actor, universe_id, *, limit=50, offset=0, lang="en"):

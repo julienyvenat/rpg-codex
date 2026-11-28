@@ -15,8 +15,9 @@ Quatre tables, créées par `rpg-codex migrate` (le codex ne migre jamais au dé
 | `codex_improvisation` | marque « improvisé en partie » d'une entité : campagne, session, auteur (`human_gm` / `ai_gm`) |
 | `codex_scenario_usage` | éléments de l'univers joués dans un scénario d'une campagne |
 
-Avant la migration 11, le codex fonctionne comme avant : rien n'est mis en file, l'export ignore ces tables
-et un import qui en contient répond `schema_not_initialized`.
+La migration met en file l'existant (chaque univers de base et ses scènes, `reason: migration`) : il est préparé sans
+devoir être réenregistré. Avant la migration 11, le codex fonctionne comme avant : rien n'est mis en file, l'export
+ignore ces tables, et les outils de préparation comme un import qui en contient répondent `schema_not_initialized`.
 
 ## Éléments préparés
 
@@ -35,11 +36,15 @@ et un import qui en contient répond `schema_not_initialized`.
 
 ## Cycle de vie
 
-1. **Mise en file automatique** (PS-1, PS-3) : créer ou modifier une scène la met en file ; modifier un PNJ ou un lieu
-   met en file les scènes qui l'utilisent (`reason: dependency`) ; créer un univers met en file son stock.
+1. **Mise en file automatique** (PS-1, PS-3) : créer ou modifier une scène la met en file ; modifier un PNJ, un lieu,
+   un acte ou un scénario met en file les scènes qui le lisent (`reason: dependency`) ; créer un univers met en file son
+   stock, le modifier met en file son stock et toutes ses scènes. L'agent compare ses empreintes : une demande sans
+   changement réel n'appelle pas le modèle. Une remontée d'une version de campagne vers la base est mise en file comme
+   un enregistrement au Studio.
 2. **Préparation** par l'agent de rpg-gm-agents : `preparation_queue`, puis `preparation_material` (scène, lieu, PNJ
    présents, acte, scénario, éléments existants), puis `store_prepared_elements` avec la `request_revision` lue.
-   Une modification arrivée pendant la préparation laisse la demande en file (`pending: true`).
+   Une modification arrivée pendant la préparation laisse la demande en file (`pending: true`). Un échec de l'agent
+   (`request_revision: 0`) repasse la demande en fin de file.
 3. **Corrigé à la main** (PS-6) : `correct_prepared_element` verrouille l'élément. `store_prepared_elements` ne l'écrit
    ni ne le retire jamais, même si l'agent le renvoie (`skipped_corrected`). L'agent ne doit même pas le regénérer.
 4. **Regénération explicite** : seule `regenerate_prepared_element` (le créateur) déverrouille un élément corrigé et
@@ -49,6 +54,10 @@ et un import qui en contient répond `schema_not_initialized`.
    et le stock de l'univers.
 
 Supprimer une scène supprime ses éléments, sa demande en file, sa marque d'improvisation et son suivi d'usage.
+
+**Versions de campagne** (mémoire de campagne) : une version n'est jamais mise en file ni préparée. Le contenu préparé
+appartient à l'univers de base, que le Studio édite. Dissocier une campagne supprime sa version (avec ses éventuelles
+lignes de préparation) et le suivi d'usage de la campagne ; les marques « improvisé » restent sur les entités.
 
 ## Improvisation (PS-12, PS-13) et suivi d'usage (PS-15)
 
@@ -71,7 +80,9 @@ préparés (jamais des entités).
 ## Export / import (PS-8)
 
 Les éléments préparés (`prepared/…md`) et les marques d'improvisation (`improvisations/…md`) font partie de l'archive.
-À l'import, ils sont créés ou remplacés à l'identique ; le rapport liste `preparation_changes`.
+À l'import, ils sont créés ou remplacés à l'identique ; le rapport liste `preparation_changes`. Remplacer un élément
+préparé qui diffère exige sa révision (`required_revisions` / `expected_revisions`), comme pour une entité : une
+correction du créateur n'est jamais écrasée par une archive plus ancienne sans demande explicite.
 
 ## Interfaces
 
