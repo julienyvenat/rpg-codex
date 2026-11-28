@@ -140,6 +140,18 @@ def test_validation_asks_rules_for_a_dry_run(world):
     assert access.get_house_rule(owner, "universe/grim", "house-rule/doom")["status"] == "proposed"
 
 
+def test_system_parameter_house_rule(world):
+    """Seuil de couverture des zones réglé par univers (CDC Zones d'effet, ZE-7) : cible `parameter/<slug>`, mode `replace`."""
+    access, owner = world
+    access.propose_house_rule(owner, "universe/grim", rule("house-rule/generous-zones", target="parameter/zones-coverage-threshold",
+                                                           recipe={"value": 0.25}))
+    access.decide_house_rule(owner, "universe/grim", "house-rule/generous-zones", decision("validate", 1))
+    [sent] = access.house_rules_context(owner, "universe/grim")["house_rules"]
+    assert sent["target"] == "parameter/zones-coverage-threshold" and sent["mode"] == "replace" and sent["recipe"] == {"value": 0.25}
+    with pytest.raises(ValueError):
+        rule(target="parameter/Zones")
+
+
 def test_rest_and_mcp_agree(http):  # noqa: F811
     """Le MJ propose et valide en REST ; un client MCP lit le même contexte prêt pour rpg-rules."""
     from tests.test_mcp import call

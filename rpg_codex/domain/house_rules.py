@@ -24,7 +24,7 @@ from .models import HouseRule, utc_now
 from .repository import DomainError
 from .schemas import SLUG, Localized, StrictModel
 
-TARGET = r"(?:condition|activity|spell|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*(?:/[a-z0-9]+(?:[_-][a-z0-9]+)*)?"
+TARGET = r"(?:condition|activity|spell|monster|parameter)/[a-z0-9]+(?:[_-][a-z0-9]+)*(?:/[a-z0-9]+(?:[_-][a-z0-9]+)*)?"
 Target = Annotated[str, StringConstraints(pattern=rf"^{TARGET}$", max_length=200)]
 HouseRuleId = Annotated[str, StringConstraints(pattern=rf"^house-rule/{SLUG}$", max_length=200)]
 Mode = Literal["replace", "extend", "add"]
