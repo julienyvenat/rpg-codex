@@ -45,7 +45,7 @@ class Entity(Versioned, table=True):
     __tablename__ = "codex_entity"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue')", name="codex_entity_type_allowed"),
+        CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue','race','calendar')", name="codex_entity_type_allowed"),
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("revision >= 1"),
     )
@@ -143,6 +143,28 @@ class ScenarioPosition(SQLModel, table=True):
     parent_id: str = Field(index=True, max_length=200)
     child_type: str
     position: int
+
+
+class Provenance(SQLModel, table=True):
+    """Provenance of a universe, entity or relation (CDC « Créer un univers par chat », UC-9).
+
+    ``created_*`` never changes after creation; ``updated_*`` describes the latest write. ``origin`` is ``ai`` for a write
+    made through the MCP tools (an AI acting for the member) and ``manual`` for the Studio/REST forms."""
+    __tablename__ = "codex_provenance"
+    __table_args__ = (
+        CheckConstraint("created_origin IN ('ai','manual')", name="codex_provenance_created_origin"),
+        CheckConstraint("updated_origin IN ('ai','manual')", name="codex_provenance_updated_origin"),
+    )
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    created_origin: str
+    created_by: str = Field(max_length=200)
+    created_conversation: str | None = Field(default=None, max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    updated_origin: str
+    updated_by: str = Field(max_length=200)
+    updated_conversation: str | None = Field(default=None, max_length=200)
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
 class HouseRule(Versioned, table=True):

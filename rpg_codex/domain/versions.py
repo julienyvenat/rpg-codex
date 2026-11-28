@@ -22,7 +22,7 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Relation, ReservedId, Revelation,
+from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Provenance, Relation, ReservedId, Revelation,
                      ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, EntityCreate, EntityPatch, RelationCreate, RelationPatch
@@ -147,6 +147,11 @@ class VersionsMixin:
             session.add(ScenarioPosition(**{**row.model_dump(), "universe_id": target}))
         for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
             session.add(Relation(**{**row.model_dump(), "universe_id": target}))
+        if current_version_in_session(session) >= 10:
+            # La version garde la provenance de ce qu'elle copie (UC-9) ; l'univers lui-même change d'id.
+            for row in session.exec(select(Provenance).where(Provenance.universe_id == origin.id)):
+                resource_id = target if row.resource_id == origin.id else row.resource_id
+                session.add(Provenance(**{**row.model_dump(), "universe_id": target, "resource_id": resource_id}))
         session.flush()
         self._copy_index(session, origin.id, target, entities)
         if source is not None:
@@ -204,7 +209,10 @@ class VersionsMixin:
     def _delete_version(session, version):
         """Supprime la version d'une campagne dissociée : contenu, index, révélations et références internes."""
         target = version.universe_id
-        for model in (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent):
+        models = (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent)
+        if current_version_in_session(session) >= 10:
+            models += (Provenance,)
+        for model in models:
             for row in session.exec(select(model).where(model.universe_id == target)):
                 session.delete(row)
         session.flush()

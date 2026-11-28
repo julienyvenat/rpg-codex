@@ -26,7 +26,7 @@ START_TAG = "lieu-de-depart"
 IMPORT_TAG = "import-notes"
 MAX_NOTE_BYTES = 1024 * 1024
 MAX_NOTES = 500
-REVIEW_TYPES = ("location", "npc", "faction", "lore", "scenario", "item", "ability")
+REVIEW_TYPES = ("location", "npc", "faction", "lore", "scenario", "item", "ability", "race", "calendar")
 CHILDREN = {"scenario": ("act",), "act": ("scene",), "scene": ("encounter", "clue")}
 
 # Folder names and front matter values accepted for free Markdown / Obsidian notes.
@@ -343,6 +343,7 @@ class OnboardingService:
                 row.revision += 1
                 self.repository._reserved(session, universe_id, entity_id).deleted = True
                 self.repository._enqueue_index(session, row, deleted=True)
+                self.repository.forget_provenance(session, universe_id, entity_id)
                 session.delete(row)
             session.flush()
         return {"removed": sorted(removed), "updated": sorted(updated)}
@@ -363,4 +364,7 @@ class OnboardingService:
                                  for creature in data["creatures"]]
         if entity_type == "clue" and "target_entity_ids" in data:
             data["target_entity_ids"] = [value for value in data["target_entity_ids"] if value not in removed]
+        for key in ("race_id", "homeland_id"):
+            if data.get(key) in removed:
+                data.pop(key)
         return data

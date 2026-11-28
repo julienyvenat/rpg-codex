@@ -31,6 +31,37 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | reveal | mutation scope codex:reveal, campagne et portée presence/all_fields/field explicites |
 | create_entity | mutation scope codex:write, schéma discriminé complet, visibilité MJ par défaut |
 | update_entity | mutation scope codex:write, patch typé avec expected_revision ; conflit si obsolète |
+| list_house_rules, get_house_rules_context, propose_house_rule, decide_house_rule | règles maison, voir [règles maison](house-rules.md) |
+| get_authoring_schema, create_universe, get_universe, update_universe, list_entities, get_entity, delete_entity, create_relation, update_relation, delete_relation, reorder_children, get_provenance | écriture du codex par l'IA du créateur, voir ci-dessous |
+
+### Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
+
+L'IA d'un membre crée et modifie **tout ce que fait le Studio** : univers, lieux, PNJ, factions,
+races (`race/…`), objets, capacités, lore, calendrier (`calendar/…`), scénarios, actes, scènes,
+rencontres, indices et liens. Les outils appellent les mêmes méthodes d'`AccessService` que REST :
+mêmes droits (créateur, MJ autorisé à modifier), mêmes validations (ids `type/slug` jamais réutilisés,
+liens vers des éléments existants du bon type, positions, visibilité, édition des règles).
+
+- **Un appel, un élément, une transaction.** Un appel refusé ne change rien.
+- **Version par élément.** `update_*`, `delete_*` et `reorder_children` exigent l'`expected_revision`
+  lue juste avant. Une écriture concurrente sur le même élément est refusée (`conflict`,
+  `details[0].issue = "stale_revision"`, `current_revision`). Les écritures d'un univers sont
+  sérialisées par le verrou de l'univers.
+- **Provenance (UC-9).** Chaque écriture enregistre `origin` (`ai` par ces outils, `manual` par le Studio
+  et REST), l'auteur (`sub` du jeton), `conversation_id` (argument facultatif des écritures) et la date,
+  pour la création et la dernière écriture (table `codex_provenance`, migration 10). `get_provenance`
+  la lit en vue complète ; `null` pour un élément antérieur au suivi.
+- **Erreurs exploitables.** Pour ces outils seulement, `validation_error`, `conflict` et `not_found`
+  issus de la validation portent des `details` : `{path, issue, message}` (ex. `data.race_id`,
+  `wrong_reference_type`, « This field must reference a race… »). Ils sont construits à partir du
+  schéma et de nos propres messages : jamais de valeur fournie ni de lore stocké. Les refus d'accès
+  (`unauthorized`, `forbidden`, `not_found` d'un univers inaccessible) restent scellés, `details: []`,
+  comme pour les outils de lecture.
+- `get_authoring_schema` donne les types, le schéma JSON de `data` par type, les natures de liens et
+  les conventions d'écriture, pour n'importe quel LLM capable d'utiliser MCP.
+
+Tests : `tests/test_mcp_authoring.py` (univers complet créé par un client MCP, écritures invalides
+expliquées, deux écritures concurrentes, droits, provenance, migration 10).
 
 Les identifiants sont canoniques : universe/coast, location/port, scenario/light,
 act/arrival, scene/dock et campaign/a. lang=en|fr (défaut en), limit=1..200,
@@ -63,7 +94,8 @@ Outils et entrées/sorties ont un JSON Schema ; champs inconnus refusés. Les
 annotations précisent lecture, idempotence et risque de remplacement des données.
 Les résultats portent structuredContent ainsi qu'un contenu texte JSON équivalent.
 Les erreurs métier/validation portent isError=true et
-`{error:{code,message,details:[]},request_id}`. Noms inconnus et erreurs SDK avant
+`{error:{code,message,details:[]},request_id}` (`details` renseignés pour les outils d'écriture
+du créateur, voir ci-dessus). Noms inconnus et erreurs SDK avant
 l'exécution sont assainis ; aucun argument rejeté, secret ou texte upstream n'est
 retourné. Les erreurs d'enveloppe JSON-RPC restent celles du protocole MCP.
 X-Request-ID UUID HTTP est propagé aux vérifications Hub ; stdio génère un UUID

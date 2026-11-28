@@ -221,7 +221,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -409,6 +409,8 @@ class ArchiveService:
                         fields["data"] = {key: child for key, child in fields["data"].items() if key not in {"location_id", "npc_ids", "issues"}}
                     if value["type"] == "clue":
                         fields["data"] = {**fields["data"], "target_entity_ids": []}
+                    if value["type"] in ("npc", "race"):
+                        fields["data"] = {key: child for key, child in fields["data"].items() if key not in {"race_id", "homeland_id"}}
                     self.access.create_entity(actor, EntityCreate.model_validate(fields), campaign_ref=campaign_ref)
                 for record in entities:
                     value = record["resource"]

@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from rpg_codex.domain.archive import MAX_BYTES
+from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
@@ -71,8 +72,8 @@ def entity_input(value):
     """Convert the discriminated transport shape through domain validators."""
     try:
         return EntityCreate.model_validate(value.model_dump(exclude_unset=True))
-    except ValidationError:
-        raise DomainError('validation_error') from None
+    except ValidationError as error:
+        raise DomainError('validation_error', validation_details(error, prefix='entity')) from None
 
 
 @router.get('/universes', **PAGE)

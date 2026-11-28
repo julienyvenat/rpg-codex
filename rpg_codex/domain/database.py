@@ -11,9 +11,9 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
+from .models import (Entity, IndexJob, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -24,6 +24,7 @@ MIGRATION_TABLES = {
     7: (),
     8: ("codex_house_rule",),
     9: ("codex_universe_version", "codex_version_baseline"),
+    10: ("codex_provenance",),
 }
 
 
@@ -331,6 +332,47 @@ def _scope_ids_per_universe(connection):
         raise ValueError("Invalid references after migration")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 10 (CDC « Créer un univers par chat », lot 0): entity types race/calendar and the provenance table.
+# Runs on the version-7 identity, so SQLite rebuilds the current (universe, id) shape with the frozen type list below.
+# ---------------------------------------------------------------------------------------------------------------------
+V10_ENTITY_TYPES = V6_ENTITY_TYPES + ("race", "calendar")
+
+
+def _expand_entity_types_v10(connection):
+    check = _type_check(V10_ENTITY_TYPES)
+    if connection.dialect.name == "postgresql":
+        constraints = inspect(connection).get_check_constraints("codex_entity")
+        matches = [value for value in constraints if "type" in value["sqltext"] and "location" in value["sqltext"]]
+        if len(matches) != 1:
+            raise ValueError("Unexpected entity type constraint")
+        quote = connection.dialect.identifier_preparer.quote
+        connection.exec_driver_sql("ALTER TABLE codex_entity DROP CONSTRAINT " + quote(matches[0]["name"]))
+        connection.exec_driver_sql("ALTER TABLE codex_entity ADD CONSTRAINT codex_entity_type_allowed CHECK (" + check + ")")
+        return
+    before = _count(connection, "codex_entity")
+    metadata = MetaData()
+    SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
+    entity = Entity.__table__.to_metadata(metadata)
+    for constraint in list(entity.constraints):
+        if isinstance(constraint, CheckConstraint) and constraint.name == "codex_entity_type_allowed":
+            entity.constraints.remove(constraint)
+    entity.append_constraint(CheckConstraint(check, name="codex_entity_type_allowed"))
+    quote = connection.dialect.identifier_preparer.quote
+    children = (Relation.__table__, ScenarioPosition.__table__)
+    for table in children:
+        connection.exec_driver_sql(f"CREATE TEMP TABLE _backup_{table.name} AS SELECT * FROM {table.name}")
+        table.drop(connection)
+    _sqlite_rebuild(connection, entity)
+    for table in children:
+        table.create(connection)
+        columns = ", ".join(quote(value.name) for value in table.columns)
+        connection.exec_driver_sql(f"INSERT INTO {table.name} ({columns}) SELECT {columns} FROM _backup_{table.name}")
+        connection.exec_driver_sql(f"DROP TABLE _backup_{table.name}")
+    if _count(connection, "codex_entity") != before or connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+        raise ValueError("Entity type migration did not preserve the data")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -358,6 +400,9 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _expand_entity_types(connection, V6_ENTITY_TYPES)
             elif version == 7:
                 _scope_ids_per_universe(connection)
+            elif version == 10:
+                _expand_entity_types_v10(connection)
+                Provenance.__table__.create(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
