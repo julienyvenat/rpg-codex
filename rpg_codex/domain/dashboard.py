@@ -199,8 +199,9 @@ def compute(universe, entities, relations, rules):
         for creature in encounter.data.get("creatures", []):
             try:
                 value = challenge(rules, creature["rules_ref"])
-            except DomainError:
-                value, unavailable = None, True
+            except DomainError as error:
+                value = None
+                unavailable = unavailable or error.code == "service_unavailable" 
             if value is None:
                 missing += 1
             else:
@@ -341,4 +342,5 @@ class DashboardMixin:
             universe = self._full(session, actor, universe_id, campaign_ref, "read")
             entities = list(session.exec(select(Entity).where(Entity.universe_id == universe_id)))
             relations = list(session.exec(select(Relation).where(Relation.universe_id == universe_id)))
-            return compute(universe, entities, relations, self.rules)
+        # rpg-rules (facteurs de puissance) est lu hors de la transaction, qui ne reste pas ouverte pendant ces appels.
+        return compute(universe, entities, relations, self.rules)

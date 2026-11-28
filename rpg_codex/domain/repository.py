@@ -361,7 +361,7 @@ class Repository:
                 self._sync_position(session, resource)
                 self._enqueue_index(session, resource)
                 self._journal(session, universe_id, resource, "update", befores[resource.id])
-                self._authored(session, universe_id, resource.id)
+                self._authored(session, universe_id, resource.id, keep_manual=True)
             return [resource for resource, _ in sorted(resources, key=lambda pair: (pair[1].data["position"], pair[0].id))]
 
     def _validate_relation(self, session, value: RelationCreate, exclude_id=None):
@@ -464,8 +464,14 @@ class Repository:
     # _author); every repository write of that transaction (Studio, onboarding, versions, MCP) then records it.
     AUTHOR = "codex_author"
 
-    def _authored(self, session, universe_id, resource_id):
+    def _authored(self, session, universe_id, resource_id, *, keep_manual=False):
+        """`keep_manual` : un réordonnancement par l'IA ne touche que la position ; un élément corrigé à la main le reste
+        (son contenu ne change pas, et l'avant / après doit continuer de le protéger, lot 5)."""
         author = session.info.get(self.AUTHOR)
+        if keep_manual and author is not None and author[1] == "ai" and current_version_in_session(session) >= 10:
+            row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+            if row is None or row.updated_origin == "manual":
+                return
         if author is not None:
             self.record_provenance(session, universe_id, resource_id, *author)
 

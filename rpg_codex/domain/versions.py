@@ -306,12 +306,14 @@ class VersionsMixin:
                 if kind == "entity":
                     self.repository.delete_entity(target_id, resource_id, existing.revision)
                     self._forget_entity(session, target_id, existing)
+                    self._forget_tasks(session, target_id, resource_id)
                 else:
                     self.repository.delete_relation(target_id, resource_id, existing.revision)
             elif existing is None:
                 if kind == "entity":
                     created = self.repository.create_entity(EntityCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
                     self._prepare_after_entity(session, created)  # remontée vers la base : préparée comme au Studio
+                    self._tasks_after_create(session, created)  # et sa liste de tâches (jamais pour une version)
                 else:
                     self.repository.create_relation(RelationCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
             elif not same(content(existing), wanted):

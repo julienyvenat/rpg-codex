@@ -102,8 +102,9 @@ class PendingMixin:
 
     def _guard(self, actor, kind, universe_id, resource_id, campaign_ref, operation, apply, patch=None):
         """Écrit directement, ou met en attente une modification de l'IA sur un élément corrigé à la main (UC-8)."""
-        if (self._origin != "ai" or not self._guarded or campaign_ref is not None
-                or not self._hand_corrected(kind, universe_id, resource_id)):
+        # `universe_id` est déjà routé : une version de campagne n'est jamais retenue (_hand_corrected), la base l'est
+        # toujours, avec ou sans campagne (un co-créateur écrit avec la sienne).
+        if self._origin != "ai" or not self._guarded or not self._hand_corrected(kind, universe_id, resource_id):
             return apply(), None
         with self.repository.transaction() as session:
             current = self.repository._universe(session, universe_id) if kind == "universe" else \
@@ -116,7 +117,7 @@ class PendingMixin:
         except _DryRun as dry:
             after = dry.result
         with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, None, "write")
+            self._context(session, actor, universe_id, campaign_ref, "write")
             current = self.repository._universe(session, universe_id) if kind == "universe" else \
                 self.repository._resource(session, MODELS[kind], universe_id, resource_id)
             if current.revision != before["revision"]:
@@ -237,8 +238,8 @@ class PendingMixin:
         with self.repository.transaction() as session:
             pending_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            if session.get(UniverseVersion, universe_id) is not None:
-                raise DomainError("forbidden")
+            if session.get(UniverseVersion, universe_id) is not None or actor.token_use != "user":
+                raise DomainError("forbidden")  # le créateur ou un co-créateur, jamais un service
             rows = list(session.exec(select(WriteJournal).where(
                 WriteJournal.universe_id == universe_id, WriteJournal.conversation_id == request.conversation_id,
                 WriteJournal.undone_at.is_(None)).order_by(WriteJournal.seq.desc())))

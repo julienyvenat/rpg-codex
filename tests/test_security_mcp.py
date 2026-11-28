@@ -54,7 +54,8 @@ def test_sdk_validation_unknown_tool_and_history_are_sanitized(http):
 
 def test_mcp_current_hub_and_service_delegation_revoked_without_mutation(http):
     client,token,access,membership,owner=http
-    access.create_entity(owner,visible())
+    # Écrit par l'IA : une écriture de l'IA sur un élément corrigé à la main serait mise en attente (univers par chat, lot 5).
+    access.as_author('ai','seed').create_entity(owner,visible())
     args={'universe_id':'universe/coast','entity_id':'location/port','patch':{'expected_revision':1,'body':{'en':'PRIVATE_INPUT_SECRET'}}}
     membership.unavailable=True
     error(call(client,'update_entity',args),'service_unavailable')

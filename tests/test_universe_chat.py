@@ -371,3 +371,40 @@ def test_undo_the_last_writes_of_a_conversation(http, actors):
     assert access.get_entity(owner, U, 'npc/keeper')['data']['race_id'] == 'race/tidefolk'
     with failure('not_found'):
         access.undo_conversation(actors('user/stranger'), U, UndoRequest(conversation_id=CONV))
+
+
+def test_hold_also_applies_with_a_campaign_to_co_creators_and_after_a_reorder(setup, actors):
+    """Revue indépendante : ni un `campaign_ref` (base sans version), ni un co-créateur, ni un réordonnancement ne
+    contournent l'avant / après d'un élément corrigé à la main."""
+    access, membership, owner = setup
+    U = 'universe/coast'
+    ai = access.as_author('ai', 'chat-9')
+    access.create_entity(owner, item(U, 'npc', 'mara', body={'en': 'By hand'}))
+    held = ai.update_entity(owner, U, 'npc/mara', EntityPatch(expected_revision=1, body={'en': 'AI'}), campaign_ref='campaign/a')
+    assert held['pending_change']['status'] == 'pending' and held['body'] == {'en': 'By hand', 'fr': None}
+
+    # Un MJ autorisé à modifier (co-créateur) écrit avec sa campagne : son IA est retenue de même, et il décide.
+    access.grant_gm(owner, U, 'user/co-gm', can_edit=True)
+    co = actors('user/co-gm', campaigns={'campaign/a': 'gm'})
+    proposal = ai.update_entity(co, U, 'npc/mara', EntityPatch(expected_revision=1, body={'en': 'Co AI'}), campaign_ref='campaign/a')
+    assert proposal['pending_change']['status'] == 'pending'
+    decided = access.decide_pending_change(co, U, proposal['pending_change']['id'], PendingDecision(decision='accept'),
+                                           campaign_ref='campaign/a')
+    assert decided['status'] == 'accepted' and access.get_entity(owner, U, 'npc/mara')['body']['text'] == 'Co AI'
+
+    # Un réordonnancement par l'IA ne change que la position : la scène corrigée à la main reste protégée.
+    from tests.test_scenarios import hierarchy
+    from rpg_codex.domain.schemas import ReorderRequest
+    hierarchy(access, owner)
+    access.update_entity(owner, U, 'scene/dock', EntityPatch(expected_revision=1, body={'en': 'Hand scene'}))
+    ai.reorder(owner, U, ReorderRequest(parent_id='act/arrival', child_type='scene',
+                                        items=[{'id': 'scene/dock', 'position': 0, 'expected_revision': 2}]))
+    assert access.get_provenance(owner, U, 'scene/dock')['provenance']['updated']['origin'] == 'manual'
+    after = ai.update_entity(owner, U, 'scene/dock', EntityPatch(expected_revision=3, body={'en': 'AI overwrite'}))
+    assert after['pending_change']['status'] == 'pending' and after['body'] == {'en': 'Hand scene', 'fr': None}
+
+    # Annuler est réservé au créateur et aux co-créateurs (jetons utilisateur), jamais à un service délégué.
+    access.grant_service(owner, U, 'service/gm-agents', 'campaign/a', ['read', 'write'])
+    service = actors('service/gm-agents', scopes=['codex:read', 'codex:write'], campaigns={'campaign/a': 'gm'})
+    with failure('forbidden'):
+        access.undo_conversation(service, U, UndoRequest(conversation_id='chat-9'), campaign_ref='campaign/a')
