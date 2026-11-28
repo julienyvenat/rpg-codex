@@ -49,7 +49,7 @@ def test_schema_migrations_and_restart(tmp_path):
     assert current_version(engine) == 0
     with fails("schema_not_initialized"):
         Repository(engine)
-    assert migrate(engine) == migrate(engine) == 12
+    assert migrate(engine) == migrate(engine) == 13
     assert all(name.startswith("codex_") for name in inspect(engine).get_table_names())
     repo = Repository(engine)
     repo.create_universe(universe("coast"))

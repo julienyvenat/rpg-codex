@@ -100,7 +100,11 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    # Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5)
                                                    'get_universe_dashboard', 'get_universe_tasks', 'launch_universe_tasks',
                                                    'get_task_queue', 'get_task_material', 'report_universe_task',
-                                                   'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes'}
+                                                   'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes',
+                                                   # Cartes et système de règles (même CDC, lots 6 et 8)
+                                                   'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map',
+                                                   'generate_map', 'import_map', 'import_foundry_scene', 'place_locations',
+                                                   'update_map', 'delete_map'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']

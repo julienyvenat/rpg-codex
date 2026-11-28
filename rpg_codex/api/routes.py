@@ -5,18 +5,19 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
-from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
-                                     RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
+from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
+                                     RelationKind, RelationPatch, ReorderRequest, StrictModel, UniverseCreate, UniversePatch)
 from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
@@ -656,3 +657,94 @@ def reorder(slug: Slug, scene_slug: Slug, value: ReorderRequest, who: Actor, ser
 @router.post('/universes/{slug}/reorder', response_model=list[ResourceView], response_model_exclude_unset=True)
 def reorder_any(slug: Slug, value: ReorderRequest, who: Actor, service: Access, campaign_ref: Campaign = None):
     return service.reorder(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+# ---- Cartes d'univers (CDC « Créer un univers par chat », lot 6) et rattachement tardif du système (lot 8) ----
+MAP_BODY_BYTES = 24 * 1024 * 1024
+
+
+async def bounded(request, schema):
+    """Corps JSON borné (image en base64 comprise), validé avec le schéma du domaine."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAP_BODY_BYTES:
+            raise DomainError('map_too_large')
+    try:
+        return schema.model_validate_json(bytes(content))
+    except ValidationError:
+        raise DomainError('validation_error') from None
+
+
+def map_id(map_slug):
+    return 'map/' + map_slug
+
+
+class AttachRules(StrictModel):
+    edition_id: EditionId
+    expected_revision: int = Field(ge=1)
+
+
+@router.get('/rule-editions')
+def rule_editions(who: Actor, service: Access, lang: Lang = 'fr') -> dict:
+    """Éditions de règles disponibles, dont « texte seul » pour un système absent de la plateforme (UC-22, UC-23)."""
+    return service.rule_editions(who, lang=lang)
+
+
+@router.post('/universes/{slug}/attach-rules')
+def attach_rules(slug: Slug, value: AttachRules, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Rattache un système de règles ajouté depuis à un univers en texte seul (UC-24)."""
+    return service.attach_rules_system(who, uid(slug), value.edition_id, value.expected_revision, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/maps')
+def list_maps(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
+              limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_maps(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/maps/import', status_code=201)
+async def import_map(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = await bounded(request, MapImport)
+    return await run_in_threadpool(service.import_map, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/maps/foundry', status_code=201)
+async def import_foundry(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = await bounded(request, FoundryImport)
+    return await run_in_threadpool(service.import_foundry_scene, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/maps/generate', status_code=201)
+def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.get('/universes/{slug}/maps/{map_slug}')
+def get_map(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    return service.get_map(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.get('/universes/{slug}/maps/{map_slug}/image', response_class=Response)
+def map_image(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None):
+    content, mime, digest = service.map_image(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref)
+    return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store', 'ETag': '"' + digest + '"',
+                                                      'X-Content-Type-Options': 'nosniff', 'Vary': 'Authorization, Cookie'})
+
+
+@router.patch('/universes/{slug}/maps/{map_slug}')
+def update_map(slug: Slug, map_slug: Slug, value: MapPatch, who: Actor, service: Access, campaign_ref: Campaign = None,
+               lang: Lang = 'en') -> dict:
+    return service.update_map(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/maps/{map_slug}/places')
+def set_map_places(slug: Slug, map_slug: Slug, value: PlacesUpdate, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   lang: Lang = 'en') -> dict:
+    return service.set_map_places(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)
+def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
+    service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)

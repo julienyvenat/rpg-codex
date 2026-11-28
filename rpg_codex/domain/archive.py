@@ -276,6 +276,8 @@ class ArchiveService:
         seen = set()
         for record in records:
             kind, resource = record["kind"], record["resource"]
+            if kind == "universe":
+                resource.setdefault("rules_system", None)  # archives written before migration 11
             if set(resource) != set(MODELS[kind].model_fields):
                 raise DomainError("validation_error")
             if kind != "universe" and resource["universe_id"] != universe_id:
@@ -467,7 +469,8 @@ class ArchiveService:
                 if changed[universe_id][2]:
                     desired = universe_record["resource"]
                     self.access.update_universe(actor, universe_id, UniversePatch(expected_revision=current_universe.revision,
-                        name=desired["name"], description=desired["description"], edition_id=desired["edition_id"]), campaign_ref=campaign_ref)
+                        name=desired["name"], description=desired["description"], edition_id=desired["edition_id"],
+                        rules_system=desired["rules_system"]), campaign_ref=campaign_ref)
                 self._restore_metadata(session, current_universe, universe_record["resource"], fresh_universe)
                 entities = [record for record in records if record["kind"] == "entity"]
                 priority = {"location": 0, "npc": 0, "faction": 0, "item": 0, "ability": 0, "lore": 0, "scenario": 0,

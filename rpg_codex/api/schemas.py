@@ -24,6 +24,7 @@ class ResourceView(BaseModel):
     universe_id: str | None = None
     owner_sub: str | None = None
     edition_id: str | None = None
+    rules_system: str | None = None
     name: Localized | LocalizedText | None = None
     body: Localized | LocalizedText | None = None
     description: Localized | LocalizedText | None = None

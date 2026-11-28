@@ -18,8 +18,10 @@ from rpg_kit.secrets import PrivateFileError, read_private_file
 SERVICE = "codex"
 AUDIENCE = "rpg-hub"
 SCOPES = ["hub:membership"]
-# Jetons acceptés : appartenance et lecture au hub ; lecture et remplacement des médias préparés du Studio (rpg-media).
-ALLOWED = {("rpg-hub", ("hub:membership",)), ("rpg-hub", ("hub:read",)), ("rpg-media", ("media:read", "media:prepare"))}
+# Jetons acceptés : appartenance et lecture au hub ; lecture et remplacement des médias préparés du Studio, génération et
+# lecture des cartes d'univers déléguées (rpg-media).
+ALLOWED = {("rpg-hub", ("hub:membership",)), ("rpg-hub", ("hub:read",)), ("rpg-media", ("media:read", "media:prepare")),
+           ("rpg-media", ("media:generate", "media:read"))}
 PATH = "/api/v1/auth/service-token"
 MARGIN = 30.0
 FAILURE_BACKOFF = 5.0

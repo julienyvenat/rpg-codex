@@ -78,10 +78,11 @@ class RulesProvider:
         for row in rows:
             if (not isinstance(row,dict) or not isinstance(row.get('id'),str) or len(row['id'])>128
                     or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*',row['id'])): raise DomainError('service_unavailable')
-            name=row.get('name')
+            # rpg-rules names an edition by its title (localized with ?lang=); `name` is kept for older fixtures.
+            name=row.get('name', row.get('title'))
             if isinstance(name,dict): name=next((name[k] for k in ('text',lang,'en','fr') if isinstance(name.get(k),str) and name[k]),row['id'])
             if not isinstance(name,str): name=row['id']
-            items.append({'id':row['id'],'name':name[:200]})
+            items.append({'id':row['id'],'name':name[:200],'text_only':row.get('text_only') is True})
         return {'items':items}
 
     def options(self, edition_id, type, *, q='', lang='en'):

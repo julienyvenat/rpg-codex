@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion,
-                     UniverseTask, utc_now)
+from .models import (Entity, IndexJob, MapPlace, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition,
+                     SchemaVersion, UniverseMap, UniverseTask, utc_now)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -28,6 +28,7 @@ MIGRATION_TABLES = {
     10: ("codex_provenance",),
     11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
     12: ("codex_pending_change", "codex_write_journal", "codex_universe_task"),
+    13: ("codex_map", "codex_map_place"),
 }
 
 
@@ -376,6 +377,18 @@ def _expand_entity_types_v10(connection):
         raise ValueError("Entity type migration did not preserve the data")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 13 (CDC « Créer un univers par chat », lots 6 et 8) : cartes et lieux placés, système de règles nommé d'un
+# univers en texte seul. La colonne est ajoutée (nullable) ; une base créée d'un coup la porte déjà depuis la version 1,
+# dont la table univers suit le modèle courant.
+# ---------------------------------------------------------------------------------------------------------------------
+def _maps_and_rules_system_v13(connection):
+    if "rules_system" not in {value["name"] for value in inspect(connection).get_columns("codex_universe")}:
+        connection.exec_driver_sql("ALTER TABLE codex_universe ADD COLUMN rules_system VARCHAR(100)")
+    UniverseMap.__table__.create(connection)
+    MapPlace.__table__.create(connection)
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -406,6 +419,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
             elif version == 10:
                 _expand_entity_types_v10(connection)
                 Provenance.__table__.create(connection)
+            elif version == 13:
+                _maps_and_rules_system_v13(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

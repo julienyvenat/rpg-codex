@@ -13,6 +13,7 @@ from rpg_codex.core.membership import UnavailableMembership
 from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
+from .maps import MapsMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
@@ -20,17 +21,20 @@ from .pending import PendingMixin
 from .tasks import TasksMixin
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
-from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
+from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
+                      SLUG, UniverseCreate, UniversePatch)
 
 
-class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin):
-    def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin):
+    def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
         self.rules = rules or UnavailableRules()
         self.embeddings = embeddings
+        from rpg_codex.core.media import UnavailableMedia
+        self.media = media or UnavailableMedia()
 
     # Lecture « comme un joueur » : portée par l'instance de service (jamais d'état global ni partagé entre appels).
     _read_as_player = False
@@ -329,7 +333,7 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
             if bilingual and mode != 'full':
                 raise DomainError('forbidden')
             values = resource.model_dump() if mode == "full" else {
-                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id}
+                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id, "rules_system": resource.rules_system}
             return {**(values if bilingual else self._localize(values, lang)), "lang": lang}
 
     @routed
@@ -387,7 +391,7 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
                         continue
                     raise
                 fields = universe.model_dump() if mode == "full" else {
-                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id}
+                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id, "rules_system": universe.rules_system}
                 values.append({**self._localize(fields, lang), "lang": lang})
         return self._page(values, limit, offset, lang)
 
@@ -408,6 +412,37 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
                 return updated
         return self._with_pending(*self._guard(actor, "universe", universe_id, universe_id, campaign_ref, "update", apply,
                                                patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
+
+    def rule_editions(self, actor, *, lang="en"):
+        """Éditions de règles proposées à la création d'un univers ; `text_only` marque l'édition « texte seul » (UC-22)."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        return {"items": [{**value, "text_only": value.get("text_only") is True or value["id"] == TEXT_ONLY_EDITION}
+                          for value in self.rules.editions(lang)["items"]], "text_only_edition": TEXT_ONLY_EDITION, "lang": lang}
+
+    @routed
+    def attach_rules_system(self, actor, universe_id, edition_id, expected_revision, *, campaign_ref=None):
+        """Rattache un système ajouté depuis à un univers en texte seul (UC-24) ; rend les PNJ et rencontres à relier."""
+        self._actor(actor, "write")
+        if not isinstance(edition_id, str) or edition_id == TEXT_ONLY_EDITION:
+            raise DomainError("validation_error", [detail("edition_id", "text_only_target", "Choose an edition with "
+                "rules (see list_rule_editions); text-only is the edition being left.")])
+        with self.repository.transaction() as session:
+            universe, _ = self._context(session, actor, universe_id, campaign_ref, "write")
+            if universe.edition_id != TEXT_ONLY_EDITION:
+                raise DomainError("conflict", [detail("edition_id", "not_text_only", "This universe already uses a rules "
+                    "edition; late attachment only applies to a text-only universe.")])
+            known = {value["id"]: value for value in self.rules.editions("en")["items"]}  # rules unreachable: service_unavailable
+            if edition_id not in known or known[edition_id].get("text_only"):
+                raise DomainError("validation_error", [detail("edition_id", "unknown_edition", "This edition is not "
+                    "available in rpg-rules; pick one returned by list_rule_editions.")])
+            declared = universe.rules_system
+            updated = self.repository.update_universe(universe_id, UniversePatch(expected_revision=expected_revision,
+                                                                                  edition_id=edition_id))
+            to_link = [{"id": row.id, "type": row.type, "name": row.name} for row in session.exec(
+                select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(("npc", "item"))).order_by(Entity.id))
+                if not (row.data.get("stat_block") or row.data.get("rules_ref"))]
+            return {"universe": updated.model_dump(), "previous_rules_system": declared, "to_link": to_link}
 
     @staticmethod
     def _rules_bindings(entity_type, data):

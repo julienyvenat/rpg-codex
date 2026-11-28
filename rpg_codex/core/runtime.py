@@ -7,7 +7,9 @@ from rpg_codex.domain.database import make_engine
 from rpg_kit.secrets import read_token_file
 
 from .membership import HubMembership
+from .media import MediaMaps, UnavailableMedia
 from .rules import RulesProvider, UnavailableRules
+from .service_token import ServiceTokenProvider
 from .embeddings import from_settings
 
 
@@ -20,6 +22,12 @@ class DomainRuntime:
         self.membership = membership or HubMembership(hub_origin, lambda: read_token_file(settings.membership_token_file),
             secret_file=settings.hub_secret_file, development=settings.development, transport=membership_transport)
         self.rules = RulesProvider(settings.rules_origin, development=settings.development) if settings.rules_origin else UnavailableRules()
+        # Cartes générées (lot 6) : jeton de service codex -> rpg-media, obtenu du hub avec le secret machine du codex.
+        self.media = UnavailableMedia()
+        if settings.media_origin and settings.hub_secret_file and hub_origin:
+            token = ServiceTokenProvider(hub_origin.rstrip("/"), settings.hub_secret_file,
+                                         scopes=["media:generate", "media:read"], audience="rpg-media")
+            self.media = MediaMaps(settings.media_origin, token, development=settings.development)
         self.embeddings = from_settings(settings)
         self.lock = Lock()
 
@@ -29,7 +37,8 @@ class DomainRuntime:
                 if self.engine is None:
                     raise DomainError('service_unavailable')
                 try:
-                    self.instance = AccessService(Repository(self.engine), self.membership, self.rules, self.embeddings)
+                    self.instance = AccessService(Repository(self.engine), self.membership, self.rules, self.embeddings,
+                                                  media=self.media)
                 except Exception:
                     raise DomainError('service_unavailable') from None
             return self.instance
