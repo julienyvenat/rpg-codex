@@ -9,7 +9,8 @@ LocalId = Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_leng
 UserSub = Annotated[str, StringConstraints(pattern=rf"^user/{SLUG}$", max_length=200)]
 EditionId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[_.-][a-z0-9]+)*$", max_length=100)]
 Visibility = Literal["gm", "players"]
-EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue"]
+EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue",
+                     "race", "calendar"]
 RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_with", "opposed_to", "related_to"]
 
 
@@ -93,6 +94,7 @@ class ItemReference(StrictModel):
 class NPCData(StrictModel):
     role: Localized | None = None
     appearance: Localized | None = None
+    race_id: LocalId | None = None
     stat_block: NPCStatBlock | None = None
 
 
@@ -209,10 +211,70 @@ class ClueData(StrictModel):
         return self
 
 
+class RaceData(StrictModel):
+    """Peuple jouable ou non d'un univers ; descriptif, sans moteur de règles."""
+    appearance: Localized | None = None
+    traits: list[Localized] = Field(default_factory=list, max_length=50)
+    lifespan: Localized | None = None
+    languages: list[Localized] = Field(default_factory=list, max_length=50)
+    homeland_id: LocalId | None = None
+
+
+CalendarSlug = Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+
+
+class CalendarMonth(StrictModel):
+    id: CalendarSlug
+    name: Localized
+    days: int = Field(ge=1, le=1000)
+
+
+class CalendarDate(StrictModel):
+    year: int = Field(ge=-1000000, le=1000000)
+    month_id: CalendarSlug | None = None
+    day: int | None = Field(default=None, ge=1, le=1000)
+
+
+class CalendarEvent(StrictModel):
+    id: CalendarSlug
+    name: Localized
+    date: CalendarDate
+    description: Localized | None = None
+    recurring: bool = False
+
+
+class CalendarData(StrictModel):
+    """Calendrier d'un univers : mois, jours de la semaine, ère, date courante et événements datés."""
+    era: Localized | None = None
+    months: list[CalendarMonth] = Field(default_factory=list, max_length=100)
+    weekdays: list[Localized] = Field(default_factory=list, max_length=50)
+    current_date: CalendarDate | None = None
+    events: list[CalendarEvent] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def coherent_dates(self):
+        months = {month.id: month.days for month in self.months}
+        if len(months) != len(self.months):
+            raise ValueError("Duplicate month id")
+        if len({event.id for event in self.events}) != len(self.events):
+            raise ValueError("Duplicate event id")
+        for date in [self.current_date] + [event.date for event in self.events]:
+            if date is None:
+                continue
+            if date.day is not None and date.month_id is None:
+                raise ValueError("A day requires its month_id")
+            if date.month_id is not None and date.month_id not in months:
+                raise ValueError("Unknown month_id: declare the month in months first")
+            if date.day is not None and date.day > months[date.month_id]:
+                raise ValueError("Day exceeds the number of days of its month")
+        return self
+
+
 DATA_SCHEMAS = {
     "location": LocationData, "npc": NPCData, "faction": FactionData,
     "item": ItemData, "ability": AbilityData, "lore": LoreData, "scenario": ScenarioData, "act": ActData,
     "scene": SceneData, "encounter": EncounterData, "clue": ClueData,
+    "race": RaceData, "calendar": CalendarData,
 }
 
 
@@ -277,15 +339,17 @@ class EntityCreate(StrictModel):
 
     @model_validator(mode="after")
     def validate_entity(self):
-        if not self.id.startswith(self.type + "/") or not self.universe_id.startswith("universe/"):
-            raise ValueError("Id type mismatch")
+        if not self.id.startswith(self.type + "/"):
+            raise ValueError(f"Id type mismatch: the id of a {self.type} must start with '{self.type}/'")
+        if not self.universe_id.startswith("universe/"):
+            raise ValueError("Id type mismatch: universe_id must start with 'universe/'")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
         self.data = clean_data(validated.model_dump())
         allowed = {"name", "body", "tags", "sources", "data"}
         allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:
             if path not in allowed:
-                raise ValueError("Unknown visibility field")
+                raise ValueError("Unknown visibility field: use name, body, tags, sources, data or a data.<field> path of this type")
         if any(not tag or len(tag) > 100 for tag in self.tags):
             raise ValueError("Invalid tag")
         if len(set(self.tags)) != len(self.tags):

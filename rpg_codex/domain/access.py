@@ -21,7 +21,7 @@ from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, Re
 
 class AccessService(HouseRulesMixin, VersionsMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -167,7 +167,7 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 return target is not None and self._revealed(
                     session, resource.universe_id, campaign_ref, target) is not None
 
-            single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id"}
+            single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id", "race_id", "homeland_id"}
             multiple_refs = {"npc_ids", "target_entity_ids"}
 
             def project(value, path):

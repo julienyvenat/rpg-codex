@@ -11,7 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
-from .models import Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Universe, utc_now
+from .models import (Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Provenance,
+                     Universe, utc_now)
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
 
 
@@ -24,14 +25,21 @@ def current_version_in_session(session):
 
 
 class DomainError(Exception):
-    def __init__(self, code: str):
+    """Business error. ``details`` are safe, caller-actionable hints (field path, issue, message) for the MCP write tools:
+    they never contain stored lore nor a value supplied by the caller."""
+    def __init__(self, code: str, details=None):
         self.code = code
+        self.details = list(details or [])
         super().__init__(code)
+
+
+def detail(path, issue, message, **extra):
+    return {"path": path, "issue": issue, "message": message, **extra}
 
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -66,7 +74,8 @@ class Repository:
         if current_version_in_session(session) < 7:
             raise DomainError("schema_not_initialized")  # per-universe identity needs migration 7
         if session.get(ReservedId, {"id": resource_id, "universe_id": universe_id}) is not None:
-            raise DomainError("conflict")
+            raise DomainError("conflict", [detail("id", "id_taken", "This id is already used (or was used by a deleted "
+                "element) in this universe; ids are never reused. Choose another id.")])
         session.add(ReservedId(id=resource_id, universe_id=universe_id))
         session.flush()
 
@@ -79,7 +88,10 @@ class Repository:
         if type(expected) is not int or expected < 1:
             raise DomainError("validation_error")
         if resource.revision != expected:
-            raise DomainError("conflict")
+            raise DomainError("conflict", [detail("expected_revision", "stale_revision",
+                f"The element changed since you read it (current revision {resource.revision}). Read it again, "
+                "merge your change into the current version, then retry with that revision.",
+                current_revision=resource.revision)])
         resource.revision += 1
         resource.updated_at = utc_now()
 
@@ -187,6 +199,10 @@ class Repository:
             references.extend(creature["npc_id"] for creature in data["creatures"] if creature.get("npc_id"))
         if entity_type == "clue":
             references.extend(data.get("target_entity_ids", []))
+        if entity_type == "npc" and data.get("race_id"):
+            references.append(data["race_id"])
+        if entity_type == "race" and data.get("homeland_id"):
+            references.append(data["homeland_id"])
         return references
 
     def _validate_entity(self, session, value, exclude_id=None, *, check_position=True):
@@ -194,48 +210,63 @@ class Repository:
             raise DomainError("schema_not_initialized")
         if value.type == "ability" and current_version_in_session(session) < 6:
             raise DomainError("schema_not_initialized")
+        if value.type in ("race", "calendar") and current_version_in_session(session) < 9:
+            raise DomainError("schema_not_initialized")
 
-        def reference(resource_id, expected_type=None):
+        def reference(resource_id, expected_type=None, path="data"):
             if resource_id == value.id:
                 actual_type = value.type
             else:
-                actual_type = self._resource(session, Entity, value.universe_id, resource_id).type
+                target = session.get(Entity, {"id": resource_id, "universe_id": value.universe_id})
+                if target is None:
+                    raise DomainError("not_found", [detail(path, "unknown_reference", "The referenced element does not "
+                        "exist in this universe. Create it first, or fix the id.")])
+                actual_type = target.type
             if expected_type is not None and actual_type != expected_type:
-                raise DomainError("validation_error")
+                raise DomainError("validation_error", [detail(path, "wrong_reference_type",
+                    f"This field must reference a {expected_type} (an id starting with '{expected_type}/').")])
 
         if value.type in PARENTS:
             if current_version_in_session(session) < 3:
                 raise DomainError("schema_not_initialized")
             parent_field, parent_type = PARENTS[value.type]
-            reference(value.data[parent_field], parent_type)
+            reference(value.data[parent_field], parent_type, "data." + parent_field)
             if check_position:
                 existing = session.exec(select(ScenarioPosition).where(
                     ScenarioPosition.universe_id == value.universe_id, ScenarioPosition.parent_id == value.data[parent_field],
                     ScenarioPosition.child_type == value.type, ScenarioPosition.position == value.data["position"])).first()
                 if existing is not None and existing.entity_id != exclude_id:
-                    raise DomainError("conflict")
+                    raise DomainError("conflict", [detail("data.position", "position_taken", "Another "
+                        f"{value.type} already uses this position under the same parent. Use the next free position, "
+                        "or reorder the children.")])
         if value.type in ("npc", "item"):
-            reference = value.data.get("rules_ref") if value.type == "item" else value.data.get("stat_block", {}).get("base")
-            if reference is not None and reference["edition_id"] != self._universe(session, value.universe_id).edition_id:
-                raise DomainError("validation_error")
+            rules_ref = value.data.get("rules_ref") if value.type == "item" else value.data.get("stat_block", {}).get("base")
+            if rules_ref is not None and rules_ref["edition_id"] != self._universe(session, value.universe_id).edition_id:
+                raise DomainError("validation_error", [detail("data.rules_ref" if value.type == "item" else "data.stat_block.base",
+                    "edition_mismatch", "The rules reference must use the edition_id of the universe.")])
+        if value.type == "npc" and value.data.get("race_id"):
+            reference(value.data["race_id"], "race", "data.race_id")
+        if value.type == "race" and value.data.get("homeland_id"):
+            reference(value.data["homeland_id"], "location", "data.homeland_id")
         if value.type == "scene":
             if value.data.get("location_id"):
-                reference(value.data["location_id"], "location")
-            for resource_id in value.data.get("npc_ids", []):
-                reference(resource_id, "npc")
-            for issue in value.data.get("issues", []):
+                reference(value.data["location_id"], "location", "data.location_id")
+            for index, resource_id in enumerate(value.data.get("npc_ids", [])):
+                reference(resource_id, "npc", f"data.npc_ids.{index}")
+            for index, issue in enumerate(value.data.get("issues", [])):
                 if issue.get("next_scene_id"):
-                    reference(issue["next_scene_id"], "scene")
+                    reference(issue["next_scene_id"], "scene", f"data.issues.{index}.next_scene_id")
         if value.type == "encounter":
             edition_id = self._universe(session, value.universe_id).edition_id
-            for creature in value.data["creatures"]:
+            for index, creature in enumerate(value.data["creatures"]):
                 if creature["rules_ref"]["edition_id"] != edition_id:
-                    raise DomainError("validation_error")
+                    raise DomainError("validation_error", [detail(f"data.creatures.{index}.rules_ref", "edition_mismatch",
+                        "The rules reference must use the edition_id of the universe.")])
                 if creature.get("npc_id"):
-                    reference(creature["npc_id"], "npc")
+                    reference(creature["npc_id"], "npc", f"data.creatures.{index}.npc_id")
         if value.type == "clue":
-            for resource_id in value.data.get("target_entity_ids", []):
-                reference(resource_id)
+            for index, resource_id in enumerate(value.data.get("target_entity_ids", [])):
+                reference(resource_id, None, f"data.target_entity_ids.{index}")
 
     @staticmethod
     def _sync_position(session, resource):
@@ -354,7 +385,8 @@ class Repository:
                 raise DomainError("conflict")
             for candidate in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.id != entity_id)):
                 if entity_id in self._entity_references(candidate.type, candidate.data):
-                    raise DomainError("conflict")
+                    raise DomainError("conflict", [detail("entity_id", "still_referenced", f"{candidate.id} still "
+                        "references this element. Update or delete that element first.")])
             slot = session.get(ScenarioPosition, {"entity_id": entity_id, "universe_id": universe_id}) if current_version_in_session(session) >= 3 else None
             if slot is not None:
                 session.delete(slot)
@@ -362,6 +394,7 @@ class Repository:
             self._revision(resource, expected_revision)
             self._reserved(session, universe_id, entity_id).deleted = True
             self._enqueue_index(session, resource, deleted=True)
+            self.forget_provenance(session, universe_id, entity_id)
             session.delete(resource)
 
     def delete_relation(self, universe_id: str, relation_id: str, expected_revision: int):
@@ -370,7 +403,44 @@ class Repository:
             resource = self._resource(session, Relation, universe_id, relation_id)
             self._revision(resource, expected_revision)
             self._reserved(session, universe_id, relation_id).deleted = True
+            self.forget_provenance(session, universe_id, relation_id)
             session.delete(resource)
+
+    # Provenance (UC-9) is written in the transaction of the write it describes, so it can never diverge from it.
+    @staticmethod
+    def record_provenance(session, universe_id, resource_id, actor_sub, origin="manual", conversation_id=None):
+        if origin not in ("ai", "manual") or current_version_in_session(session) < 9:
+            return None
+        now = utc_now()
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is None:
+            row = Provenance(universe_id=universe_id, resource_id=resource_id, created_origin=origin, created_by=actor_sub,
+                             created_conversation=conversation_id, created_at=now, updated_origin=origin,
+                             updated_by=actor_sub, updated_conversation=conversation_id, updated_at=now)
+        else:
+            row.updated_origin, row.updated_by, row.updated_conversation, row.updated_at = origin, actor_sub, conversation_id, now
+        session.add(row)
+        session.flush()
+        return row
+
+    @staticmethod
+    def forget_provenance(session, universe_id, resource_id):
+        if current_version_in_session(session) < 9:
+            return
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is not None:
+            session.delete(row)
+
+    @staticmethod
+    def provenance(session, universe_id, resource_id):
+        if current_version_in_session(session) < 9:
+            return None
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is None:
+            return None
+        return {stage: {"origin": getattr(row, stage + "_origin"), "by": getattr(row, stage + "_by"),
+                        "conversation_id": getattr(row, stage + "_conversation"), "at": getattr(row, stage + "_at")}
+                for stage in ("created", "updated")}
 
     def raw_get_universe(self, universe_id: str):
         with Session(self.engine) as session:
