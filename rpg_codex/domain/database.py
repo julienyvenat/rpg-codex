@@ -13,7 +13,7 @@ from sqlmodel.sql.sqltypes import AutoString
 from rpg_codex.config import Settings
 from .models import (Entity, IndexJob, Provenance, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -25,6 +25,7 @@ MIGRATION_TABLES = {
     8: ("codex_house_rule",),
     9: ("codex_universe_version", "codex_version_baseline"),
     10: ("codex_provenance",),
+    11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
 }
 
 

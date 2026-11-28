@@ -10,6 +10,8 @@ from pydantic import ValidationError
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
+                                         PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
                                      RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
@@ -114,8 +116,9 @@ def patch_universe(slug: Slug, value: UniversePatch, who: Actor, service: Access
 
 @router.get('/universes/{slug}/entities', **PAGE)
 def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
-             types: Types = None, tags: Tags = None, limit: Limit = 50, offset: Offset = 0):
-    return service.list_entities(who, uid(slug), campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset)
+             types: Types = None, tags: Tags = None, limit: Limit = 50, offset: Offset = 0, improvised: bool | None = None):
+    return service.list_entities(who, uid(slug), campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset,
+                                 improvised=improvised)
 
 
 @router.post('/universes/{slug}/entities', status_code=201, **VIEW)
@@ -290,6 +293,95 @@ def update_house_rule(slug: Slug, rule_slug: Slug, patch: HouseRulePatch, who: A
 def decide_house_rule(slug: Slug, rule_slug: Slug, decision: HouseRuleDecision, who: Actor, service: Access) -> dict:
     """Valider, refuser ou retirer : le MJ de l'univers (propriétaire) seul."""
     return service.decide_house_rule(who, uid(slug), 'house-rule/' + rule_slug, decision)
+
+
+# ---------- Préparation du scénario en amont (lot 0) : voir docs/preparation.md ----------
+Owner = Annotated[LocalId, Query()]
+ElementKindQuery = Literal['narration', 'image', 'music', 'npc_line', 'waiting_text']
+
+
+@router.get('/preparation/queue')
+def preparation_queue(who: Actor, service: Access, limit: Limit = 20, offset: Offset = 0) -> dict:
+    """File des scènes et univers à préparer ; agent de préparation seulement (service, scope codex:prepare)."""
+    return service.preparation_queue(who, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/preparation/material')
+def preparation_material(slug: Slug, owner_id: Owner, who: Actor, service: Access) -> dict:
+    return service.preparation_material(who, uid(slug), owner_id)
+
+
+@router.post('/universes/{slug}/preparation/elements')
+def store_prepared_elements(slug: Slug, owner_id: Owner, submit: PreparationSubmit, who: Actor, service: Access) -> dict:
+    return service.store_prepared_elements(who, uid(slug), owner_id, submit)
+
+
+@router.get('/universes/{slug}/preparation/progress')
+def preparation_progress(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                         scenario_id: Annotated[LocalId | None, Query()] = None) -> dict:
+    return service.preparation_progress(who, uid(slug), scenario_id=scenario_id, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/prepared')
+def prepared_elements(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                      owner_id: Annotated[LocalId | None, Query()] = None, kind: ElementKindQuery | None = None,
+                      status: Literal['in_progress', 'ready', 'error', 'corrected'] | None = None,
+                      improvised: bool | None = None, limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_prepared_elements(who, uid(slug), campaign_ref=campaign_ref, owner_id=owner_id, kind=kind, status=status,
+                                          improvised=improvised, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/prepared', status_code=201)
+def add_improvised_element(slug: Slug, value: ImprovisedElementCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Élément inventé en partie (MJ humain ou IA), réintégré dans l'univers et marqué « improvisé »."""
+    return service.add_improvised_element(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/prepared/{element_slug}')
+def prepared_element(slug: Slug, element_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.get_prepared_element(who, uid(slug), 'prepared/' + element_slug, campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/prepared/{element_slug}')
+def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorrection, who: Actor, service: Access,
+                             campaign_ref: Campaign = None) -> dict:
+    """Correction à la main : l'élément ne sera plus jamais regénéré automatiquement."""
+    return service.correct_prepared_element(who, uid(slug), 'prepared/' + element_slug, patch, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/prepared/{element_slug}/regenerate')
+def regenerate_prepared_element(slug: Slug, element_slug: Slug, request: PreparedRegenerate, who: Actor, service: Access,
+                                campaign_ref: Campaign = None) -> dict:
+    return service.regenerate_prepared_element(who, uid(slug), 'prepared/' + element_slug, request, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/improvisations')
+def improvisations(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   session_ref: Annotated[str | None, Query(max_length=200)] = None, limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_improvisations(who, uid(slug), campaign_ref=campaign_ref, session_ref=session_ref, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/improvisations', status_code=201)
+def mark_improvised(slug: Slug, mark: ImprovisationMark, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.mark_improvised(who, uid(slug), mark, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/improvisations/{entity_type}/{entity_slug}', status_code=204)
+def unmark_improvised(slug: Slug, entity_type: EntityType, entity_slug: Slug, who: Actor, service: Access,
+                      campaign_ref: Campaign = None):
+    service.unmark_improvised(who, uid(slug), entity_type + '/' + entity_slug, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/scenario-usage')
+def scenario_usage(slug: Slug, scenario_id: Owner, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access,
+                   lang: Lang = 'en') -> dict:
+    return service.scenario_usage(who, uid(slug), scenario_id, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/scenario-usage')
+def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access) -> dict:
+    return service.record_usage(who, uid(slug), record, campaign_ref=campaign_ref)
 
 
 @router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])

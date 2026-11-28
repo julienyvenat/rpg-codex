@@ -217,6 +217,81 @@ class VersionBaseline(SQLModel, table=True):
     content: dict = Field(sa_column=Column(JSON, nullable=False))
 
 
+class PreparedElement(Versioned, table=True):
+    """Élément préparé avant la partie (CDC Préparation du scénario, lot 0) ; règles dans domain/preparation.py.
+
+    Rattaché à une scène (`scene/<slug>`) ou à l'univers (stock de textes d'attente). `corrected` : corrigé à la main,
+    jamais regénéré automatiquement (PS-6). Toujours « MJ seul » : jamais servi dans une vue joueur."""
+    __tablename__ = "codex_prepared_element"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "owner_id", "kind", "key"),
+        CheckConstraint("kind IN ('narration','image','music','npc_line','waiting_text')", name="codex_prepared_kind"),
+        CheckConstraint("status IN ('in_progress','ready','error')", name="codex_prepared_status"),
+        CheckConstraint("origin IN ('generated','sound_bank','creator','improvised')", name="codex_prepared_origin"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    owner_id: str = Field(max_length=200, index=True)
+    kind: str
+    key: str = Field(max_length=200)
+    position: int = 0
+    npc_id: str | None = Field(default=None, max_length=200)
+    text: dict | None = Field(default=None, sa_column=Column(JSON))
+    data: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    media: dict | None = Field(default=None, sa_column=Column(JSON))
+    origin: str = "generated"
+    license: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = "in_progress"
+    error_code: str | None = Field(default=None, max_length=100)
+    corrected: bool = False
+    source_hash: str | None = Field(default=None, max_length=64)
+    generator: dict | None = Field(default=None, sa_column=Column(JSON))
+    author_sub: str = Field(max_length=200)
+    improvised_session: str | None = Field(default=None, max_length=200)
+    improvised_by: str | None = None
+
+
+class PreparationRequest(SQLModel, table=True):
+    """File de préparation : une ligne par scène ou univers à (re)préparer ; traitée quand processed < requested."""
+    __tablename__ = "codex_preparation_request"
+    __table_args__ = (CheckConstraint("requested_revision >= processed_revision"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    owner_id: str = Field(primary_key=True, max_length=200)
+    requested_revision: int = 1
+    processed_revision: int = 0
+    reason: str = Field(default="saved", max_length=40)
+    requested_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    processed_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class Improvisation(SQLModel, table=True):
+    """Marque « improvisé en partie » d'une entité de l'univers (PS-13), avec la session d'origine et l'auteur."""
+    __tablename__ = "codex_improvisation"
+    __table_args__ = (CheckConstraint("author_kind IN ('human_gm','ai_gm')", name="codex_improvisation_author"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    resource_id: str = Field(primary_key=True, max_length=200)
+    campaign_ref: str = Field(max_length=200)
+    session_ref: str = Field(max_length=200)
+    author_kind: str
+    author_sub: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class ScenarioUsage(SQLModel, table=True):
+    """Suivi d'usage : élément de l'univers joué dans un scénario d'une campagne (suggestions hors scénario, PS-15)."""
+    __tablename__ = "codex_scenario_usage"
+    __table_args__ = (CheckConstraint("uses >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    scenario_id: str = Field(primary_key=True, max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    uses: int = 1
+    used_by: str = Field(max_length=200)
+    first_used_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    last_used_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 
