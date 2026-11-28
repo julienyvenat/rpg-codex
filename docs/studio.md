@@ -84,3 +84,14 @@ la session SSO réelle propriétaire/joueur, la projection et les révélations,
 les formulaires, règles/archives, conflits, indisponibilité et expiration.
 
 Importer un univers extérieur : le bouton **Importer un univers** prépare des fichiers, pages web, API JSON et ressources MCP, avec aperçu modifiable puis création privée. Voir [le guide](external-import.md) pour les formats, la correspondance JSON et les limites.
+
+## Univers par chat
+
+- **Tableau de bord** : le bilan de l'univers (durée estimée, complexité, niveau conseillé), ses manques, les règles de
+  calcul et la liste de tâches (portraits, voix, images de lieux, scènes). « Lancer la liste de tâches » remet en file
+  ce qui manque. C'est le même calcul que dans le chat de l'IA.
+- **À confirmer** : chaque modification de l'IA sur un élément corrigé à la main, avec l'avant et l'après. Choisir
+  « Garder ma version » ou « Confirmer la nouvelle version ». En dessous, « Annuler le dernier appel » ou « Tout annuler »
+  défait les écritures d'une conversation de l'IA.
+
+Voir [univers par chat](universe-chat.md).

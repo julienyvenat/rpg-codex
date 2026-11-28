@@ -45,6 +45,9 @@ uniques par `(universe_id, id)` au lieu de globalement (voir
 Les baselines 1–6 créent désormais la forme d'origine de ces cinq tables
 (`database.legacy_table`), figée, et la migration 7 les convertit : PostgreSQL par
 `ALTER TABLE` transactionnels, SQLite par reconstruction transactionnelle (FK actives).
+Les versions 8 à 11 ajoutent les règles maison, les versions de campagne, la provenance et la
+[préparation](preparation.md) ; la version 12 ajoute la liste de tâches, l'avant / après et le journal
+d'annulation des écritures de l'IA ([univers par chat](universe-chat.md)).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier

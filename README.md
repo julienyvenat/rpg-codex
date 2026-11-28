@@ -123,6 +123,11 @@ Chaque campagne joue sur sa version de l'univers, copiée de la base ou de la ve
 s'y passe ne touche pas la base ; le créateur remonte explicitement ce qu'il veut garder, et les modifications de la
 base sont proposées aux campagnes, jamais imposées. Voir [docs/campaign-versions.md](docs/campaign-versions.md).
 
+Univers par chat : le tableau de bord de l'univers (durée, complexité, niveau, manques) est calculé sans IA et partagé
+par le chat et le Studio ; la liste de tâches lance portraits, voix, images de lieux et préparation des scènes ; une
+modification de l'IA sur un élément corrigé à la main attend le créateur (avant / après) et les écritures d'une
+conversation s'annulent. Voir [docs/universe-chat.md](docs/universe-chat.md).
+
 ## Validation
 
 ```sh
