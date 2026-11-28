@@ -33,6 +33,7 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | update_entity | mutation scope codex:write, patch typé avec expected_revision ; conflit si obsolète |
 | list_house_rules, get_house_rules_context, propose_house_rule, decide_house_rule | règles maison, voir [règles maison](house-rules.md) |
 | get_authoring_schema, create_universe, get_universe, update_universe, list_entities, get_entity, delete_entity, create_relation, update_relation, delete_relation, reorder_children, get_provenance | écriture du codex par l'IA du créateur, voir ci-dessous |
+| get_preparation_queue, get_preparation_material, store_prepared_elements, list_prepared_elements, get_preparation_progress, add_improvised_element, mark_improvised, record_usage, get_scenario_usage | préparation du scénario en amont, voir [préparation](preparation.md) ; les trois premiers exigent le scope service codex:prepare |
 
 ### Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
 
