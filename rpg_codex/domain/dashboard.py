@@ -201,7 +201,7 @@ def compute(universe, entities, relations, rules):
                 value = challenge(rules, creature["rules_ref"])
             except DomainError as error:
                 value = None
-                unavailable = unavailable or error.code == "service_unavailable" 
+                unavailable = unavailable or error.code == "service_unavailable"
             if value is None:
                 missing += 1
             else:

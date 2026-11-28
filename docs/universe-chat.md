@@ -84,6 +84,11 @@ au suivi de provenance. Quand l'IA (outils MCP d'écriture, hors campagne) modif
    validée, avec la provenance `ai` de la conversation. `reject` garde la version du créateur. Seul un jeton utilisateur
    avec les droits d'écriture décide : jamais un service ni l'IA par MCP (`list_pending_changes` est en lecture seule).
 
+La règle s'applique à toute écriture de l'IA sur l'univers de base, avec ou sans `campaign_ref` (co-créateurs et
+services délégués compris). Seule l'écriture dans la version d'une campagne reste directe. Un réordonnancement par l'IA
+déplace un élément corrigé à la main sans avant / après, car seule sa position change. Il garde sa provenance manuelle,
+et la modification suivante de son contenu par l'IA reste donc retenue.
+
 Si l'élément a changé depuis la proposition, elle devient obsolète (`stale`) : elle ne peut plus être que refusée. Les
 éléments écrits par l'IA restent modifiables directement par l'IA (confirmation jamais bloquante, UC-6). Le Studio et
 REST ne sont jamais mis en attente.
