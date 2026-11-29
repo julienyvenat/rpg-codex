@@ -434,6 +434,7 @@ class PreparationMixin:
             raise DomainError("validation_error")
         if improvised is not None and type(improvised) is not bool:
             raise DomainError("validation_error")
+        version = self._route(universe_id, campaign_ref)  # improvisations en direct de la campagne (lot 6)
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
@@ -449,15 +450,28 @@ class PreparationMixin:
             if improvised is not None:
                 query = query.where(PreparedElement.improvised_session.is_not(None) if improvised
                                     else PreparedElement.improvised_session.is_(None))
-            rows = session.exec(query.order_by(PreparedElement.owner_id, PreparedElement.kind, PreparedElement.position,
-                                               PreparedElement.key))
-            return self._page([view(row) for row in rows], limit, offset, "en")
+            values = [view(row) for row in session.exec(query)]
+            if version != universe_id and improvised is not False:
+                live = select(PreparedElement).where(PreparedElement.universe_id == version,
+                                                     PreparedElement.improvised_session.is_not(None))
+                if owner_id is not None:
+                    live = live.where(PreparedElement.owner_id == (version if owner_id == universe_id else owner_id))
+                if kind is not None:
+                    live = live.where(PreparedElement.kind == kind)
+                if status not in (None, "ready"):
+                    live = live.where(False)
+                values += [self._unroute(view(row), version, universe_id) for row in session.exec(live)]
+            values.sort(key=lambda item: (item["owner_id"], item["kind"], item["position"], item["key"]))
+            return self._page(values, limit, offset, "en")
 
     def get_prepared_element(self, actor, universe_id, element_id_, *, campaign_ref=None):
         self._actor(actor, "read")
+        version = self._route(universe_id, campaign_ref)
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
+            if version != universe_id and session.get(PreparedElement, (element_id_, universe_id)) is None:
+                return self._unroute(view(self._element(session, version, element_id_)), version, universe_id)
             return view(self._element(session, universe_id, element_id_))
 
     def correct_prepared_element(self, actor, universe_id, element_id_, patch: PreparedCorrection, *, campaign_ref=None):
@@ -573,9 +587,13 @@ class PreparationMixin:
             raise DomainError("validation_error")  # une improvisation vient toujours d'une partie
         return self._full(session, actor, universe_id, campaign_ref, operation)
 
+    @routed
     def add_improvised_element(self, actor, universe_id, value: ImprovisedElementCreate, *, campaign_ref=None):
+        """Écrit dans la version de la campagne quand elle en a une : ni la base ni une autre campagne ne le voient."""
         self._actor(actor, "write")
         value = ImprovisedElementCreate.model_validate(value.model_dump())
+        if value.owner_id == self._public_universe(universe_id):
+            value = value.model_copy(update={"owner_id": universe_id})  # stock de l'univers de la version
         bounded({"text": value.text.model_dump() if value.text else None, "data": value.data, "media": value.media})
         with self.repository.transaction() as session:
             prepared_schema(session)
@@ -640,6 +658,10 @@ class PreparationMixin:
         if current_version_in_session(session) < 11:
             return set()
         return set(session.exec(select(Improvisation.resource_id).where(Improvisation.universe_id == universe_id)).all())
+
+    def _public_universe(self, universe_id):
+        with self.repository.transaction() as session:
+            return self._prepared_universe(session, universe_id)
 
     def _prepared_universe(self, session, universe_id):
         """Les éléments préparés appartiennent à l'univers de base, même pour une campagne servie par sa version."""
