@@ -85,6 +85,13 @@ les formulaires, règles/archives, conflits, indisponibilité et expiration.
 
 Importer un univers extérieur : le bouton **Importer un univers** prépare des fichiers, pages web, API JSON et ressources MCP, avec aperçu modifiable puis création privée. Voir [le guide](external-import.md) pour les formats, la correspondance JSON et les limites.
 
+## Préparation
+
+L'onglet **Préparation** suit la préparation automatique des scènes (CDC Préparation du scénario, lot 3) : état de
+chaque scène (à faire, en cours, prête, à revoir), puis, par scène, écoute des voix et de l'ambiance, aperçu de
+l'image, licence des sons de banque, correction des textes, remplacement d'un fichier et regénération. Une correction
+n'est jamais écrasée par l'IA. Détails et routes : [préparation](preparation.md#studio--avancement-écoute-et-corrections-lot-3).
+
 ## Univers par chat
 
 - **Tableau de bord** : le bilan de l'univers (durée estimée, complexité, niveau conseillé), ses manques, les règles de

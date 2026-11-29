@@ -3,7 +3,7 @@ import json
 from urllib.parse import urlencode
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
@@ -355,6 +355,59 @@ def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorr
 def regenerate_prepared_element(slug: Slug, element_slug: Slug, request: PreparedRegenerate, who: Actor, service: Access,
                                 campaign_ref: Campaign = None) -> dict:
     return service.regenerate_prepared_element(who, uid(slug), 'prepared/' + element_slug, request, campaign_ref=campaign_ref)
+
+
+# ---------- Studio : écoute et remplacement des médias préparés (lot 3, voir docs/preparation.md) ----------
+MAX_REPLACEMENT_BYTES = 8 * 1024 * 1024  # borne des imports de rpg-media
+MEDIA_BODY = {'requestBody': {'required': True, 'content': {mime: {'schema': {'type': 'string', 'format': 'binary'}}
+                                                            for mime in ('image/png', 'image/jpeg', 'audio/wav', 'audio/mpeg')}}}
+
+
+def prepared_media(request):
+    media = getattr(request.app.state, 'prepared_media', None)
+    if media is None:
+        raise DomainError('service_unavailable')  # CODEX_MEDIA_ORIGIN non configuré : le Studio montre les textes seuls
+    return media
+
+
+@router.get('/universes/{slug}/prepared/{element_slug}/media/{index}')
+def prepared_media_file(slug: Slug, element_slug: Slug, index: Annotated[int, Path(ge=0, le=63)], request: Request,
+                        who: Actor, service: Access, campaign_ref: Campaign = None):
+    """Fichier d'un élément préparé (voix, image, ambiance), relayé depuis rpg-media après contrôle de la vue MJ complète."""
+    element = service.get_prepared_element(who, uid(slug), 'prepared/' + element_slug, campaign_ref=campaign_ref)
+    assets = (element.get('media') or {}).get('assets') or []
+    if not isinstance(assets, list) or index >= len(assets):
+        raise DomainError('not_found')
+    content, mime = prepared_media(request).file(assets[index])
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+@router.post('/universes/{slug}/prepared/{element_slug}/media', openapi_extra=MEDIA_BODY)
+async def replace_prepared_media(slug: Slug, element_slug: Slug, expected_revision: Revision, request: Request, who: Actor,
+                                 service: Access, campaign_ref: Campaign = None) -> dict:
+    """Le créateur remplace le fichier d'un élément (PS-5) : l'élément devient « corrigé à la main » (PS-6)."""
+    import hashlib
+    from uuid import NAMESPACE_URL, uuid5
+    media = prepared_media(request)
+    mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    ident = 'prepared/' + element_slug
+    element, kind = await run_in_threadpool(service.prepared_media_target, who, uid(slug), ident, expected_revision, mime,
+                                            campaign_ref=campaign_ref)
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_REPLACEMENT_BYTES:
+            raise DomainError('validation_error')
+    if not payload:
+        raise DomainError('validation_error')
+    # Même fichier, même révision : même asset dans media (un envoi rejoué ne crée pas de doublon).
+    operation = uuid5(NAMESPACE_URL, f'codex-prepared/{uid(slug)}/{ident}/{expected_revision}/'
+                                     + hashlib.sha256(payload).hexdigest())
+    ref = await run_in_threadpool(media.upload, uid(slug), kind, bytes(payload), mime,
+                                  f"{element['kind']} · {element['key']}", str(operation))
+    patch = PreparedCorrection(expected_revision=expected_revision, media={'assets': [ref], 'replaced': True}, origin='creator')
+    return await run_in_threadpool(service.correct_prepared_element, who, uid(slug), ident, patch, campaign_ref=campaign_ref)
 
 
 @router.get('/universes/{slug}/improvisations')

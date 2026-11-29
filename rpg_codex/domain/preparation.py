@@ -48,6 +48,10 @@ SessionRef = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9:/
 AuthorKind = Literal["human_gm", "ai_gm"]
 ErrorCode = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,100}$")]
 USAGE_TYPES = ("npc", "location", "scene")
+SPOKEN_KINDS = ("narration", "npc_line")
+# Fichier que le créateur peut mettre à la place du média préparé (lot 3) : type d'asset rpg-media et formats acceptés.
+REPLACEABLE = {"image": ("scene", ("image/png", "image/jpeg")), "music": ("music", ("audio/wav", "audio/mpeg")),
+               "narration": ("voice", ("audio/wav", "audio/mpeg")), "npc_line": ("voice", ("audio/wav", "audio/mpeg"))}
 
 
 class ElementLicense(StrictModel):
@@ -467,7 +471,10 @@ class PreparationMixin:
             if row.revision != patch.expected_revision:
                 raise DomainError("conflict")
             if patch.text is not None:
-                row.text = patch.text.model_dump(exclude_none=True)
+                text = patch.text.model_dump(exclude_none=True)
+                if row.kind in SPOKEN_KINDS and patch.media is None and text != row.text:
+                    row.media = None  # la voix enregistrée ne dit plus ce texte : la table le lira en direct
+                row.text = text
             if patch.data is not None:
                 row.data = patch.data
             if patch.media is not None:
@@ -481,6 +488,21 @@ class PreparationMixin:
             row.updated_at = utc_now()
             session.add(row)
             return view(row)
+
+    def prepared_media_target(self, actor, universe_id, element_id_, expected_revision, mime, *, campaign_ref=None):
+        """Avant l'envoi d'un fichier de remplacement à rpg-media : droit d'écriture, révision attendue, type d'élément et
+        format. Rend (élément, type d'asset media). La correction elle-même revérifie la révision."""
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            prepared_schema(session)
+            self._full(session, actor, universe_id, campaign_ref, "write")
+            row = self._element(session, universe_id, element_id_)
+            if row.revision != expected_revision:
+                raise DomainError("conflict")
+            kind, mimes = REPLACEABLE.get(row.kind, (None, ()))
+            if kind is None or mime not in mimes:
+                raise DomainError("validation_error")
+            return view(row), kind
 
     def regenerate_prepared_element(self, actor, universe_id, element_id_, request: PreparedRegenerate, *, campaign_ref=None):
         """Seule voie de regénération d'un élément corrigé : la demande explicite du créateur (PS-6)."""

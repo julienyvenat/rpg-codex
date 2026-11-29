@@ -18,6 +18,8 @@ from rpg_kit.secrets import PrivateFileError, read_private_file
 SERVICE = "codex"
 AUDIENCE = "rpg-hub"
 SCOPES = ["hub:membership"]
+# Jetons acceptés : appartenance et lecture au hub ; lecture et remplacement des médias préparés du Studio (rpg-media).
+ALLOWED = {("rpg-hub", ("hub:membership",)), ("rpg-hub", ("hub:read",)), ("rpg-media", ("media:read", "media:prepare"))}
 PATH = "/api/v1/auth/service-token"
 MARGIN = 30.0
 FAILURE_BACKOFF = 5.0
@@ -49,10 +51,11 @@ def read_hub_secret(path):
 
 
 class ServiceTokenProvider:
-    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic, scopes=None):
+    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic, scopes=None, audience=AUDIENCE):
         self.origin, self.secret_file, self.transport, self.clock = origin, secret_file, transport, clock
         self.scopes = list(SCOPES if scopes is None else scopes)
-        if self.scopes not in (["hub:membership"], ["hub:read"]): raise ValueError('Unsupported hub scopes')
+        self.audience = audience
+        if (audience, tuple(self.scopes)) not in ALLOWED: raise ValueError('Unsupported service token scopes')
         self._token, self._valid_until = None, 0.0
         self._blocked_until, self._blocked_error, self._blocked_sig = 0.0, None, None
         self._lock = Lock()
@@ -102,7 +105,7 @@ class ServiceTokenProvider:
 
     def _fetch(self):
         secret = read_hub_secret(self.secret_file)
-        body = {"service": SERVICE, "secret": secret, "audience": AUDIENCE, "scopes": self.scopes}
+        body = {"service": SERVICE, "secret": secret, "audience": self.audience, "scopes": self.scopes}
         try:
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False,
                                          transport=self.transport) as client:

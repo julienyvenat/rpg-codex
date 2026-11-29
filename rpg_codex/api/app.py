@@ -47,6 +47,14 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
     app.state.access_service = access_service
     app.state.runtime = runtime
     app.state.engine = runtime.engine
+    app.state.prepared_media = None
+    if settings.media_origin and settings.hub_secret_file:
+        # Studio : lecture et remplacement des médias préparés, avec le jeton de service media:prepare du codex.
+        from rpg_codex.core.media import PreparedMedia
+        from rpg_codex.core.service_token import ServiceTokenProvider
+        app.state.prepared_media = PreparedMedia(settings.media_origin, ServiceTokenProvider(
+            sso_settings.hub_origin, settings.hub_secret_file, audience='rpg-media', scopes=['media:read', 'media:prepare']),
+            development=settings.development)
 
     @app.middleware('http')
     async def correlated(request, call_next):
