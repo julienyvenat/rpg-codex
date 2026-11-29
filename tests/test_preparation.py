@@ -242,6 +242,57 @@ def test_usage_by_scenario_lists_unused_universe_elements(setup, actors):
         access.scenario_usage(player(actors), U, "scenario/light", campaign_ref="campaign/a")
 
 
+def test_improvisation_and_usage_of_a_campaign_with_its_version(setup, actors):
+    """Lot 6 : la table improvise dans la version de la campagne (MC-12) ; marque, suivi d'usage et suggestions la suivent,
+    les éléments préparés restent ceux de l'univers de base."""
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    access.store_prepared_elements(agent, U, "scene/dock", submit(0, *five()))
+    access.unlink_campaign(owner, U, "campaign/b")
+    access.link_campaign(owner, U, "campaign/b", version_from="base")
+    access.grant_service(owner, U, "service/table", "campaign/b", ["read", "write"])
+    table = actors("service/table", campaigns={"campaign/b": "gm"}, scopes=["codex:read", "codex:write"])
+    access.create_entity(table, visible("ferryman", type="npc", body={"fr": "Inventé en partie"}), campaign_ref="campaign/b")
+    mark = access.mark_improvised(table, U, ImprovisationMark(resource_id="npc/ferryman", session_ref="session/s1",
+                                                              author_kind="human_gm"), campaign_ref="campaign/b")
+    assert mark["resource_id"] == "npc/ferryman" and mark["campaign_ref"] == "campaign/b"
+    # Le Studio de la campagne le montre « improvisé » ; la base n'a rien reçu.
+    assert [e["id"] for e in access.list_entities(owner, U, campaign_ref="campaign/b", improvised=True)["items"]] == ["npc/ferryman"]
+    assert access.list_improvisations(owner, U, campaign_ref="campaign/b")["items"][0]["resource_id"] == "npc/ferryman"
+    assert access.list_entities(owner, U, improvised=True)["total"] == 0
+    narration = element_id("scene/dock", "narration", "main")
+    usage = access.record_usage(table, U, UsageRecord(scenario_id="scenario/light", resource_ids=["scene/dock", narration]),
+                                campaign_ref="campaign/b")
+    assert {u["resource_id"] for u in usage["used"]} == {"scene/dock", narration} and usage["universe_id"] == U
+    usage = access.scenario_usage(table, U, "scenario/light", campaign_ref="campaign/b", lang="fr")
+    assert {"id": "npc/ferryman", "name": "Public name", "in_scenario": False, "improvised": True} in usage["unused"]["npc"]
+    assert narration not in usage["unused_prepared"] and len(usage["unused_prepared"]) == 4
+    access.unmark_improvised(owner, U, "npc/ferryman", campaign_ref="campaign/b")
+    assert access.list_entities(owner, U, campaign_ref="campaign/b", improvised=True)["total"] == 0
+    # Une réplique ajoutée en direct reste dans la campagne : ni la base ni une autre campagne ne la voient.
+    line = access.add_improvised_element(table, U, ImprovisedElementCreate(owner_id="scene/dock", kind="npc_line",
+        npc_id="npc/mara", text={"fr": "Pas un pas de plus."}, session_ref="session/s1", author_kind="human_gm"),
+        campaign_ref="campaign/b")
+    assert line["universe_id"] == U and line["owner_id"] == "scene/dock"
+    used = access.record_usage(table, U, UsageRecord(scenario_id="scenario/light", resource_ids=[line["id"], "npc/mara"]),
+                               campaign_ref="campaign/b")
+    assert {line["id"], "npc/mara"} <= {u["resource_id"] for u in used["used"]}
+    mine = access.list_prepared_elements(table, U, campaign_ref="campaign/b", owner_id="scene/dock", status="ready")
+    assert line["id"] in [e["id"] for e in mine["items"]] and len(mine["items"]) == 4  # 3 prêts de la base + la réplique
+    assert access.get_prepared_element(table, U, line["id"], campaign_ref="campaign/b")["text"] == {"fr": "Pas un pas de plus."}
+    assert line["id"] not in [e["id"] for e in access.list_prepared_elements(owner, U, owner_id="scene/dock")["items"]]
+    assert line["id"] not in [e["id"] for e in access.list_prepared_elements(owner, U, campaign_ref="campaign/a")["items"]]
+    # Dans une scène improvisée (qui n'existe que dans la version), et dans le stock de l'univers.
+    access.create_entity(table, visible("cove", type="scene", body={"fr": "Une crique"},
+                         data={"act_id": "act/arrival", "position": 1}), campaign_ref="campaign/b")
+    assert access.add_improvised_element(table, U, ImprovisedElementCreate(owner_id="scene/cove", kind="narration",
+        text={"fr": "La marée monte."}, session_ref="session/s1", author_kind="ai_gm"), campaign_ref="campaign/b")["owner_id"] == "scene/cove"
+    stock = access.add_improvised_element(table, U, ImprovisedElementCreate(owner_id=U, kind="waiting_text",
+        text={"fr": "Le vent siffle."}, session_ref="session/s1", author_kind="ai_gm"), campaign_ref="campaign/b")
+    assert stock["owner_id"] == U
+
+
 def test_deleting_a_scene_removes_its_prepared_elements_and_request(setup, actors):
     access, _, owner = setup
     agent = preparer(actors)

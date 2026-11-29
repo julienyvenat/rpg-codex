@@ -31,6 +31,7 @@ from .models import (Entity, Improvisation, PreparationRequest, PreparedElement,
                      utc_now)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, LocalId, Localized, StrictModel
+from .versions import routed
 
 KINDS = ("narration", "image", "music", "npc_line", "waiting_text")
 STATUSES = ("in_progress", "ready", "error")
@@ -433,6 +434,7 @@ class PreparationMixin:
             raise DomainError("validation_error")
         if improvised is not None and type(improvised) is not bool:
             raise DomainError("validation_error")
+        version = self._route(universe_id, campaign_ref)  # improvisations en direct de la campagne (lot 6)
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
@@ -448,15 +450,28 @@ class PreparationMixin:
             if improvised is not None:
                 query = query.where(PreparedElement.improvised_session.is_not(None) if improvised
                                     else PreparedElement.improvised_session.is_(None))
-            rows = session.exec(query.order_by(PreparedElement.owner_id, PreparedElement.kind, PreparedElement.position,
-                                               PreparedElement.key))
-            return self._page([view(row) for row in rows], limit, offset, "en")
+            values = [view(row) for row in session.exec(query)]
+            if version != universe_id and improvised is not False:
+                live = select(PreparedElement).where(PreparedElement.universe_id == version,
+                                                     PreparedElement.improvised_session.is_not(None))
+                if owner_id is not None:
+                    live = live.where(PreparedElement.owner_id == (version if owner_id == universe_id else owner_id))
+                if kind is not None:
+                    live = live.where(PreparedElement.kind == kind)
+                if status not in (None, "ready"):
+                    live = live.where(False)
+                values += [self._unroute(view(row), version, universe_id) for row in session.exec(live)]
+            values.sort(key=lambda item: (item["owner_id"], item["kind"], item["position"], item["key"]))
+            return self._page(values, limit, offset, "en")
 
     def get_prepared_element(self, actor, universe_id, element_id_, *, campaign_ref=None):
         self._actor(actor, "read")
+        version = self._route(universe_id, campaign_ref)
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
+            if version != universe_id and session.get(PreparedElement, (element_id_, universe_id)) is None:
+                return self._unroute(view(self._element(session, version, element_id_)), version, universe_id)
             return view(self._element(session, universe_id, element_id_))
 
     def correct_prepared_element(self, actor, universe_id, element_id_, patch: PreparedCorrection, *, campaign_ref=None):
@@ -572,9 +587,13 @@ class PreparationMixin:
             raise DomainError("validation_error")  # une improvisation vient toujours d'une partie
         return self._full(session, actor, universe_id, campaign_ref, operation)
 
+    @routed
     def add_improvised_element(self, actor, universe_id, value: ImprovisedElementCreate, *, campaign_ref=None):
+        """Écrit dans la version de la campagne quand elle en a une : ni la base ni une autre campagne ne le voient."""
         self._actor(actor, "write")
         value = ImprovisedElementCreate.model_validate(value.model_dump())
+        if value.owner_id == self._public_universe(universe_id):
+            value = value.model_copy(update={"owner_id": universe_id})  # stock de l'univers de la version
         bounded({"text": value.text.model_dump() if value.text else None, "data": value.data, "media": value.media})
         with self.repository.transaction() as session:
             prepared_schema(session)
@@ -592,6 +611,7 @@ class PreparationMixin:
             session.flush()
             return view(row)
 
+    @routed
     def mark_improvised(self, actor, universe_id, mark: ImprovisationMark, *, campaign_ref=None):
         """Marque une entité inventée en partie (PNJ, lieu, scène…) « improvisé en partie », avec sa session d'origine."""
         self._actor(actor, "write")
@@ -610,6 +630,7 @@ class PreparationMixin:
             session.flush()
             return mark_view(row)
 
+    @routed
     def unmark_improvised(self, actor, universe_id, resource_id, *, campaign_ref=None):
         """Le créateur a trié l'improvisation : elle devient un élément ordinaire de l'univers."""
         self._actor(actor, "write")
@@ -621,6 +642,7 @@ class PreparationMixin:
                 raise DomainError("not_found")
             session.delete(row)
 
+    @routed
     def list_improvisations(self, actor, universe_id, *, campaign_ref=None, session_ref=None, limit=50, offset=0):
         self._actor(actor, "read")
         with self.repository.transaction() as session:
@@ -637,7 +659,17 @@ class PreparationMixin:
             return set()
         return set(session.exec(select(Improvisation.resource_id).where(Improvisation.universe_id == universe_id)).all())
 
+    def _public_universe(self, universe_id):
+        with self.repository.transaction() as session:
+            return self._prepared_universe(session, universe_id)
+
+    def _prepared_universe(self, session, universe_id):
+        """Les éléments préparés appartiennent à l'univers de base, même pour une campagne servie par sa version."""
+        version = self._version_of(session, universe_id)
+        return version.base_id if version is not None else universe_id
+
     # ---------- suivi d'usage par scénario (PS-15) ----------
+    @routed
     def record_usage(self, actor, universe_id, record: UsageRecord, *, campaign_ref=None):
         """La table (ou le MJ) note les éléments joués dans le scénario en cours de cette campagne."""
         self._actor(actor, "write")
@@ -648,9 +680,11 @@ class PreparationMixin:
             scenario = session.get(Entity, {"id": record.scenario_id, "universe_id": universe_id})
             if scenario is None or scenario.type != "scenario":
                 raise DomainError("not_found")
+            prepared = self._prepared_universe(session, universe_id)
             for resource_id in dict.fromkeys(record.resource_ids):
                 known = (session.get(Entity, {"id": resource_id, "universe_id": universe_id}) is not None
-                         or session.get(PreparedElement, (resource_id, universe_id)) is not None)
+                         or session.get(PreparedElement, (resource_id, prepared)) is not None
+                         or session.get(PreparedElement, (resource_id, universe_id)) is not None)  # ajout en direct
                 if not known:
                     raise DomainError("not_found")
                 row = session.get(ScenarioUsage, (universe_id, campaign_ref, record.scenario_id, resource_id))
@@ -664,6 +698,7 @@ class PreparationMixin:
             session.flush()
             return self._usage(session, universe_id, campaign_ref, record.scenario_id, "en")
 
+    @routed
     def scenario_usage(self, actor, universe_id, scenario_id, *, campaign_ref=None, lang="en"):
         """Éléments utilisés et inutilisés de l'univers pour ce scénario de cette campagne (suggestions hors scénario)."""
         self._actor(actor, "read")
@@ -697,7 +732,8 @@ class PreparationMixin:
                                          "improvised": row.id in improvised})
         for values in unused.values():
             values.sort(key=lambda item: (not item["in_scenario"], item["id"]))
-        prepared = session.exec(select(PreparedElement).where(PreparedElement.universe_id == universe_id).order_by(
+        prepared = session.exec(select(PreparedElement).where(
+                PreparedElement.universe_id == self._prepared_universe(session, universe_id)).order_by(
             PreparedElement.owner_id, PreparedElement.kind, PreparedElement.position))
         unused_prepared = [row.id for row in prepared if row.owner_id in in_scenario and row.id not in used]
         return {"universe_id": universe_id, "campaign_ref": campaign_ref, "scenario_id": scenario_id,

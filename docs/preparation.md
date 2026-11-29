@@ -69,6 +69,19 @@ lignes de préparation) et le suivi d'usage de la campagne ; les marques « impr
 
 Ces trois écritures exigent un `campaign_ref` : une improvisation vient toujours d'une partie.
 
+**Campagne servie par sa version** (lot 6) : marques « improvisé », suivi d'usage et suggestions suivent le routage des
+versions, comme `create_entity` : un PNJ inventé en partie est créé, marqué et compté dans la version de la campagne, jamais
+dans la base. Il en va de même d'un texte ou d'une réplique ajouté en direct (`add_improvised_element`) : la campagne le
+lit avec les éléments de la base (`list_prepared_elements`, `get_prepared_element` avec son `campaign_ref`), ni la base ni
+une autre campagne ne le voient. Les éléments préparés restent ceux de l'univers de base (`record_usage` les reconnaît,
+`unused_prepared` les liste). Aucune donnée n'est à reprendre : avant ce lot, aucun service n'écrivait de marque ni
+d'usage pour une campagne pourvue de sa version. La table, qui improvise depuis la vue du MJ, écrit avec la délégation `write` que le hub lui donne sur la campagne.
+
+**Studio** : avec la campagne choisie, les listes (PNJ, lieux, scènes…) montrent le badge « Improvisé en partie » et un
+filtre « Seulement ce qui a été improvisé en partie » ; la fiche indique l'auteur (MJ humain ou MJ IA) et la session
+d'origine. Le créateur trie ensuite : remonter dans la base (écran Versions) ou retirer la marque. Test :
+`tests/test_improvised_studio_browser.py`.
+
 ## Agent de préparation : scope `codex:prepare`
 
 La préparation a lieu dans le Studio, avant toute campagne : la délégation par campagne (`codex_service_grant`) ne s'y
