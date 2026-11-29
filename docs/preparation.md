@@ -1,4 +1,4 @@
-# Préparation du scénario en amont (lot 0)
+# Préparation du scénario en amont (lots 0 et 3)
 
 CDC « Préparation du scénario en amont » v1.0 (validé le 27/11/2026), lot 0 : modèle de données
 des éléments préparés, statuts, « corrigé à la main », marquage « improvisé », suivi d'usage
@@ -84,11 +84,35 @@ Les éléments préparés (`prepared/…md`) et les marques d'improvisation (`im
 préparé qui diffère exige sa révision (`required_revisions` / `expected_revisions`), comme pour une entité : une
 correction du créateur n'est jamais écrasée par une archive plus ancienne sans demande explicite.
 
+## Studio : avancement, écoute et corrections (lot 3)
+
+Vue **Préparation** du Studio (vue MJ complète de l'univers de base) : chaque scène et le stock de l'univers avec son
+état (à faire, en cours, prête, à revoir), le nombre d'éléments par type, de corrections et d'erreurs. Une scène ouverte
+montre chaque élément : statut, « corrigé à la main », texte, image, voix ou ambiance à écouter, humeur et recherche de
+l'ambiance, et pour un son de banque sa source, sa licence et son attribution (PS-4). Rien n'attend de validation (PS-5) :
+
+- **Corriger un texte** (narration, réplique, texte d'attente) : `PATCH …/prepared/{id}`. L'élément devient « corrigé à la
+  main » (PS-6). Pour une narration ou une réplique, la voix enregistrée ne dit plus ce texte : elle est retirée (la
+  table lira le texte corrigé en voix directe) ; aucune génération n'est relancée pour un élément corrigé.
+- **Remplacer le fichier** (image PNG/JPEG ; voix ou ambiance WAV/MP3 ; 8 Mio au plus) :
+  `POST …/prepared/{id}/media?expected_revision=N`, corps brut avec son `Content-Type`. Le codex vérifie le droit
+  d'écriture, la révision et le format, envoie le fichier à rpg-media (`POST /api/v1/preparation-assets`), puis corrige
+  l'élément (`origin: creator`, `media.assets`). Un même fichier pour la même révision donne le même asset.
+- **Regénérer** : `POST …/prepared/{id}/regenerate` (seule voie pour un élément corrigé, voir plus haut).
+- **Écouter / regarder** : `GET …/prepared/{id}/media/{n}` relaie le n-ième fichier de `media.assets` depuis rpg-media,
+  après contrôle de la vue MJ complète et seulement si l'asset appartient au même univers (`Cache-Control: no-store`).
+  Le navigateur ne reçoit jamais de jeton ni d'URL media.
+
+Le codex lit et envoie ces fichiers avec son propre jeton de service `media:read media:prepare` (audience `rpg-media`),
+obtenu du hub avec `CODEX_HUB_SECRET_FILE` ; `CODEX_MEDIA_ORIGIN` donne l'origine de rpg-media. Sans elle, le Studio
+montre les textes et ces deux routes répondent `service_unavailable`. Tests : `tests/test_preparation_studio.py`.
+
 ## Interfaces
 
 REST (`/api/v1`) : `GET /preparation/queue`, `GET|POST /universes/{slug}/preparation/material|elements`,
 `GET /universes/{slug}/preparation/progress`, `GET|POST /universes/{slug}/prepared`, `GET|PATCH
-/universes/{slug}/prepared/{id}`, `POST /universes/{slug}/prepared/{id}/regenerate`, improvisations et usage.
+/universes/{slug}/prepared/{id}`, `POST /universes/{slug}/prepared/{id}/regenerate`, `GET
+/universes/{slug}/prepared/{id}/media/{n}`, `POST /universes/{slug}/prepared/{id}/media`, improvisations et usage.
 
 MCP : `get_preparation_queue`, `get_preparation_material`, `store_prepared_elements` (scope `codex:prepare`) ;
 `list_prepared_elements`, `get_preparation_progress`, `add_improvised_element`, `mark_improvised`, `record_usage`,
