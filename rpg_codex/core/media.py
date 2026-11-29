@@ -52,11 +52,20 @@ class PreparedMedia:
     def _client(self):
         return httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport)
 
-    def file(self, ref) -> tuple[bytes, str]:
-        """Contenu et type d'un fichier préparé ; `not_found` si media ne le sert pas (droits, absence, type)."""
+    def file(self, ref, universe_id) -> tuple[bytes, str]:
+        """Contenu et type d'un fichier préparé de cet univers ; `not_found` si media ne le sert pas (droits, absence,
+        type) ou si l'asset appartient à un autre univers : le jeton du codex lit tous les univers, une référence écrite
+        dans un élément ne doit ouvrir que les fichiers de son propre univers."""
         ident = asset_uuid(ref)
         try:
             with self._client() as client:
+                meta = client.get(f"{self.origin}/api/v1/assets/{ident}", headers=self._headers())
+                if meta.status_code in (403, 404):
+                    raise DomainError("not_found")
+                if meta.status_code != 200 or len(meta.content) > 65536:
+                    raise DomainError("service_unavailable")
+                if meta.json().get("universe_ref") != "codex:" + universe_id:
+                    raise DomainError("not_found")
                 with client.stream("GET", f"{self.origin}/api/v1/assets/{ident}/file", headers=self._headers()) as response:
                     if response.status_code in (403, 404):
                         raise DomainError("not_found")

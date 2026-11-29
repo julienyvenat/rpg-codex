@@ -100,7 +100,8 @@ l'ambiance, et pour un son de banque sa source, sa licence et son attribution (P
   l'élément (`origin: creator`, `media.assets`). Un même fichier pour la même révision donne le même asset.
 - **Regénérer** : `POST …/prepared/{id}/regenerate` (seule voie pour un élément corrigé, voir plus haut).
 - **Écouter / regarder** : `GET …/prepared/{id}/media/{n}` relaie le n-ième fichier de `media.assets` depuis rpg-media,
-  après contrôle de la vue MJ complète (`Cache-Control: no-store`). Le navigateur ne reçoit jamais de jeton ni d'URL media.
+  après contrôle de la vue MJ complète et seulement si l'asset appartient au même univers (`Cache-Control: no-store`).
+  Le navigateur ne reçoit jamais de jeton ni d'URL media.
 
 Le codex lit et envoie ces fichiers avec son propre jeton de service `media:read media:prepare` (audience `rpg-media`),
 obtenu du hub avec `CODEX_HUB_SECRET_FILE` ; `CODEX_MEDIA_ORIGIN` donne l'origine de rpg-media. Sans elle, le Studio

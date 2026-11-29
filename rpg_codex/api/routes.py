@@ -359,6 +359,8 @@ def regenerate_prepared_element(slug: Slug, element_slug: Slug, request: Prepare
 
 # ---------- Studio : écoute et remplacement des médias préparés (lot 3, voir docs/preparation.md) ----------
 MAX_REPLACEMENT_BYTES = 8 * 1024 * 1024  # borne des imports de rpg-media
+MIME_ALIASES = {'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav', 'audio/vnd.wave': 'audio/wav', 'audio/mp3': 'audio/mpeg',
+                'image/jpg': 'image/jpeg'}
 MEDIA_BODY = {'requestBody': {'required': True, 'content': {mime: {'schema': {'type': 'string', 'format': 'binary'}}
                                                             for mime in ('image/png', 'image/jpeg', 'audio/wav', 'audio/mpeg')}}}
 
@@ -378,7 +380,7 @@ def prepared_media_file(slug: Slug, element_slug: Slug, index: Annotated[int, Pa
     assets = (element.get('media') or {}).get('assets') or []
     if not isinstance(assets, list) or index >= len(assets):
         raise DomainError('not_found')
-    content, mime = prepared_media(request).file(assets[index])
+    content, mime = prepared_media(request).file(assets[index], uid(slug))
     return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                                                        'Content-Disposition': 'inline'})
 
@@ -391,6 +393,7 @@ async def replace_prepared_media(slug: Slug, element_slug: Slug, expected_revisi
     from uuid import NAMESPACE_URL, uuid5
     media = prepared_media(request)
     mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    mime = MIME_ALIASES.get(mime, mime)  # noms donnés par certains navigateurs
     ident = 'prepared/' + element_slug
     element, kind = await run_in_threadpool(service.prepared_media_target, who, uid(slug), ident, expected_revision, mime,
                                             campaign_ref=campaign_ref)

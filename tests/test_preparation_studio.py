@@ -36,8 +36,8 @@ class FakeMedia:
         self.files = {ASSET: (b"RIFFfake-wav", "audio/wav")}
         self.uploads = []
 
-    def file(self, ref):
-        if ref not in self.files:
+    def file(self, ref, universe_id):
+        if ref not in self.files or universe_id != U:
             raise DomainError("not_found")
         return self.files[ref]
 
@@ -92,6 +92,9 @@ def test_prepared_media_client_contract():
 
     def handler(request):
         calls.append(request)
+        if not request.url.path.endswith("/file") and request.url.path.startswith("/api/v1/assets/"):
+            other = "other" if "66667777" in request.url.path else "coast"
+            return httpx.Response(200, json={"universe_ref": "codex:universe/" + other, "campaign_ref": None})
         if request.url.path.endswith("/file"):
             if "bad" in request.url.path:
                 return httpx.Response(200, content=b"<html>", headers={"Content-Type": "text/html"})
@@ -101,13 +104,17 @@ def test_prepared_media_client_contract():
         return httpx.Response(404)
 
     media = PreparedMedia("https://media.test", lambda: "TOKEN", transport=httpx.MockTransport(handler))
-    assert media.file(ASSET) == (b"RIFFx", "audio/wav")
-    assert str(calls[0].url) == "https://media.test/api/v1/assets/0f6a8a3e-1111-4222-8333-444455556666/file"
-    assert calls[0].headers["Authorization"] == "Bearer TOKEN"
+    assert media.file(ASSET, U) == (b"RIFFx", "audio/wav")
+    assert str(calls[0].url) == "https://media.test/api/v1/assets/0f6a8a3e-1111-4222-8333-444455556666"
+    assert str(calls[1].url) == "https://media.test/api/v1/assets/0f6a8a3e-1111-4222-8333-444455556666/file"
+    assert calls[1].headers["Authorization"] == "Bearer TOKEN"
+    # un asset d'un autre univers n'est jamais relayé, même si sa référence a été écrite dans un élément
     with pytest.raises(DomainError):
-        media.file("media:asset/../../etc")
+        media.file("media:asset/0f6a8a3e-1111-4222-8333-555566667777", U)
     with pytest.raises(DomainError):
-        media.file("media:asset/0f6a8a3e-1111-4222-8333-444455550bad")  # media répond autre chose qu'un fichier attendu
+        media.file("media:asset/../../etc", U)
+    with pytest.raises(DomainError):
+        media.file("media:asset/0f6a8a3e-1111-4222-8333-444455550bad", U)  # media répond autre chose qu'un fichier attendu
     ref = media.upload(U, "scene", png(), "image/png", "Phare", "9d7d6c4e-5555-4666-8777-888899990000")
     upload = calls[-1]
     assert ref == ASSET and upload.method == "POST" and upload.headers["Content-Type"] == "image/png"
@@ -183,9 +190,9 @@ def test_replacement_checks_kind_type_revision_and_rights(studio, actors):
     wait_path = f"/api/v1/universes/coast/prepared/{slug_of(wait)}/media?expected_revision={wait['revision']}"
     assert client.post(wait_path, content=png(), headers={"Content-Type": "image/png"}).status_code == 422
     music_path = f"/api/v1/universes/coast/prepared/{slug_of(music)}/media?expected_revision={music['revision']}"
-    sound = client.post(music_path, content=b"ID3fake", headers={"Content-Type": "audio/mpeg"})
+    sound = client.post(music_path, content=b"ID3fake", headers={"Content-Type": "audio/mp3"})  # alias d'un navigateur
     assert sound.status_code == 200 and sound.json()["origin"] == "creator" and sound.json()["license"] is None
-    assert media.uploads[-1][1] == "music"
+    assert media.uploads[-1][1:3] == ("music", "audio/mpeg")
     client.headers["Authorization"] = "Bearer " + token(scopes=["codex:read"])
     assert client.post(path, content=png(), headers={"Content-Type": "image/png"}).status_code == 403
     assert len(media.uploads) == 1  # seul le son accepté est parti vers media : aucun envoi pour un refus
@@ -206,6 +213,7 @@ def test_the_studio_requests_of_the_preparation_view_are_accepted(studio, actors
 def test_studio_shell_has_the_preparation_view_and_allows_same_origin_media(http):
     client, *_ = http
     script = client.get("/studio/assets/studio.js").text
+    assert "text:{...(row.text||{}),[lang]:area.value}" in script  # corriger une langue garde les autres
     assert "showPreparation" in script and "preparation:'Préparation'" in script
     from rpg_codex.api.studio import HEADERS
     assert "media-src 'self'" in HEADERS["Content-Security-Policy"] and "img-src 'self'" in HEADERS["Content-Security-Policy"]
