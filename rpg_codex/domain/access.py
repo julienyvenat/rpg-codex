@@ -15,14 +15,17 @@ from .database import current_version
 from .house_rules import HouseRulesMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
+from .dashboard import DashboardMixin
+from .pending import PendingMixin
+from .tasks import TasksMixin
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
 
 
-class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
+class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -388,14 +391,23 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
                 values.append({**self._localize(fields, lang), "lang": lang})
         return self._page(values, limit, offset, lang)
 
+    @staticmethod
+    def _with_pending(result, pending):
+        """Écriture directe : le résultat ; mise en attente (avant / après, UC-8) : l'élément inchangé et la proposition."""
+        return result if pending is None else {**(result or {}), "pending_change": pending}
+
     @routed
     def update_universe(self, actor, universe_id, patch: UniversePatch, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            updated = self.repository.update_universe(universe_id, patch).model_dump()
-            self._prepare_after_universe(session, universe_id)
-            return updated
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                updated = self.repository.update_universe(universe_id, patch).model_dump()
+                self._prepare_after_universe(session, universe_id)
+                return updated
+        return self._with_pending(*self._guard(actor, "universe", universe_id, universe_id, campaign_ref, "update", apply,
+                                               patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
 
     @staticmethod
     def _rules_bindings(entity_type, data):
@@ -470,11 +482,17 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
             value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
             created = self.repository.create_entity(value)
             self._prepare_after_entity(session, created)  # préparation automatique à l'enregistrement (PS-1, PS-3)
+            self._tasks_after_create(session, created)  # liste de tâches de l'univers (UC-18)
             return created.model_dump()
 
     @routed
     def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
         self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "entity", universe_id, entity_id, campaign_ref, "update",
+            lambda: self._update_entity(actor, universe_id, entity_id, patch, campaign_ref),
+            patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
+
+    def _update_entity(self, actor, universe_id, entity_id, patch, campaign_ref):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             current = self.repository._resource(session, Entity, universe_id, entity_id)
@@ -490,6 +508,10 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
     @routed
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
         self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "entity", universe_id, entity_id, campaign_ref, "delete",
+            lambda: self._delete_entity(actor, universe_id, entity_id, expected_revision, campaign_ref)))
+
+    def _delete_entity(self, actor, universe_id, entity_id, expected_revision, campaign_ref):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             resource = self.repository._resource(session, Entity, universe_id, entity_id)
@@ -510,6 +532,7 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
                     error.details = [value for value in error.details if value["issue"] != "still_referenced"]
                 raise
             self._forget_entity(session, universe_id, resource)
+            self._forget_tasks(session, universe_id, entity_id)
 
     @routed
     def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False, resolve_rules=False):
@@ -561,20 +584,27 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin):
     @routed
     def update_relation(self, actor, universe_id, relation_id, patch: RelationPatch, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+        return self._with_pending(*self._guard(actor, "relation", universe_id, relation_id, campaign_ref, "update", apply,
+                                               patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
 
     @routed
     def delete_relation(self, actor, universe_id, relation_id, expected_revision, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            self.repository._resource(session, Relation, universe_id, relation_id)
-            for revelation in session.exec(select(Revelation).where(
-                    Revelation.universe_id == universe_id, Revelation.resource_id == relation_id)):
-                self._delete_revelation(session, revelation)
-            self.repository.delete_relation(universe_id, relation_id, expected_revision)
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                self.repository._resource(session, Relation, universe_id, relation_id)
+                for revelation in session.exec(select(Revelation).where(
+                        Revelation.universe_id == universe_id, Revelation.resource_id == relation_id)):
+                    self._delete_revelation(session, revelation)
+                self.repository.delete_relation(universe_id, relation_id, expected_revision)
+        return self._with_pending(*self._guard(actor, "relation", universe_id, relation_id, campaign_ref, "delete", apply))
 
     @routed
     def get_relation(self, actor, universe_id, relation_id, *, campaign_ref=None, lang="en"):

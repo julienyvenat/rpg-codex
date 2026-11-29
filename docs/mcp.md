@@ -33,6 +33,7 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | update_entity | mutation scope codex:write, patch typé avec expected_revision ; conflit si obsolète |
 | list_house_rules, get_house_rules_context, propose_house_rule, decide_house_rule | règles maison, voir [règles maison](house-rules.md) |
 | get_authoring_schema, create_universe, get_universe, update_universe, list_entities, get_entity, delete_entity, create_relation, update_relation, delete_relation, reorder_children, get_provenance | écriture du codex par l'IA du créateur, voir ci-dessous |
+| get_universe_dashboard, get_universe_tasks, launch_universe_tasks, list_pending_changes, list_conversation_writes, undo_conversation_writes ; get_task_queue, get_task_material, report_universe_task (scope service codex:prepare) | tableau de bord, liste de tâches, avant / après et annulation (univers par chat, lots 3 à 5), voir [univers par chat](universe-chat.md) |
 | get_preparation_queue, get_preparation_material, store_prepared_elements, list_prepared_elements, get_preparation_progress, add_improvised_element, mark_improvised, record_usage, get_scenario_usage | préparation du scénario en amont, voir [préparation](preparation.md) ; les trois premiers exigent le scope service codex:prepare |
 
 ### Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
@@ -60,6 +61,10 @@ liens vers des éléments existants du bon type, positions, visibilité, éditio
   comme pour les outils de lecture.
 - `get_authoring_schema` donne les types, le schéma JSON de `data` par type, les natures de liens et
   les conventions d'écriture, pour n'importe quel LLM capable d'utiliser MCP.
+
+- **Élément corrigé à la main (lot 5).** `update_*` et `delete_*` sur un élément dont la dernière écriture est manuelle
+  ne l'écrivent pas : la réponse porte l'élément inchangé et `pending_change` (avant / après en attente du créateur).
+  `delete_entity` et `delete_relation` acceptent `conversation_id`. Voir [univers par chat](universe-chat.md).
 
 Tests : `tests/test_mcp_authoring.py` (univers complet créé par un client MCP, écritures invalides
 expliquées, deux écritures concurrentes, droits, provenance, migration 10).

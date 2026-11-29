@@ -12,7 +12,9 @@ from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
+from rpg_codex.domain.pending import PendingDecision, UndoRequest
 from rpg_codex.domain.repository import DomainError
+from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
                                      RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
 from .dependencies import access, actor, strict_query
@@ -382,6 +384,70 @@ def scenario_usage(slug: Slug, scenario_id: Owner, campaign_ref: Annotated[Campa
 @router.post('/universes/{slug}/scenario-usage')
 def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access) -> dict:
     return service.record_usage(who, uid(slug), record, campaign_ref=campaign_ref)
+
+
+# ---------- Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5) ----------
+# Voir docs/universe-chat.md.
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image']
+
+
+@router.get('/universes/{slug}/dashboard')
+def universe_dashboard(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.universe_dashboard(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/tasks')
+def universe_tasks(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'scene_preparation'] | None = None,
+                   state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None) -> dict:
+    return service.universe_tasks(who, uid(slug), kind=kind, state=state, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/tasks/launch')
+def launch_universe_tasks(slug: Slug, who: Actor, service: Access, launch: TaskLaunch | None = None,
+                          campaign_ref: Campaign = None) -> dict:
+    return service.launch_universe_tasks(who, uid(slug), launch, campaign_ref=campaign_ref)
+
+
+@router.get('/tasks/queue')
+def task_queue(who: Actor, service: Access, kind: TaskKind | None = None, limit: Limit = 20, offset: Offset = 0) -> dict:
+    return service.task_queue(who, kind=kind, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/tasks/material')
+def task_material(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Owner, who: Actor, service: Access) -> dict:
+    return service.task_material(who, uid(slug), kind, target_id)
+
+
+@router.post('/universes/{slug}/tasks/report')
+def report_universe_task(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Owner, report: TaskReport, who: Actor,
+                         service: Access) -> dict:
+    return service.report_universe_task(who, uid(slug), kind, target_id, report)
+
+
+@router.get('/universes/{slug}/pending-changes')
+def pending_changes(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                    status: Literal['pending', 'accepted', 'rejected', 'superseded'] = 'pending',
+                    limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_pending_changes(who, uid(slug), status=status, campaign_ref=campaign_ref, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/pending-changes/{change_slug}/decision')
+def decide_pending_change(slug: Slug, change_slug: Slug, decision: PendingDecision, who: Actor, service: Access,
+                          campaign_ref: Campaign = None) -> dict:
+    """Le créateur garde sa version (`reject`) ou confirme celle de l'IA (`accept`)."""
+    return service.decide_pending_change(who, uid(slug), 'pending/' + change_slug, decision, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/conversations')
+def conversation_writes(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                        conversation_id: Annotated[str | None, Query(max_length=200)] = None) -> dict:
+    return service.list_conversation_writes(who, uid(slug), conversation_id=conversation_id, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/conversations/undo')
+def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.undo_conversation(who, uid(slug), request, campaign_ref=campaign_ref)
 
 
 @router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])

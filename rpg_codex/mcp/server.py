@@ -26,7 +26,9 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
+from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
+from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
                                       RelationCreate, RelationPatch, ReorderRequest, Source, UniverseCreate, UniversePatch)
@@ -48,7 +50,9 @@ Revision = Annotated[int, Field(strict=True, ge=1)]
 # une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
 AUTHORING = frozenset({'get_authoring_schema', 'create_universe', 'get_universe', 'update_universe', 'list_entities',
                        'get_entity', 'create_entity', 'update_entity', 'delete_entity', 'create_relation', 'update_relation',
-                       'delete_relation', 'reorder_children', 'get_provenance'})
+                       'delete_relation', 'reorder_children', 'get_provenance',
+                       # Tableau de bord, avant / après et annulation (lots 3 et 5)
+                       'get_universe_dashboard', 'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes'})
 DETAILED = ('validation_error', 'conflict', 'not_found')
 
 
@@ -92,7 +96,9 @@ class AuthoringSchema(BaseModel):
 
 
 class DeleteResult(BaseModel):
-    deleted: str
+    deleted: str | None
+    # Suppression d'un élément corrigé à la main : en attente du choix du créateur (UC-8), rien n'est supprimé.
+    pending_change: dict | None = None
 
 
 class ReorderResult(BaseModel):
@@ -112,6 +118,10 @@ AUTHORING_CONVENTIONS = [
     'Create referenced elements first (location before the race that lives there, race before its NPCs, scenario > act > scene).',
     'Every update or delete needs expected_revision from your last read; on `conflict`, read again, merge, retry.',
     'Each call writes one element atomically; a refused call changes nothing. Read error.details to fix and retry.',
+    'Pass the same conversation_id on every write of a chat: the creator can then undo the last writes of that conversation.',
+    'An element corrected by hand is never overwritten: your update or delete comes back with `pending_change` and waits '
+    'for the creator in the Studio (before / after). Do not retry it.',
+    'After each step, read get_universe_dashboard and tell the creator its summary and its important gaps.',
 ]
 
 
@@ -388,13 +398,13 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await authoring(ctx, lambda service, who: service.update_entity(who, universe_id, entity_id, patch,
                                                                                campaign_ref=campaign_ref), conversation_id)
 
-    @server.tool(description='Supprimer un élément (expected_revision obligatoire). Refusé tant qu’une relation ou un autre élément le référence : le message indique lequel. Son id n’est jamais réutilisé.', annotations=DELETE)
+    @server.tool(description='Supprimer un élément (expected_revision obligatoire). Refusé tant qu’une relation ou un autre élément le référence : le message indique lequel. Son id n’est jamais réutilisé. Élément corrigé à la main : suppression mise en attente (pending_change).', annotations=DELETE)
     async def delete_entity(universe_id: LocalId, entity_id: LocalId, expected_revision: Revision, ctx: Context,
-                            campaign_ref: CampaignRef | None = None) -> DeleteResult:
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
         def write(service, who):
-            service.delete_entity(who, universe_id, entity_id, expected_revision, campaign_ref=campaign_ref)
-            return {'deleted': entity_id}
-        return await authoring(ctx, write)
+            result = service.delete_entity(who, universe_id, entity_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': entity_id}
+        return await authoring(ctx, write, conversation_id)
 
     @server.tool(description='Créer un lien `relation/slug` entre deux éléments existants du même univers (contains, member_of, located_in, knows, allied_with, opposed_to, related_to). Visibilité MJ par défaut. Provenance « ai ».', annotations=WRITE)
     async def create_relation(universe_id: LocalId, relation: RelationCreate, ctx: Context, campaign_ref: CampaignRef | None = None,
@@ -412,13 +422,13 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await authoring(ctx, lambda service, who: service.update_relation(who, universe_id, relation_id, patch,
                                                                                  campaign_ref=campaign_ref), conversation_id)
 
-    @server.tool(description='Supprimer un lien (expected_revision obligatoire).', annotations=DELETE)
+    @server.tool(description='Supprimer un lien (expected_revision obligatoire). Lien corrigé à la main : suppression mise en attente (pending_change).', annotations=DELETE)
     async def delete_relation(universe_id: LocalId, relation_id: LocalId, expected_revision: Revision, ctx: Context,
-                              campaign_ref: CampaignRef | None = None) -> DeleteResult:
+                              campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
         def write(service, who):
-            service.delete_relation(who, universe_id, relation_id, expected_revision, campaign_ref=campaign_ref)
-            return {'deleted': relation_id}
-        return await authoring(ctx, write)
+            result = service.delete_relation(who, universe_id, relation_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': relation_id}
+        return await authoring(ctx, write, conversation_id)
 
     @server.tool(description='Réordonner tous les enfants d’un scénario/acte/scène (actes, scènes, rencontres ou indices) : liste complète id + position + expected_revision, appliquée d’un bloc. Provenance « ai ».', annotations=UPDATE)
     async def reorder_children(universe_id: LocalId, request: ReorderRequest, ctx: Context, campaign_ref: CampaignRef | None = None,
@@ -430,6 +440,57 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def get_provenance(universe_id: LocalId, resource_id: LocalId, ctx: Context,
                              campaign_ref: CampaignRef | None = None) -> ProvenanceResult:
         return await authoring(ctx, lambda service, who: service.get_provenance(who, universe_id, resource_id, campaign_ref=campaign_ref))
+
+    # ---- Tableau de bord, liste de tâches, avant / après et annulation (univers par chat, lots 3 à 5) ----
+    @server.tool(description='Tableau de bord de l’univers : bilan (durée de jeu estimée, complexité, niveau conseillé), manques à combler (code, gravité important/suggestion, élément, message en/fr) et règles de calcul. Calculé par le codex sans IA : même résultat dans le chat et dans le Studio (fingerprint). Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def get_universe_dashboard(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.universe_dashboard(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def get_universe_tasks(universe_id: LocalId, ctx: Context,
+                                 kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'scene_preparation'] | None = None,
+                                 state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None,
+                                 campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.universe_tasks(who, universe_id, kind=kind, state=state,
+                                                                             campaign_ref=campaign_ref))
+
+    @server.tool(description='Lancer la liste de tâches : met en file ce qui est à faire ou en erreur (tout, ou certains types / éléments ; redo_ready refait aussi ce qui est prêt). La préparation des scènes et la génération des portraits, voix et images partent ensuite d’elles-mêmes. Écriture codex:write.', annotations=WRITE)
+    async def launch_universe_tasks(universe_id: LocalId, ctx: Context, launch: TaskLaunch | None = None,
+                                    campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.launch_universe_tasks(who, universe_id, launch, campaign_ref=campaign_ref))
+
+    @server.tool(description='File des tâches de génération (portraits, voix, images de lieux) à traiter, du plus ancien au plus récent. Agent de génération seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
+    async def get_task_queue(ctx: Context, kind: Literal['npc_portrait', 'npc_voice', 'location_image'] | None = None,
+                             limit: Limit = 20, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.task_queue(who, kind=kind, limit=limit, offset=offset))
+
+    @server.tool(description='Matériau d’une tâche de génération : l’élément visé (PNJ ou lieu, vue MJ complète), son univers et sa race. Scope codex:prepare ; aucune écriture.', annotations=READ)
+    async def get_task_material(universe_id: LocalId, kind: Literal['npc_portrait', 'npc_voice', 'location_image'],
+                                target_id: LocalId, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.task_material(who, universe_id, kind, target_id))
+
+    @server.tool(description='Rapporter l’avancement d’une tâche de génération (in_progress, ready avec les références des médias produits, error avec un code) pour la request_revision lue dans la file. Scope codex:prepare.', annotations=UPDATE)
+    async def report_universe_task(universe_id: LocalId, kind: Literal['npc_portrait', 'npc_voice', 'location_image'],
+                                   target_id: LocalId, report: TaskReport, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.report_universe_task(who, universe_id, kind, target_id, report))
+
+    @server.tool(description='Modifications de l’IA en attente du créateur (éléments corrigés à la main) : avant / après, conversation, obsolète ou non. Le créateur décide dans le Studio ; aucune écriture.', annotations=READ)
+    async def list_pending_changes(universe_id: LocalId, ctx: Context,
+                                   status: Literal['pending', 'accepted', 'rejected', 'superseded'] = 'pending',
+                                   campaign_ref: CampaignRef | None = None, limit: Limit = 50, offset: Offset = 0) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.list_pending_changes(who, universe_id, status=status,
+            campaign_ref=campaign_ref, limit=limit, offset=offset))
+
+    @server.tool(description='Conversations de l’IA sur cet univers et leurs appels d’écriture (du plus récent au plus ancien), annulables ou déjà annulés. Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def list_conversation_writes(universe_id: LocalId, ctx: Context, conversation_id: ConversationId | None = None,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.list_conversation_writes(who, universe_id,
+            conversation_id=conversation_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Annuler les derniers appels d’écriture d’une conversation (count, ou "all") quand le créateur le demande : chaque élément revient à son état d’avant, en une transaction. Refus `conflict` si un élément a été modifié depuis par quelqu’un d’autre. Écriture codex:write.', annotations=UPDATE)
+    async def undo_conversation_writes(universe_id: LocalId, request: UndoRequest, ctx: Context,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.undo_conversation(who, universe_id, request, campaign_ref=campaign_ref))
 
     @server.tool(description='Lister les règles maison d’un univers (lot 8 du moteur de règles) : cible, mode replace/extend/add, recette en briques, statut et historique. Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
     async def list_house_rules(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,

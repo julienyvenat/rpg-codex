@@ -41,6 +41,8 @@ class ResourceView(BaseModel):
     lang: Lang | None = None
     content_lang: Lang | None = None
     resolved_rules: dict[str, Any] | None = None
+    # Écriture de l'IA mise en attente (élément corrigé à la main, univers par chat UC-8) : l'élément reste inchangé.
+    pending_change: dict[str, Any] | None = None
 
 
 class Page(BaseModel):

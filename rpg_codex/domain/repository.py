@@ -6,13 +6,16 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
+from datetime import datetime
+from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
 from .models import (Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Provenance,
-                     Universe, utc_now)
+                     Universe, UniverseVersion, WriteJournal, utc_now)
 from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
 
 
@@ -22,6 +25,28 @@ PARENTS = {"act": ("scenario_id", "scenario"), "scene": ("act_id", "act"),
 
 def current_version_in_session(session):
     return max(session.exec(select(SchemaVersion.version)).all())
+
+
+# Contenu éditable d'un élément, tel que le journal d'annulation et l'avant / après le conservent (univers par chat, lot 5).
+UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description")
+ENTITY_FIELDS = tuple(EntityCreate.model_fields)
+RELATION_FIELDS = tuple(RelationCreate.model_fields)
+
+
+def resource_kind(resource):
+    return "universe" if isinstance(resource, Universe) else "relation" if isinstance(resource, Relation) else "entity"
+
+
+def snapshot(resource):
+    fields = {"universe": UNIVERSE_FIELDS, "entity": ENTITY_FIELDS, "relation": RELATION_FIELDS}[resource_kind(resource)]
+    return {**{name: deepcopy(getattr(resource, name)) for name in fields}, "revision": resource.revision}
+
+
+def provenance_snapshot(row):
+    if row is None:
+        return None
+    return {name: value.isoformat() if isinstance(value, datetime) else value
+            for name, value in row.model_dump().items() if name not in ("universe_id", "resource_id")}
 
 
 # Allowed (source types, target types) of each relation kind.
@@ -51,7 +76,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -128,6 +153,7 @@ class Repository:
         patch = UniversePatch.model_validate(patch.model_dump(exclude_unset=True))
         with self.transaction() as session:
             resource = self._universe(session, universe_id)
+            before = snapshot(resource)
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             if any(changes.get(field, "missing") is None for field in ("name", "edition_id")):
                 raise DomainError("validation_error")
@@ -140,6 +166,7 @@ class Repository:
             for field, value in changes.items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._journal(session, universe_id, resource, "update", before)
             self._authored(session, universe_id, universe_id)
         return resource
 
@@ -154,6 +181,7 @@ class Repository:
             session.flush()
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._journal(session, value.universe_id, resource, "create")
             self._authored(session, value.universe_id, value.id)
         return resource
 
@@ -162,6 +190,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Entity, universe_id, entity_id)
+            before = snapshot(resource)
             original = {key: getattr(resource, key) for key in EntityCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             validated = EntityCreate.model_validate({**original, **changes})
@@ -174,6 +203,7 @@ class Repository:
             session.add(resource)
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._journal(session, universe_id, resource, "update", before)
             self._authored(session, universe_id, entity_id)
         return resource
 
@@ -313,8 +343,10 @@ class Repository:
             if {slot.entity_id for slot in slots} != {item.id for item in request.items}:
                 raise DomainError("validation_error")
             resources = []
+            befores = {}
             for item in request.items:
                 resource = self._resource(session, Entity, universe_id, item.id)
+                befores[item.id] = snapshot(resource)
                 self._revision(resource, item.expected_revision)
                 data = {**resource.data, "position": item.position}
                 validated = EntityCreate.model_validate({**{key: getattr(resource, key) for key in EntityCreate.model_fields}, "data": data})
@@ -328,7 +360,8 @@ class Repository:
                 session.add(resource)
                 self._sync_position(session, resource)
                 self._enqueue_index(session, resource)
-                self._authored(session, universe_id, resource.id)
+                self._journal(session, universe_id, resource, "update", befores[resource.id])
+                self._authored(session, universe_id, resource.id, keep_manual=True)
             return [resource for resource, _ in sorted(resources, key=lambda pair: (pair[1].data["position"], pair[0].id))]
 
     def _validate_relation(self, session, value: RelationCreate, exclude_id=None):
@@ -370,6 +403,7 @@ class Repository:
             resource = Relation(**value.model_dump())
             session.add(resource)
             session.flush()
+            self._journal(session, value.universe_id, resource, "create")
             self._authored(session, value.universe_id, value.id)
         return resource
 
@@ -378,6 +412,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Relation, universe_id, relation_id)
+            before = snapshot(resource)
             original = {key: getattr(resource, key) for key in RelationCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             validated = RelationCreate.model_validate({**original, **changes})
@@ -386,6 +421,7 @@ class Repository:
             for field, value in validated.model_dump().items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._journal(session, universe_id, resource, "update", before)
             self._authored(session, universe_id, relation_id)
         return resource
 
@@ -404,9 +440,11 @@ class Repository:
             if slot is not None:
                 session.delete(slot)
                 session.flush()
+            before = snapshot(resource)
             self._revision(resource, expected_revision)
             self._reserved(session, universe_id, entity_id).deleted = True
             self._enqueue_index(session, resource, deleted=True)
+            self._journal(session, universe_id, resource, "delete", before)
             self.forget_provenance(session, universe_id, entity_id)
             session.delete(resource)
 
@@ -414,8 +452,10 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Relation, universe_id, relation_id)
+            before = snapshot(resource)
             self._revision(resource, expected_revision)
             self._reserved(session, universe_id, relation_id).deleted = True
+            self._journal(session, universe_id, resource, "delete", before)
             self.forget_provenance(session, universe_id, relation_id)
             session.delete(resource)
 
@@ -424,8 +464,14 @@ class Repository:
     # _author); every repository write of that transaction (Studio, onboarding, versions, MCP) then records it.
     AUTHOR = "codex_author"
 
-    def _authored(self, session, universe_id, resource_id):
+    def _authored(self, session, universe_id, resource_id, *, keep_manual=False):
+        """`keep_manual` : un réordonnancement par l'IA ne touche que la position ; un élément corrigé à la main le reste
+        (son contenu ne change pas, et l'avant / après doit continuer de le protéger, lot 5)."""
         author = session.info.get(self.AUTHOR)
+        if keep_manual and author is not None and author[1] == "ai" and current_version_in_session(session) >= 10:
+            row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+            if row is None or row.updated_origin == "manual":
+                return
         if author is not None:
             self.record_provenance(session, universe_id, resource_id, *author)
 
@@ -444,6 +490,68 @@ class Repository:
         session.add(row)
         session.flush()
         return row
+
+    # Journal d'annulation (UC-10) : seules les écritures de l'IA portant une conversation y entrent, dans la transaction
+    # de l'écriture. Un appel d'outil = une transaction = un groupe, l'unité d'annulation.
+    JOURNAL_OFF = "codex_journal_off"
+    GROUP = "codex_journal_group"
+
+    def _journal(self, session, universe_id, resource, operation, before=None):
+        author = session.info.get(self.AUTHOR)
+        if author is None or author[1] != "ai" or not author[2] or session.info.get(self.JOURNAL_OFF):
+            return
+        if current_version_in_session(session) < 12 or session.get(UniverseVersion, universe_id) is not None:
+            return
+        group = session.info.setdefault(self.GROUP, uuid4().hex)
+        previous = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource.id})
+        session.add(WriteJournal(universe_id=universe_id, conversation_id=author[2], group_id=group, resource_id=resource.id,
+                                 resource_kind=resource_kind(resource), operation=operation, before=before,
+                                 before_provenance=provenance_snapshot(previous) if operation != "create" else None,
+                                 after_revision=None if operation == "delete" else resource.revision, actor_sub=author[0]))
+        session.flush()
+
+    @staticmethod
+    def restore_provenance(session, universe_id, resource_id, value):
+        """Remet la provenance telle qu'avant une écriture annulée (absente : supprimée)."""
+        if current_version_in_session(session) < 10:
+            return
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if value is None:
+            if row is not None:
+                session.delete(row)
+            return
+        fields = {name: datetime.fromisoformat(child) if name.endswith("_at") and child else child for name, child in value.items()}
+        if row is None:
+            row = Provenance(universe_id=universe_id, resource_id=resource_id, **fields)
+        else:
+            for name, child in fields.items():
+                setattr(row, name, child)
+        session.add(row)
+        session.flush()
+
+    def restore(self, universe_id, value: dict, kind: str):
+        """Recrée un élément supprimé par une écriture annulée, avec son id d'origine (jamais un autre élément)."""
+        with self.transaction() as session:
+            self._universe(session, universe_id)
+            reserved = self._reserved(session, universe_id, value["id"])
+            if reserved is None or not reserved.deleted:
+                raise DomainError("conflict")
+            fields = {key: child for key, child in value.items() if key != "revision"}
+            if kind == "entity":
+                validated = EntityCreate.model_validate(fields)
+                self._validate_entity(session, validated)
+                resource = Entity(**validated.model_dump(), revision=value["revision"] + 1)
+            else:
+                validated = RelationCreate.model_validate(fields)
+                self._validate_relation(session, validated)
+                resource = Relation(**validated.model_dump(), revision=value["revision"] + 1)
+            reserved.deleted = False
+            session.add(resource)
+            session.flush()
+            if kind == "entity":
+                self._sync_position(session, resource)
+                self._enqueue_index(session, resource)
+            return resource
 
     @staticmethod
     def forget_provenance(session, universe_id, resource_id):

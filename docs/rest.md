@@ -91,3 +91,18 @@ Un seul parcours, quatre points de départ, une vérification commune.
 | `POST /universes/{slug}/review/remove` | `{items: [{id, expected_revision}]}` : retire les fiches, l'arborescence de scénario rattachée (actes, scènes, rencontres, indices), leurs relations et révélations, et nettoie les références des fiches gardées (lieu ou PNJ d'une scène, cible d'indice, scène suivante). Tout ou rien ; 409 sur révision périmée. |
 
 Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que les fiches.
+
+## Univers par chat : tableau de bord, tâches, avant / après (lots 3 à 5)
+
+| Route | Rôle |
+|---|---|
+| `GET /universes/{slug}/dashboard` | Bilan (durée, complexité, niveau) et manques, calculés sans IA ; même résultat que MCP `get_universe_dashboard`. Vue complète. |
+| `GET /universes/{slug}/tasks` | Liste de tâches (portraits, voix, images de lieux, scènes) et avancement ; filtres `kind`, `state`. |
+| `POST /universes/{slug}/tasks/launch` | Corps facultatif `{kinds, target_ids, redo_ready}` : remet en file ce qui est à faire ou en erreur. `codex:write`. |
+| `GET /tasks/queue`, `GET /universes/{slug}/tasks/material`, `POST /universes/{slug}/tasks/report` | File de l'agent de génération, scope service `codex:prepare`. |
+| `GET /universes/{slug}/pending-changes` | Modifications de l'IA en attente (avant / après), filtre `status`. |
+| `POST /universes/{slug}/pending-changes/{slug}/decision` | `{decision: accept\|reject}` ; jeton utilisateur éditeur ; 409 si déjà décidée ou obsolète. |
+| `GET /universes/{slug}/conversations` | Écritures de l'IA par conversation. |
+| `POST /universes/{slug}/conversations/undo` | `{conversation_id, count}` : annule les derniers appels ; 409 `changed_since` si un élément a changé depuis. |
+
+Règles et contrats : [univers par chat](universe-chat.md).
