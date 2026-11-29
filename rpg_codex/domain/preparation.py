@@ -683,7 +683,8 @@ class PreparationMixin:
             prepared = self._prepared_universe(session, universe_id)
             for resource_id in dict.fromkeys(record.resource_ids):
                 known = (session.get(Entity, {"id": resource_id, "universe_id": universe_id}) is not None
-                         or session.get(PreparedElement, (resource_id, prepared)) is not None)
+                         or session.get(PreparedElement, (resource_id, prepared)) is not None
+                         or session.get(PreparedElement, (resource_id, universe_id)) is not None)  # ajout en direct
                 if not known:
                     raise DomainError("not_found")
                 row = session.get(ScenarioUsage, (universe_id, campaign_ref, record.scenario_id, resource_id))

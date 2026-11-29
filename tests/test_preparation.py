@@ -275,6 +275,9 @@ def test_improvisation_and_usage_of_a_campaign_with_its_version(setup, actors):
         npc_id="npc/mara", text={"fr": "Pas un pas de plus."}, session_ref="session/s1", author_kind="human_gm"),
         campaign_ref="campaign/b")
     assert line["universe_id"] == U and line["owner_id"] == "scene/dock"
+    used = access.record_usage(table, U, UsageRecord(scenario_id="scenario/light", resource_ids=[line["id"], "npc/mara"]),
+                               campaign_ref="campaign/b")
+    assert {line["id"], "npc/mara"} <= {u["resource_id"] for u in used["used"]}
     mine = access.list_prepared_elements(table, U, campaign_ref="campaign/b", owner_id="scene/dock", status="ready")
     assert line["id"] in [e["id"] for e in mine["items"]] and len(mine["items"]) == 4  # 3 prêts de la base + la réplique
     assert access.get_prepared_element(table, U, line["id"], campaign_ref="campaign/b")["text"] == {"fr": "Pas un pas de plus."}
