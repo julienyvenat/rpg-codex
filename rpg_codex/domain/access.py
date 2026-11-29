@@ -124,8 +124,8 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
             if campaign_ref != version.campaign_ref:
                 raise DomainError("not_found")
             policy_id = version.base_id
-        if actor.universe_scope is not None and policy_id != actor.universe_scope:
-            raise DomainError("not_found")  # jeton de la passerelle Claude limité à un univers
+        if actor.universe_scope is not None and (policy_id != actor.universe_scope or campaign_ref is not None):
+            raise DomainError("not_found")  # jeton de la passerelle Claude limité à un univers, sans campagne
         if campaign_ref is not None:
             self._campaign(campaign_ref)
             if session.get(CampaignUniverse, (campaign_ref, policy_id)) is None:

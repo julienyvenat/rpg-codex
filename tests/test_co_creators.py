@@ -79,6 +79,11 @@ def test_universe_scoped_token_reaches_only_its_universe(setup, actors):
     assert access.create_universe(fresh, UniverseCreate(id="universe/fresh", owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1",
                                                         name={"en": "Fresh"}))["owner_sub"] == owner.sub
     assert [u["id"] for u in access.my_universes(fresh)["items"]] == ["universe/fresh"]
+    # Sans campagne, même pour le créateur : jamais la version d'une campagne liée à l'univers.
+    for attempt in (lambda: access.get_universe(scoped, "universe/coast", campaign_ref="campaign/a"),
+                    lambda: access.create_entity(scoped, visible("quay", universe="coast"), campaign_ref="campaign/a")):
+        with failure("not_found"):
+            attempt()
 
 
 def test_my_universes_lists_creator_and_co_creator_roles(setup, actors):
