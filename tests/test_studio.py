@@ -33,7 +33,7 @@ def test_studio_shell_private_assets_csp_and_bilingual_access(http):
     client.headers['Authorization'] = 'Bearer ' + token('user/player', campaigns={'campaign/a': 'player'})
     assert client.get('/api/v1/universes/coast?campaign_ref=campaign/a&view=bilingual').status_code == 403
     context = client.get('/api/v1/universes/coast/studio-context?campaign_ref=campaign/a').json()
-    assert context == {'can_edit': False, 'can_reveal': False, 'owner': False, 'full_view': False, 'campaign_version': False}
+    assert context == {'can_edit': False, 'can_reveal': False, 'owner': False, 'co_creator': False, 'full_view': False, 'campaign_version': False}
 
 
 def test_preview_is_actual_server_player_projection_and_rechecks_membership(http):
