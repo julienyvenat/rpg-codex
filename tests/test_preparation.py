@@ -242,6 +242,36 @@ def test_usage_by_scenario_lists_unused_universe_elements(setup, actors):
         access.scenario_usage(player(actors), U, "scenario/light", campaign_ref="campaign/a")
 
 
+def test_improvisation_and_usage_of_a_campaign_with_its_version(setup, actors):
+    """Lot 6 : la table improvise dans la version de la campagne (MC-12) ; marque, suivi d'usage et suggestions la suivent,
+    les éléments préparés restent ceux de l'univers de base."""
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    access.store_prepared_elements(agent, U, "scene/dock", submit(0, *five()))
+    access.unlink_campaign(owner, U, "campaign/b")
+    access.link_campaign(owner, U, "campaign/b", version_from="base")
+    access.grant_service(owner, U, "service/table", "campaign/b", ["read", "write"])
+    table = actors("service/table", campaigns={"campaign/b": "gm"}, scopes=["codex:read", "codex:write"])
+    access.create_entity(table, visible("ferryman", type="npc", body={"fr": "Inventé en partie"}), campaign_ref="campaign/b")
+    mark = access.mark_improvised(table, U, ImprovisationMark(resource_id="npc/ferryman", session_ref="session/s1",
+                                                              author_kind="human_gm"), campaign_ref="campaign/b")
+    assert mark["resource_id"] == "npc/ferryman" and mark["campaign_ref"] == "campaign/b"
+    # Le Studio de la campagne le montre « improvisé » ; la base n'a rien reçu.
+    assert [e["id"] for e in access.list_entities(owner, U, campaign_ref="campaign/b", improvised=True)["items"]] == ["npc/ferryman"]
+    assert access.list_improvisations(owner, U, campaign_ref="campaign/b")["items"][0]["resource_id"] == "npc/ferryman"
+    assert access.list_entities(owner, U, improvised=True)["total"] == 0
+    narration = element_id("scene/dock", "narration", "main")
+    usage = access.record_usage(table, U, UsageRecord(scenario_id="scenario/light", resource_ids=["scene/dock", narration]),
+                                campaign_ref="campaign/b")
+    assert {u["resource_id"] for u in usage["used"]} == {"scene/dock", narration} and usage["universe_id"] == U
+    usage = access.scenario_usage(table, U, "scenario/light", campaign_ref="campaign/b", lang="fr")
+    assert {"id": "npc/ferryman", "name": "Public name", "in_scenario": False, "improvised": True} in usage["unused"]["npc"]
+    assert narration not in usage["unused_prepared"] and len(usage["unused_prepared"]) == 4
+    access.unmark_improvised(owner, U, "npc/ferryman", campaign_ref="campaign/b")
+    assert access.list_entities(owner, U, campaign_ref="campaign/b", improvised=True)["total"] == 0
+
+
 def test_deleting_a_scene_removes_its_prepared_elements_and_request(setup, actors):
     access, _, owner = setup
     agent = preparer(actors)
