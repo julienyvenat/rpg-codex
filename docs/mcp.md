@@ -79,6 +79,12 @@ d'AccessService comme REST ; les champs absents des vues joueurs restent absents
 Les comptes service ont besoin d'une délégation explicite par univers/campagne
 et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un outil.
 
+### Cartes et univers en texte seul (même CDC, lots 6 et 8)
+
+`list_rule_editions`, `attach_rules_system`, `list_maps`, `get_map`, `generate_map`, `import_map`,
+`import_foundry_scene`, `place_locations`, `update_map`, `delete_map` : mêmes droits et validations que REST,
+provenance « ai » avec `conversation_id`. Règles : [cartes et texte seul](universe-maps.md).
+
 ### Vue joueur (`view`)
 
 Les six outils de lecture de lore (`search_lore`, `get_location`, `get_npc`, `get_ability`,

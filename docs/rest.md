@@ -106,3 +106,20 @@ Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que 
 | `POST /universes/{slug}/conversations/undo` | `{conversation_id, count}` : annule les derniers appels ; 409 `changed_since` si un élément a changé depuis. |
 
 Règles et contrats : [univers par chat](universe-chat.md).
+
+## Univers par chat : cartes et texte seul (lots 6 et 8)
+
+| Route | Rôle |
+|---|---|
+| `GET /rule-editions` | Éditions de rpg-rules ; `text_only` marque l'édition `text-only` (système absent). |
+| `POST /universes/{slug}/attach-rules` | `{edition_id, expected_revision}` : rattache un système à un univers en texte seul ; rend `to_link`. |
+| `GET /universes/{slug}/maps` | Cartes de l'univers et lieux placés (vue joueur : cartes `players`, lieux révélés). |
+| `POST /universes/{slug}/maps/import` | Carte PNG, JPEG ou WebP (`image_base64`) et lieux placés. 201. |
+| `POST /universes/{slug}/maps/foundry` | Scène Foundry VTT (`scene`) et son image de fond (`image_base64`). 201. |
+| `POST /universes/{slug}/maps/generate` | Carte générée par rpg-media (`prompt`, `width`, `height`) ; 503 `map_generation_pending` : rappeler à l'identique. 201. |
+| `GET /universes/{slug}/maps/{map_slug}`, `GET …/image` | Carte et son image. |
+| `PATCH /universes/{slug}/maps/{map_slug}` | `{expected_revision, name?, visibility?, world?}`. |
+| `PUT /universes/{slug}/maps/{map_slug}/places` | `{expected_revision, places, remove}` : place, déplace ou retire des lieux. |
+| `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
+
+Règles et contrats : [cartes et texte seul](universe-maps.md).

@@ -47,7 +47,9 @@ Les baselines 1–6 créent désormais la forme d'origine de ces cinq tables
 `ALTER TABLE` transactionnels, SQLite par reconstruction transactionnelle (FK actives).
 Les versions 8 à 11 ajoutent les règles maison, les versions de campagne, la provenance et la
 [préparation](preparation.md) ; la version 12 ajoute la liste de tâches, l'avant / après et le journal
-d'annulation des écritures de l'IA ([univers par chat](universe-chat.md)).
+d'annulation des écritures de l'IA ([univers par chat](universe-chat.md)) ; la version 13 ajoute
+les cartes, leurs lieux placés et la colonne `rules_system` de l'univers (système nommé d'un univers en
+texte seul, même CDC, lots 6 et 8).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier
