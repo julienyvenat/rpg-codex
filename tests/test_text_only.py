@@ -113,3 +113,20 @@ def test_archive_round_trip_keeps_the_declared_system(setup):
     report = access.import_archive(owner, U, archive, dry_run=True)
     access.import_archive(owner, U, archive, dry_run=False, expected_revisions=report['required_revisions'])
     assert access.get_universe(owner, U)['rules_system'] == STARFINDER
+
+
+@pytest.mark.skipif(not __import__('os').environ.get('CODEX_TEST_RULES_URL'), reason='Set CODEX_TEST_RULES_URL for the real rules service')
+def test_real_rules_lists_text_only_and_validates_the_attached_edition(setup):
+    import os
+    from rpg_codex.core.rules import RulesProvider
+    access, membership, owner = setup
+    access.rules = RulesProvider(os.environ['CODEX_TEST_RULES_URL'], development=True)
+    editions = {row['id']: row for row in access.rule_editions(owner, lang='fr')['items']}
+    assert editions['text-only']['text_only'] is True and editions['text-only']['name'].startswith('Texte seul')
+    assert editions['dnd5e-srd-5.2.1']['text_only'] is False and editions['dnd5e-srd-5.2.1']['name'] != 'dnd5e-srd-5.2.1'
+    access.create_universe(owner, UniverseCreate(id=U, owner_sub=owner.sub, edition_id='text-only', rules_system=STARFINDER,
+                                                 name={'en': 'Pact'}))
+    with failure('validation_error'):
+        access.attach_rules_system(owner, U, 'starfinder-1e', 1)
+    attached = access.attach_rules_system(owner, U, 'dnd5e-srd-5.2.1', 1)
+    assert attached['universe']['edition_id'] == 'dnd5e-srd-5.2.1'
