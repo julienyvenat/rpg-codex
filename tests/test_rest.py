@@ -26,13 +26,13 @@ def http(setup, tmp_path):
     jwks = tmp_path / 'rest-jwks.json'
     jwks.write_text(json.dumps({'keys': [public]}))
     app = create_app(Settings(data_dir=tmp_path, development=True, issuer='urn:rpg:dev:local', jwks_file=jwks), access_service=access)
-    def token(subject='user/owner', scopes=None, campaigns=None, lifetime=300):
+    def token(subject='user/owner', scopes=None, campaigns=None, lifetime=300, **extra):
         now = int(time.time())
         claims = dict(iss='urn:rpg:dev:local', aud='rpg-codex', sub=subject, iat=now, nbf=now, exp=now+lifetime,
                       jti=str(uuid4()), token_use='service' if subject.startswith('service/') else 'user',
                       scope=scopes if scopes is not None else ['codex:read', 'codex:write', 'codex:reveal'],
                       roles=['service'] if subject.startswith('service/') else ['user'],
-                      campaigns=campaigns if campaigns is not None else {'campaign/a': 'gm', 'campaign/b': 'gm'})
+                      campaigns=campaigns if campaigns is not None else {'campaign/a': 'gm', 'campaign/b': 'gm'}, **extra)
         return jwt.encode(claims, key, algorithm='RS256', headers={'kid': 'rest-key', 'typ': 'at+jwt'})
     with TestClient(app, base_url='http://localhost') as client:
         client.headers['Authorization'] = 'Bearer ' + token()

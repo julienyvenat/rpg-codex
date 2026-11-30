@@ -235,7 +235,8 @@ class ArchiveService:
         universe, mode = self.access._context(session, actor, universe_id, campaign_ref, operation)
         if mode != "full":
             raise DomainError("forbidden")
-        if actor.sub != universe.owner_sub:
+        co_creator = campaign_ref is None and self.access._co_candidate(actor, universe_id)  # rôle courant vérifié par _context
+        if actor.sub != universe.owner_sub and not co_creator:
             grant = session.get(UniverseGMGrant, (universe_id, actor.sub)) if actor.token_use == "user" else None
             if actor.token_use == "user" and (grant is None or not grant.can_edit):
                 raise DomainError("forbidden")

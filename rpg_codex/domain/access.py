@@ -91,6 +91,23 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
         if not result["active"] or role is not None and result["role"] != role:
             raise DomainError("forbidden")
 
+    @staticmethod
+    def _co_candidate(actor, universe_id):
+        """Univers où le rôle de co-créateur est à vérifier : désigné par le claim `universes`, ou visé par un jeton limité
+        à cet univers (passerelle Claude), qui ne dépend ainsi jamais de la fraîcheur du claim."""
+        return actor.token_use == "user" and (universe_id in actor.co_created or universe_id == actor.universe_scope)
+
+    def _co_creator(self, actor, universe_id):
+        """Rôle COURANT de co-créateur (hub) ; le claim `universes` du jeton ne fait que désigner les univers à vérifier."""
+        try:
+            result = self.membership.co_creator(actor.sub, universe_id)
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if (not isinstance(result, dict) or result.get("subject") != actor.sub or result.get("universe_id") != universe_id
+                or type(result.get("active")) is not bool or result.get("role") not in (None, "co_creator")):
+            raise DomainError("service_unavailable")
+        return result["active"] and result["role"] == "co_creator"
+
     def _context(self, session, actor, universe_id, campaign_ref, operation):
         universe, mode = self._authorize(session, actor, universe_id, campaign_ref, operation)
         if operation == "write":
@@ -107,6 +124,8 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
             if campaign_ref != version.campaign_ref:
                 raise DomainError("not_found")
             policy_id = version.base_id
+        if actor.universe_scope is not None and (policy_id != actor.universe_scope or campaign_ref is not None):
+            raise DomainError("not_found")  # jeton de la passerelle Claude limité à un univers, sans campagne
         if campaign_ref is not None:
             self._campaign(campaign_ref)
             if session.get(CampaignUniverse, (campaign_ref, policy_id)) is None:
@@ -115,6 +134,13 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
         if owner:
             if operation != "read":
                 self._current(actor, campaign_ref, role="gm" if campaign_ref else None)
+            return universe, self._narrow(operation, "full")
+        if campaign_ref is None and self._co_candidate(actor, policy_id):
+            # Co-créateur invité (UC-4) : mêmes droits que le créateur sur l'univers de base, jamais ses réglages (_owner).
+            if not self._co_creator(actor, policy_id):
+                raise DomainError("not_found")
+            if operation != "read":
+                self._current(actor)
             return universe, self._narrow(operation, "full")
         if campaign_ref is None or actor.campaigns.get(campaign_ref) not in ("gm", "player"):
             raise DomainError("not_found")
@@ -138,7 +164,8 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
     def _owner(self, session, actor, universe_id, *, write=False):
         self._actor(actor, "write" if write else "read")
         universe = self.repository._universe(session, universe_id)
-        if actor.token_use != "user" or actor.sub != universe.owner_sub or self._version_of(session, universe_id) is not None:
+        if (actor.token_use != "user" or actor.sub != universe.owner_sub or self._version_of(session, universe_id) is not None
+                or actor.universe_scope is not None):  # jeton de la passerelle : jamais les réglages de l'univers
             raise DomainError("not_found")
         if write:
             self._current(actor)
@@ -309,6 +336,8 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
         self._actor(actor, "write")
         if actor.token_use != "user" or value.owner_sub != actor.sub:
             raise DomainError("forbidden")
+        if actor.universe_scope is not None and value.id != actor.universe_scope:
+            raise DomainError("forbidden")
         self._current(actor)
         with self.repository.transaction() as session:
             self._author(session, actor)
@@ -341,9 +370,11 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
             version = self._version_of(session, universe_id)
             policy_id = version.base_id if version is not None else universe_id
             grant = session.get(UniverseGMGrant, (policy_id, actor.sub)) if actor.token_use == 'user' else None
-            can_edit = mode == 'full' and (owner or grant is not None and (grant.can_edit or version is not None))
+            co_creator = mode == 'full' and campaign_ref is None and not owner and self._co_candidate(actor, policy_id)
+            can_edit = mode == 'full' and (owner or co_creator or grant is not None and (grant.can_edit or version is not None))
             return {'can_edit': can_edit, 'can_reveal': can_edit and campaign_ref is not None
-                    and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'full_view': mode == 'full',
+                    and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'co_creator': co_creator,
+                    'full_view': mode == 'full',
                     'campaign_version': version is not None}
 
     @routed
@@ -383,7 +414,9 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
                 try:
                     _, mode = self._context(session, actor, universe.id, campaign_ref, "read")
                 except DomainError as error:
-                    if error.code in ("not_found", "forbidden"):
+                    # Hub injoignable pour un univers co-créé : on l'omet, la liste des autres univers reste servie.
+                    if error.code in ("not_found", "forbidden") or error.code == "service_unavailable" \
+                            and universe.owner_sub != actor.sub and self._co_candidate(actor, universe.id):
                         continue
                     raise
                 fields = universe.model_dump() if mode == "full" else {
@@ -395,6 +428,32 @@ class AccessService(HouseRulesMixin, VersionsMixin, PreparationMixin, DashboardM
     def _with_pending(result, pending):
         """Écriture directe : le résultat ; mise en attente (avant / après, UC-8) : l'élément inchangé et la proposition."""
         return result if pending is None else {**(result or {}), "pending_change": pending}
+
+    def my_universes(self, actor, *, lang="en"):
+        """Univers où l'utilisateur crée : les siens et ceux dont il est co-créateur (rôle courant), sans campagne."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        if actor.token_use != "user":
+            raise DomainError("forbidden")
+        values = []
+        with self.repository.transaction() as session:
+            for universe in session.exec(select(Universe).order_by(Universe.id)):
+                if universe.owner_sub != actor.sub and not self._co_candidate(actor, universe.id):
+                    continue
+                try:
+                    _, mode = self._context(session, actor, universe.id, None, "read")
+                except DomainError as error:
+                    # Hub injoignable pour un univers co-créé : on l'omet, les univers du membre restent listés.
+                    if error.code in ("not_found", "forbidden") or error.code == "service_unavailable" \
+                            and universe.owner_sub != actor.sub:
+                        continue
+                    raise
+                if mode != "full" or self._version_of(session, universe.id) is not None:
+                    continue
+                values.append({**self._localize({"id": universe.id, "name": universe.name, "description": universe.description,
+                                                 "edition_id": universe.edition_id, "revision": universe.revision}, lang),
+                               "role": "creator" if universe.owner_sub == actor.sub else "co_creator", "lang": lang})
+        return {"items": values, "total": len(values), "lang": lang}
 
     @routed
     def update_universe(self, actor, universe_id, patch: UniversePatch, *, campaign_ref=None):

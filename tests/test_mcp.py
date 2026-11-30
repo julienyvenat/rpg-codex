@@ -90,7 +90,7 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    # Règles maison (moteur de règles, lot 8)
                                                    'list_house_rules', 'get_house_rules_context', 'propose_house_rule', 'decide_house_rule',
                                                    # Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
-                                                   'get_authoring_schema', 'create_universe', 'get_universe', 'update_universe',
+                                                   'get_authoring_schema', 'list_my_universes', 'create_universe', 'get_universe', 'update_universe',
                                                    'list_entities', 'get_entity', 'delete_entity', 'create_relation',
                                                    'update_relation', 'delete_relation', 'reorder_children', 'get_provenance',
                                                    # Préparation du scénario (CDC « Préparation du scénario en amont », lot 0)
@@ -133,7 +133,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 44  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario et 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5)
+                        assert len(listed.tools) == 45  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario et 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5) et list_my_universes (lot 1)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())
