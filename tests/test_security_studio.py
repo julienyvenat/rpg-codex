@@ -60,7 +60,7 @@ def test_player_permissions_preview_options_bilingual_and_metadata(http):
     assert client.get('/api/v1/universes/coast/preview-player?campaign_ref=campaign/b').json()['entities']==[]
     client.headers['Authorization']='Bearer '+token('user/player',campaigns={'campaign/a':'player'})
     assert client.get('/api/v1/universes/coast/entities?campaign_ref=campaign/a').json()['items']==preview['entities']
-    assert client.get('/api/v1/universes/coast/studio-context?campaign_ref=campaign/a').json()=={'can_edit':False,'can_reveal':False,'owner':False,'full_view':False,'campaign_version':False}
+    assert client.get('/api/v1/universes/coast/studio-context?campaign_ref=campaign/a').json()=={'can_edit':False,'can_reveal':False,'owner':False,'co_creator':False,'full_view':False,'campaign_version':False}
     for path in ('rules-options?type=monster&campaign_ref=campaign/a','preview-player?campaign_ref=campaign/a','?campaign_ref=campaign/a&view=bilingual'):
         url='/api/v1/universes/coast'+('' if path.startswith('?') else '/')+path
         assert client.get(url).status_code==403

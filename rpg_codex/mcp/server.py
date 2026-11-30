@@ -50,7 +50,7 @@ ConversationId = Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,19
 Revision = Annotated[int, Field(strict=True, ge=1)]
 # Outils d'écriture du créateur (lot 0) : leurs erreurs de validation et de conflit portent des détails exploitables par
 # une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
-AUTHORING = frozenset({'get_authoring_schema', 'create_universe', 'get_universe', 'update_universe', 'list_entities',
+AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_universe', 'get_universe', 'update_universe', 'list_entities',
                        'get_entity', 'create_entity', 'update_entity', 'delete_entity', 'create_relation', 'update_relation',
                        'delete_relation', 'reorder_children', 'get_provenance',
                        # Tableau de bord, avant / après et annulation (lots 3 et 5)
@@ -98,6 +98,13 @@ class AuthoringSchema(BaseModel):
     relation_kinds: dict[str, dict[str, list[str]]]
     schemas: dict[str, dict]
     conventions: list[str]
+
+
+class MyUniverses(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    items: list[dict]
+    total: int
+    lang: str
 
 
 class DeleteResult(BaseModel):
@@ -410,6 +417,10 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                                    'name': name, 'description': description, 'rules_system': rules_system})
             return service.create_universe(who, value)
         return await authoring(ctx, write, conversation_id)
+
+    @server.tool(description='Lister les univers où l’appelant crée : ceux qu’il a créés (role creator) et ceux dont il est co-créateur invité (role co_creator), avec leur révision. Jeton utilisateur ; lecture seule.', annotations=READ)
+    async def list_my_universes(ctx: Context, lang: Lang = 'en') -> MyUniverses:
+        return await authoring(ctx, lambda service, who: service.my_universes(who, lang=lang))
 
     @server.tool(description='Lire un univers avec sa révision (à passer en expected_revision). bilingual=true rend les textes {en, fr} tels que stockés, pour les modifier ; aucune écriture.', annotations=READ)
     async def get_universe(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None, lang: Lang = 'en',
