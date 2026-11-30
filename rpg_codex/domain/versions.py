@@ -129,7 +129,7 @@ class VersionsMixin:
         target = version_id(base.id)
         if session.get(Universe, target) is not None:
             raise DomainError("conflict")
-        session.add(Universe(id=target, owner_sub=base.owner_sub, edition_id=origin.edition_id,
+        session.add(Universe(id=target, owner_sub=base.owner_sub, edition_id=origin.edition_id, rules_system=origin.rules_system,
                              name=dict(origin.name), description=dict(origin.description) if origin.description else None))
         session.flush()
         session.add(ReservedId(id=target, universe_id=target))

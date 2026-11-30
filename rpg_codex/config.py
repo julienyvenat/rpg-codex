@@ -41,6 +41,10 @@ class Settings:
             from rpg_codex.core.rules import RulesProvider
             RulesProvider(self.rules_origin, development=self.development)
 
+        if self.media_origin is not None:
+            from rpg_codex.core.media import MediaMaps
+            MediaMaps(self.media_origin, lambda: "", development=self.development)
+
         if self.embedding_provider not in ("disabled", "deterministic", "http"):
             raise ValueError("Invalid embedding provider")
         if self.embedding_provider == "deterministic" and not self.development:

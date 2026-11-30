@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 
@@ -39,6 +39,8 @@ class Universe(Versioned, table=True):
     edition_id: str = Field(max_length=100)
     name: dict = Field(sa_column=Column(JSON, nullable=False))
     description: dict | None = Field(default=None, sa_column=Column(JSON))
+    # Système de règles absent de la plateforme, nommé par le créateur (édition « text-only » seulement, migration 13).
+    rules_system: str | None = Field(default=None, max_length=100)
 
 
 class Entity(Versioned, table=True):
@@ -165,6 +167,48 @@ class Provenance(SQLModel, table=True):
     updated_by: str = Field(max_length=200)
     updated_conversation: str | None = Field(default=None, max_length=200)
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class UniverseMap(Versioned, table=True):
+    """Carte d'un univers (CDC « Créer un univers par chat », lot 6) : image générée par rpg-media, PNG importé ou scène
+    Foundry VTT. L'image est conservée ici, réencodée ; une carte au plus est la carte du monde (``world``), lue par la table (UC-21)."""
+    __tablename__ = "codex_map"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "id"),
+        CheckConstraint("source IN ('generated','png','foundry')", name="codex_map_source"),
+        CheckConstraint("visibility IN ('gm','players')", name="codex_map_visibility"),
+        CheckConstraint("mime IN ('image/png','image/jpeg','image/webp')", name="codex_map_mime"),
+        CheckConstraint("width > 0 AND height > 0", name="codex_map_size"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True, max_length=200)
+    name: dict = Field(sa_column=Column(JSON, nullable=False))
+    source: str
+    visibility: str = "gm"
+    world: bool = False
+    mime: str = Field(max_length=20)
+    width: int
+    height: int
+    sha256: str = Field(max_length=64)
+    image: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    # Origine : {"asset_ref", "prompt", "provider"} (générée), {"filename"} (PNG), {"scene", "grid", "notes"} (Foundry).
+    origin: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+
+
+class MapPlace(SQLModel, table=True):
+    """Position d'un lieu sur une carte, en fraction de la largeur et de la hauteur (0 à 1) ; un lieu par carte au plus."""
+    __tablename__ = "codex_map_place"
+    __table_args__ = (
+        ForeignKeyConstraint(["universe_id", "map_id"], ["codex_map.universe_id", "codex_map.id"]),
+        ForeignKeyConstraint(["universe_id", "location_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+        CheckConstraint("x >= 0 AND x <= 1 AND y >= 0 AND y <= 1", name="codex_map_place_bounds"),
+    )
+    universe_id: str = Field(primary_key=True, max_length=200)
+    map_id: str = Field(primary_key=True, max_length=200)
+    location_id: str = Field(primary_key=True, max_length=200, index=True)
+    x: float
+    y: float
 
 
 class HouseRule(Versioned, table=True):
@@ -299,7 +343,7 @@ class PendingChange(SQLModel, table=True):
     à rejouer, telle que validée à la proposition, sur la révision `base_revision`. Règles dans domain/pending.py."""
     __tablename__ = "codex_pending_change"
     __table_args__ = (
-        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_pending_kind"),
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_pending_kind"),
         CheckConstraint("operation IN ('update','delete')", name="codex_pending_operation"),
         CheckConstraint("status IN ('pending','accepted','rejected','superseded')", name="codex_pending_status"),
     )
@@ -326,7 +370,7 @@ class WriteJournal(SQLModel, table=True):
     Une ligne par élément écrit ; `group_id` regroupe les lignes d'un même appel d'outil (unité d'annulation)."""
     __tablename__ = "codex_write_journal"
     __table_args__ = (
-        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_journal_kind"),
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_journal_kind"),
         CheckConstraint("operation IN ('create','update','delete')", name="codex_journal_operation"),
     )
     seq: int | None = Field(default=None, primary_key=True)

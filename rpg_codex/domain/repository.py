@@ -14,9 +14,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
-from .models import (Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Provenance,
-                     Universe, UniverseVersion, WriteJournal, utc_now)
-from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
+from .models import (Entity, MapPlace, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+                     Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
+from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
+                      UniverseCreate, UniversePatch, rules_system_issue)
 
 
 PARENTS = {"act": ("scenario_id", "scenario"), "scene": ("act_id", "act"),
@@ -28,12 +29,14 @@ def current_version_in_session(session):
 
 
 # Contenu éditable d'un élément, tel que le journal d'annulation et l'avant / après le conservent (univers par chat, lot 5).
-UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description")
+UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description", "rules_system")
 ENTITY_FIELDS = tuple(EntityCreate.model_fields)
 RELATION_FIELDS = tuple(RelationCreate.model_fields)
 
 
 def resource_kind(resource):
+    if isinstance(resource, UniverseMap):
+        return "map"
     return "universe" if isinstance(resource, Universe) else "relation" if isinstance(resource, Relation) else "entity"
 
 
@@ -76,7 +79,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -157,11 +160,22 @@ class Repository:
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             if any(changes.get(field, "missing") is None for field in ("name", "edition_id")):
                 raise DomainError("validation_error")
+            if changes.get("rules_system") is not None and current_version_in_session(session) < 13:
+                raise DomainError("schema_not_initialized")
+            # Leaving text-only (late attachment, UC-24) forgets the declared system unless the patch names one.
+            if (patch.edition_id and patch.edition_id != TEXT_ONLY_EDITION and resource.edition_id == TEXT_ONLY_EDITION
+                    and "rules_system" not in changes):
+                changes["rules_system"] = None
+            issue = rules_system_issue(changes.get("edition_id", resource.edition_id),
+                                       changes.get("rules_system", resource.rules_system))
+            if issue:
+                raise DomainError("validation_error", [detail("rules_system", "rules_system_mismatch", issue)])
             # Edition migration of referenced rules is delivered by ticket 05.
             if patch.edition_id and patch.edition_id != resource.edition_id:
                 for entity in session.exec(select(Entity).where(Entity.universe_id == universe_id)):
                     if entity.type == "encounter" or entity.data.get("stat_block") or entity.data.get("rules_ref"):
-                        raise DomainError("conflict")
+                        raise DomainError("conflict", [detail("edition_id", "rules_references", f"{entity.id} references "
+                            "the rules of the current edition; remove its rules references before changing the edition.")])
             self._revision(resource, patch.expected_revision)
             for field, value in changes.items():
                 setattr(resource, field, value)
@@ -442,11 +456,25 @@ class Repository:
                 session.flush()
             before = snapshot(resource)
             self._revision(resource, expected_revision)
+            self._unplace(session, universe_id, entity_id)
             self._reserved(session, universe_id, entity_id).deleted = True
             self._enqueue_index(session, resource, deleted=True)
             self._journal(session, universe_id, resource, "delete", before)
             self.forget_provenance(session, universe_id, entity_id)
             session.delete(resource)
+
+    @staticmethod
+    def _unplace(session, universe_id, location_id):
+        """A deleted location leaves every map it was placed on; each such map gets a new revision."""
+        if current_version_in_session(session) < 13:
+            return
+        for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id)):
+            card = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})
+            card.revision += 1
+            card.updated_at = utc_now()
+            session.add(card)
+            session.delete(place)
+        session.flush()
 
     def delete_relation(self, universe_id: str, relation_id: str, expected_revision: int):
         with self.transaction() as session:

@@ -29,9 +29,11 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapId, MapImport, MapPatch, PlacesUpdate
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
-                                      RelationCreate, RelationPatch, ReorderRequest, Source, UniverseCreate, UniversePatch)
+                                      RelationCreate, RelationPatch, ReorderRequest, RulesSystemName, Source, UniverseCreate,
+                                      UniversePatch)
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=200)]
 Offset = Annotated[int, Field(strict=True, ge=0)]
@@ -52,8 +54,11 @@ AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_univ
                        'get_entity', 'create_entity', 'update_entity', 'delete_entity', 'create_relation', 'update_relation',
                        'delete_relation', 'reorder_children', 'get_provenance',
                        # Tableau de bord, avant / après et annulation (lots 3 et 5)
-                       'get_universe_dashboard', 'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes'})
-DETAILED = ('validation_error', 'conflict', 'not_found')
+                       'get_universe_dashboard', 'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes',
+                       # Lots 6 et 8 : cartes, lieux placés, système de règles absent puis rattaché.
+                       'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map', 'generate_map', 'import_map',
+                       'import_foundry_scene', 'place_locations', 'update_map', 'delete_map'})
+DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid')
 
 
 class ServiceInfo(BaseModel):
@@ -112,6 +117,48 @@ class ReorderResult(BaseModel):
     items: list[ResourceView]
 
 
+class EditionChoice(BaseModel):
+    id: str
+    name: str
+    text_only: bool
+
+
+class RuleEditions(BaseModel):
+    items: list[EditionChoice]
+    text_only_edition: str
+    lang: str
+
+
+class AttachResult(BaseModel):
+    universe: ResourceView
+    previous_rules_system: str | None
+    to_link: list[dict]
+    # Univers corrigé à la main : le rattachement attend le choix du créateur (UC-8), rien n'est changé.
+    pending_change: dict | None = None
+
+
+class MapView(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    universe_id: str
+    source: str
+    visibility: str
+    world: bool
+    width: int
+    height: int
+    revision: int
+    image_url: str
+    places: list[dict]
+
+
+class MapPage(BaseModel):
+    items: list[MapView]
+    total: int
+    limit: int
+    offset: int
+    lang: str
+
+
 class ProvenanceResult(BaseModel):
     universe_id: str
     resource_id: str
@@ -129,6 +176,12 @@ AUTHORING_CONVENTIONS = [
     'An element corrected by hand is never overwritten: your update or delete comes back with `pending_change` and waits '
     'for the creator in the Studio (before / after). Do not retry it.',
     'After each step, read get_universe_dashboard and tell the creator its summary and its important gaps.',
+    'Rules system: ask it first (list_rule_editions). If it is not on the platform, create the universe with edition_id '
+    '"text-only" and name the system in rules_system (e.g. "Starfinder"): the table then refers every action to the GM. '
+    'When the system is added later, attach it with attach_rules_system, then link NPCs and items to its rules.',
+    'Maps: generate_map (from the discussion), import_map (PNG/JPEG/WebP in base64) or import_foundry_scene (Foundry VTT '
+    'scene export + its background image). Place existing locations with fractions x, y in [0, 1] of the image '
+    '(0, 0 = top left) via place_locations; world=true marks the world map shown by the table.',
 ]
 
 
@@ -353,14 +406,15 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                     'schemas': schemas, 'conventions': AUTHORING_CONVENTIONS}
         return await authoring(ctx, read)
 
-    @server.tool(description='Créer un univers dont l’appelant (jeton utilisateur) devient le créateur. universe_id `universe/slug`, nom {en, fr}, edition_id du système de règles. Provenance « ai » ; conversation_id facultatif.', annotations=WRITE)
+    @server.tool(description='Créer un univers dont l’appelant (jeton utilisateur) devient le créateur. universe_id `universe/slug`, nom {en, fr}, edition_id du système de règles (list_rule_editions) ; système absent de la plateforme : edition_id "text-only" et rules_system (ex. "Starfinder"). Provenance « ai » ; conversation_id facultatif.', annotations=WRITE)
     async def create_universe(universe_id: LocalId, name: Localized, edition_id: EditionId, ctx: Context,
-                              description: Localized | None = None, conversation_id: ConversationId | None = None) -> ResourceView:
+                              description: Localized | None = None, rules_system: RulesSystemName | None = None,
+                              conversation_id: ConversationId | None = None) -> ResourceView:
         def write(service, who):
             if who.token_use != 'user':
                 raise DomainError('forbidden')
             value = UniverseCreate.model_validate({'id': universe_id, 'owner_sub': who.sub, 'edition_id': edition_id,
-                                                   'name': name, 'description': description})
+                                                   'name': name, 'description': description, 'rules_system': rules_system})
             return service.create_universe(who, value)
         return await authoring(ctx, write, conversation_id)
 
@@ -374,7 +428,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await authoring(ctx, lambda service, who: service.get_universe(who, universe_id, campaign_ref=campaign_ref,
                                                                              lang=lang, bilingual=bilingual))
 
-    @server.tool(description='Modifier nom, description ou edition_id d’un univers. expected_revision obligatoire : refus `conflict` si l’univers a changé depuis la lecture. Provenance « ai ».', annotations=UPDATE)
+    @server.tool(description='Modifier nom, description, edition_id ou rules_system (système nommé d’un univers en texte seul) d’un univers. expected_revision obligatoire : refus `conflict` si l’univers a changé depuis la lecture. Provenance « ai ».', annotations=UPDATE)
     async def update_universe(universe_id: LocalId, patch: UniversePatch, ctx: Context, campaign_ref: CampaignRef | None = None,
                               conversation_id: ConversationId | None = None) -> ResourceView:
         return await authoring(ctx, lambda service, who: service.update_universe(who, universe_id, patch, campaign_ref=campaign_ref),
@@ -502,6 +556,65 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def undo_conversation_writes(universe_id: LocalId, request: UndoRequest, ctx: Context,
                                        campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await authoring(ctx, lambda service, who: service.undo_conversation(who, universe_id, request, campaign_ref=campaign_ref))
+
+    @server.tool(description='Éditions de règles disponibles sur la plateforme (à demander au créateur dès le début, un seul système par univers). `text_only` marque l’édition « texte seul » pour un système absent (ex. Starfinder) ; aucune écriture.', annotations=READ)
+    async def list_rule_editions(ctx: Context, lang: Lang = 'fr') -> RuleEditions:
+        return await authoring(ctx, lambda service, who: service.rule_editions(who, lang=lang))
+
+    @server.tool(description='Rattacher à un univers en texte seul le système de règles ajouté depuis à la plateforme (edition_id de list_rule_editions, expected_revision de l’univers). Rend `to_link` : PNJ et objets à relier ensuite aux règles (stat_block / rules_ref). Provenance « ai ».', annotations=UPDATE)
+    async def attach_rules_system(universe_id: LocalId, edition_id: EditionId, expected_revision: Revision, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> AttachResult:
+        return await authoring(ctx, lambda service, who: service.attach_rules_system(who, universe_id, edition_id, expected_revision,
+                                                                                     campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Lister les cartes d’un univers (source generated/png/foundry, carte du monde, lieux placés en fractions x, y de l’image, notes Foundry non placées dans origin) ; aucune écriture.', annotations=READ)
+    async def list_maps(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None, lang: Lang = 'en',
+                        limit: Limit = 50, offset: Offset = 0) -> MapPage:
+        return await authoring(ctx, lambda service, who: service.list_maps(who, universe_id, campaign_ref=campaign_ref, lang=lang,
+                                                                           limit=limit, offset=offset))
+
+    @server.tool(description='Lire une carte map/... avec sa révision (à passer en expected_revision) et ses lieux placés ; aucune écriture.', annotations=READ)
+    async def get_map(universe_id: LocalId, map_id: MapId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                      lang: Lang = 'en') -> MapView:
+        return await authoring(ctx, lambda service, who: service.get_map(who, universe_id, map_id, campaign_ref=campaign_ref, lang=lang))
+
+    @server.tool(description='Générer la carte d’un univers par rpg-media à partir d’une description (prompt : géographie, régions, côtes, sans texte), puis y placer des lieux existants (places : location_id, x, y en fractions 0–1, origine en haut à gauche). Peut prendre ~30 s ; sur `map_generation_pending`, rappeler à l’identique. Jeton utilisateur ; provenance « ai ».', annotations=WRITE)
+    async def generate_map(universe_id: LocalId, map: MapGenerate, ctx: Context, campaign_ref: CampaignRef | None = None,
+                           conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.generate_map(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Importer une carte PNG, JPEG ou WebP (image_base64, 16 Mio et 8192 px au plus) et y placer des lieux existants. Provenance « ai ».', annotations=WRITE)
+    async def import_map(universe_id: LocalId, map: MapImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                         conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_map(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Importer une scène Foundry VTT (JSON « Export Data » de la scène dans `scene`, son image de fond dans image_base64). Les notes de carte dont le texte est le nom d’un lieu placent ce lieu ; les autres restent dans origin.unplaced_notes. Seul outil externe en v1. Provenance « ai ».', annotations=WRITE)
+    async def import_foundry_scene(universe_id: LocalId, map: FoundryImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                   conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_foundry_scene(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Placer, déplacer (places : location_id, x, y en fractions 0–1 de l’image) ou retirer (remove) des lieux sur une carte, d’un bloc, avec expected_revision de la carte. Les autres lieux ne bougent pas. Provenance « ai ».', annotations=UPDATE)
+    async def place_locations(universe_id: LocalId, map_id: MapId, update: PlacesUpdate, ctx: Context,
+                              campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.set_map_places(who, universe_id, map_id, update,
+                                                                                campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Renommer une carte, changer sa visibilité (gm/players) ou en faire la carte du monde (world=true, une seule par univers), avec expected_revision. Provenance « ai ».', annotations=UPDATE)
+    async def update_map(universe_id: LocalId, map_id: MapId, patch: MapPatch, ctx: Context,
+                         campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.update_map(who, universe_id, map_id, patch, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Supprimer une carte et ses placements (expected_revision obligatoire) ; les lieux restent. Son id n’est jamais réutilisé.', annotations=DELETE)
+    async def delete_map(universe_id: LocalId, map_id: MapId, expected_revision: Revision, ctx: Context,
+                         campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
+        def write(service, who):
+            result = service.delete_map(who, universe_id, map_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': map_id}
+        return await authoring(ctx, write, conversation_id)
 
     @server.tool(description='Lister les règles maison d’un univers (lot 8 du moteur de règles) : cible, mode replace/extend/add, recette en briques, statut et historique. Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
     async def list_house_rules(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,

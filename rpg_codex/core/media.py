@@ -4,12 +4,19 @@ Les fichiers des éléments préparés (voix, image, ambiance) restent dans rpg-
 jeton : le codex vérifie la vue MJ complète du lecteur, puis relaie le fichier avec son propre jeton de service
 `media:read media:prepare` (CODEX_MEDIA_ORIGIN, secret du hub CODEX_HUB_SECRET_FILE). Le créateur qui remplace un fichier
 passe par la même voie : `POST /api/v1/preparation-assets` de rpg-media, puis correction de l'élément.
+
+Cartes d'univers générées (CDC « Créer un univers par chat », lot 6, UC-19) : `MediaMaps` appelle les routes déléguées
+``/api/v1/universe-maps/*`` de rpg-media avec un jeton de service `media:generate media:read`, pour le membre que le codex
+vient d'autoriser à écrire dans l'univers. L'image produite est rapatriée dans le codex ; rpg-media garde le job et l'asset
+du membre. Une génération répétée à l'identique retrouve le même job côté rpg-media : réessayer après
+``map_generation_pending`` ne relance rien.
 """
 from __future__ import annotations
 
 import re
+import time
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -17,6 +24,7 @@ from rpg_codex.domain.repository import DomainError
 from .observability import REQUEST_ID
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
 MIMES = {"image/png", "image/jpeg", "audio/wav", "audio/mpeg"}
 REF = re.compile(r"media:asset/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
@@ -107,3 +115,90 @@ class PreparedMedia:
         except Exception:
             raise DomainError("service_unavailable") from None
         return ref
+
+
+def uuid_of(value, prefix):
+    """Identifiant rpg-media réécrit sous sa forme canonique : jamais un segment de chemin arbitraire."""
+    try:
+        if not isinstance(value, str) or not value.startswith(prefix):
+            raise ValueError()
+        return str(UUID(value.removeprefix(prefix)))
+    except ValueError:
+        raise DomainError("service_unavailable") from None
+
+
+class UnavailableMedia:
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en"):
+        raise DomainError("service_unavailable")
+
+
+class MediaMaps:
+    def __init__(self, origin, token, *, development=False, transport=None, timeout=10, wait_seconds=25.0,
+                 sleep=time.sleep, clock=time.monotonic):
+        url = urlsplit(origin)
+        try:
+            url.port
+        except ValueError:
+            raise ValueError("Invalid media origin") from None
+        if (not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
+                or url.scheme != "https" and not (development and url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1"))):
+            raise ValueError("Invalid media origin")
+        self.origin, self.token, self.transport = origin.rstrip("/"), token, transport
+        self.timeout, self.wait_seconds, self.sleep, self.clock = timeout, wait_seconds, sleep, clock
+
+    def _call(self, client, path, body, *, binary=False):
+        try:
+            token = self.token()
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        request_id = str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())
+        try:
+            with client.stream("POST", self.origin + path, json=body, headers={
+                    "Authorization": "Bearer " + token, "X-Request-ID": request_id,
+                    "Accept": "image/*" if binary else "application/json"}) as response:
+                if response.status_code in (401, 403, 404):
+                    raise DomainError("service_unavailable")
+                if response.status_code == 422:
+                    raise DomainError("validation_error")
+                response.raise_for_status()
+                content = bytearray()
+                for chunk in response.iter_bytes():
+                    content.extend(chunk)
+                    if len(content) > MAX_IMAGE_BYTES:
+                        raise DomainError("map_too_large")
+                mime = response.headers.get("content-type", "").split(";")[0].strip()
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if binary:
+            return bytes(content), mime
+        try:
+            return httpx.Response(200, content=bytes(content)).json()
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en"):
+        identity = {"owner_sub": owner_sub, "universe_ref": "codex:" + universe_id}
+        body = {**identity, "image": {"type": "map", "prompt": prompt, "width": width, "height": height, "lang": lang}}
+        with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+            job = self._call(client, "/api/v1/universe-maps/jobs", body)
+            deadline = self.clock() + self.wait_seconds
+            while True:
+                ident = "job/" + uuid_of(job.get("id") if isinstance(job, dict) else None, "job/")
+                if job.get("status") == "failed":
+                    raise DomainError("service_unavailable")
+                if job.get("status") == "done":
+                    break
+                if self.clock() >= deadline:
+                    raise DomainError("map_generation_pending")
+                self.sleep(0.5)
+                job = self._call(client, f"/api/v1/universe-maps/jobs/{ident.removeprefix('job/')}/status", identity)
+            assets = job.get("asset_ids")
+            if not isinstance(assets, list) or len(assets) != 1 or not isinstance(assets[0], str):
+                raise DomainError("service_unavailable")
+            asset = uuid_of(assets[0], "asset/")
+            content, mime = self._call(client, f"/api/v1/universe-maps/jobs/{ident.removeprefix('job/')}/assets/{asset}/file",
+                                       identity, binary=True)
+        return {"content": content, "mime": mime, "asset_ref": "media:asset/" + asset, "job_ref": "media:" + ident,
+                "provider": job.get("provider"), "model": job.get("model")}

@@ -100,7 +100,11 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    # Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5)
                                                    'get_universe_dashboard', 'get_universe_tasks', 'launch_universe_tasks',
                                                    'get_task_queue', 'get_task_material', 'report_universe_task',
-                                                   'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes'}
+                                                   'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes',
+                                                   # Cartes et système de règles (même CDC, lots 6 et 8)
+                                                   'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map',
+                                                   'generate_map', 'import_map', 'import_foundry_scene', 'place_locations',
+                                                   'update_map', 'delete_map'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']
@@ -133,7 +137,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 45  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario et 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5) et list_my_universes (lot 1)
+                        assert len(listed.tools) == 55  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5), list_my_universes (lot 1) et 10 cartes/système de règles (lots 6 et 8)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())

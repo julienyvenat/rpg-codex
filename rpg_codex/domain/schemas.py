@@ -12,6 +12,10 @@ Visibility = Literal["gm", "players"]
 EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue",
                      "race", "calendar"]
 RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_with", "opposed_to", "related_to"]
+# Édition « texte seul » de rpg-rules : univers sur un système de règles absent de la plateforme (CDC « Créer un univers
+# par chat », UC-23). Le système choisi est alors nommé dans `rules_system` ; la table renvoie tout au MJ.
+TEXT_ONLY_EDITION = "text-only"
+RulesSystemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class StrictModel(BaseModel):
@@ -304,17 +308,32 @@ def clean_data(value):
     return value
 
 
+def rules_system_issue(edition_id, rules_system):
+    """Cohérence édition / système déclaré : nommé si et seulement si l'univers est en texte seul (UC-23)."""
+    if edition_id == TEXT_ONLY_EDITION and not rules_system:
+        return ("A text-only universe (edition_id 'text-only') must name its rules system in rules_system, "
+                "e.g. 'Starfinder'.")
+    if edition_id != TEXT_ONLY_EDITION and rules_system:
+        return ("rules_system names a rules system absent from the platform; it is only allowed with "
+                "edition_id 'text-only'.")
+    return None
+
+
 class UniverseCreate(StrictModel):
     id: LocalId
     owner_sub: UserSub
     edition_id: EditionId
     name: Localized
     description: Localized | None = None
+    rules_system: RulesSystemName | None = None
 
     @model_validator(mode="after")
     def universe_id(self):
         if not self.id.startswith("universe/"):
             raise ValueError("Expected a universe id")
+        issue = rules_system_issue(self.edition_id, self.rules_system)
+        if issue:
+            raise ValueError(issue)
         return self
 
 
@@ -323,6 +342,7 @@ class UniversePatch(StrictModel):
     name: Localized | None = None
     description: Localized | None = None
     edition_id: EditionId | None = None
+    rules_system: RulesSystemName | None = None
 
 
 class EntityCreate(StrictModel):
