@@ -5,8 +5,10 @@ CDC « Créer un univers par chat », lot 6 (UC-19 à UC-21, UC-25) et lot 8 (UC
 ## Migration 13
 
 Tables `codex_map` (une carte par ligne, image dans la base, révision, provenance) et `codex_map_place` (lieu placé
-sur une carte, en fractions `x`, `y` de l'image). Colonne `rules_system` (nullable) de `codex_universe`. Aucune donnée
-existante n'est modifiée.
+sur une carte, en fractions `x`, `y` de l'image). Colonne `rules_system` (nullable) de `codex_universe`. Les contraintes
+`resource_kind` de `codex_pending_change` et `codex_write_journal` (migration 12) admettent `map`. Aucune donnée
+existante n'est modifiée. Lancer `rpg-codex migrate` avant de démarrer la nouvelle version : sur une base en version 12,
+la lecture des univers échoue tant que la colonne manque.
 
 ## Cartes (lot 6)
 
@@ -31,7 +33,17 @@ monde (`world: true`) affichée par la table.
 
 Droits : écriture par le créateur et ses co-créateurs (mêmes contrôles que les éléments), `expected_revision` à chaque
 modification. Lecture complète pour qui lit tout l'univers ; un joueur ne voit qu'une carte `visibility: players` et,
-dessus, les seuls lieux qui lui sont révélés dans sa campagne.
+dessus, les seuls lieux qui lui sont révélés dans sa campagne, tels que la version de la campagne les montre (visibilité
+et révélations de la version).
+
+Avant / après et annulation ([univers par chat](universe-chat.md), lot 5) : une carte est un élément comme les autres.
+L'IA qui modifie, déplace des lieux ou supprime une carte corrigée à la main (dernière écriture manuelle, par exemple un
+lieu glissé dans le Studio) reçoit `pending_change` : rien n'est écrit tant que le créateur n'a pas confirmé. Chaque
+écriture de carte d'une conversation est journalisée : l'annuler supprime la carte créée, rétablit nom, visibilité,
+carte du monde et lieux d'avant, ou recrée la carte supprimée avec son image (un lieu supprimé depuis ne revient pas).
+
+Archives : les cartes ne sont pas encore exportées dans l'archive d'un univers (v1) ; exporter puis importer un univers
+ne les reprend pas.
 
 Studio : vue « Cartes » (import PNG ou Foundry, génération, lieux déplaçables à la souris ou au clavier).
 
@@ -43,7 +55,10 @@ Studio : vue « Cartes » (import PNG ou Foundry, génération, lieux déplaçab
 - Rattachement tardif (UC-24) : `attach_rules_system(edition_id, expected_revision)` sur un univers en texte seul
   seulement (`conflict` sinon) ; l'édition doit exister dans rpg-rules et ne pas être `text-only`. La réponse liste
   `to_link` : PNJ et objets sans `stat_block` ni `rules_ref`, à relier ensuite aux règles. Le nom déclaré est rendu
-  dans `previous_rules_system`.
+  dans `previous_rules_system`. L'écriture est celle de `update_universe` : journalisée (annulable) et en attente du
+  créateur si l'univers a été corrigé à la main.
+- Campagnes : le hub fixe l'édition d'une campagne à sa création. Après un rattachement, les **nouvelles** campagnes
+  utilisent le système ; une campagne déjà créée en texte seul le reste (la table continue de renvoyer au MJ).
 
 ## Interfaces
 

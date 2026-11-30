@@ -89,8 +89,8 @@ def test_png_import_places_locations_and_serves_the_reencoded_image(http):
     stale = error(call(client, 'place_locations', {'universe_id': U, 'map_id': 'map/coast', 'update': {
         'expected_revision': 1, 'places': [{'location_id': 'location/trouville', 'x': 0.1, 'y': 0.1}]}}))
     assert stale['code'] == 'conflict' and stale['details'][0]['issue'] == 'stale_revision'
-    removed = ok(call(client, 'place_locations', {'universe_id': U, 'map_id': 'map/coast', 'update': {
-        'expected_revision': 2, 'remove': ['location/lighthouse']}}))
+    removed = client.put('/api/v1/universes/coast/maps/coast/places', json={
+        'expected_revision': 2, 'remove': ['location/lighthouse']}).json()
     assert [p['location_id'] for p in removed['places']] == ['location/trouville'] and removed['revision'] == 3
     # Erreurs exploitables : lieu inconnu, mauvais type, coordonnées hors de l'image, image illisible.
     for places, issue in (([{'location_id': 'location/nowhere', 'x': 0.1, 'y': 0.1}], 'unknown_location'),
@@ -295,5 +295,80 @@ def test_migration_13_adds_maps_and_the_declared_system(engine):
     assert migrate(engine) == 13 and current_version(engine) == 13 and migrate(engine) == 13
     assert 'rules_system' in {column['name'] for column in inspect(engine).get_columns('codex_universe')}
     assert {'codex_map', 'codex_map_place'} <= set(inspect(engine).get_table_names())
+    for table in ('codex_pending_change', 'codex_write_journal'):  # les cartes entrent dans l'avant / après et l'annulation
+        assert any("'map'" in value['sqltext'] for value in inspect(engine).get_check_constraints(table))
     with engine.connect() as connection:
         assert connection.execute(text("SELECT edition_id, rules_system FROM codex_universe WHERE id = 'universe/old'")).one() == ('dnd5e-srd-5.2.1', None)
+
+
+def test_player_map_follows_the_campaign_version(http, actors):
+    """Révélations et visibilité lues dans la version de la campagne, comme pour les entités."""
+    client, token, access, membership, owner = http
+    locations(access, owner)
+    access.import_map(owner, U, MapImport(id='map/coast', name={'en': 'Coast'}, image_base64=b64(png()), visibility='players',
+                                          places=[{'location_id': 'location/trouville', 'x': 0.5, 'y': 0.5},
+                                                  {'location_id': 'location/lighthouse', 'x': 0.2, 'y': 0.2}]))
+    access.reveal(owner, U, 'location/trouville', 'campaign/a', scope='all_fields')
+    access.link_campaign(owner, U, 'campaign/a', version_from='base')
+    # Dans la version : le phare devient visible et est révélé après coup, Trouville redevient réservée au MJ.
+    from rpg_codex.domain.schemas import EntityPatch
+    for slug, visibility in (('lighthouse', 'players'), ('trouville', 'gm')):
+        revision = access.get_entity(owner, U, 'location/' + slug, campaign_ref='campaign/a')['revision']
+        access.update_entity(owner, U, 'location/' + slug, EntityPatch(expected_revision=revision, visibility=visibility),
+                             campaign_ref='campaign/a')
+    access.reveal(owner, U, 'location/lighthouse', 'campaign/a', scope='all_fields')
+    seen = access.get_map(player(actors), U, 'map/coast', campaign_ref='campaign/a', lang='fr')
+    assert [p['location_id'] for p in seen['places']] == ['location/lighthouse']
+
+
+def test_undo_reverts_map_writes_of_the_conversation(http):
+    client, token, access, membership, owner = http
+    locations(access, owner)
+    conv = {'conversation_id': 'conv-undo'}
+    ok(call(client, 'import_map', {'universe_id': U, 'map': {'id': 'map/coast', 'name': {'en': 'Coast'}, 'image_base64': b64(png()),
+        'places': [{'location_id': 'location/trouville', 'x': 0.5, 'y': 0.5}]}, **conv}))
+    ok(call(client, 'place_locations', {'universe_id': U, 'map_id': 'map/coast', 'update': {'expected_revision': 1,
+        'places': [{'location_id': 'location/trouville', 'x': 0.1, 'y': 0.9}, {'location_id': 'location/lighthouse', 'x': 0.3, 'y': 0.3}]}, **conv}))
+    ok(call(client, 'update_map', {'universe_id': U, 'map_id': 'map/coast', 'patch': {'expected_revision': 2, 'world': True,
+                                                                                       'name': {'en': 'Renamed'}}, **conv}))
+    writes = ok(call(client, 'list_conversation_writes', {'universe_id': U, 'conversation_id': 'conv-undo'}))
+    assert [w['writes'][0]['resource_kind'] for w in writes['items'][0]['groups']] == ['map', 'map', 'map']
+    ok(call(client, 'undo_conversation_writes', {'universe_id': U, 'request': {'conversation_id': 'conv-undo', 'count': 2}}))
+    back = access.get_map(owner, U, 'map/coast')
+    assert back['name']['text'] == 'Coast' and not back['world']
+    assert [(p['location_id'], p['x'], p['y']) for p in back['places']] == [('location/trouville', 0.5, 0.5)]
+    ok(call(client, 'undo_conversation_writes', {'universe_id': U, 'request': {'conversation_id': 'conv-undo'}}))
+    with failure('not_found'):
+        access.get_map(owner, U, 'map/coast')
+    # Une suppression annulée recrée la carte, son image et ses lieux.
+    ok(call(client, 'import_map', {'universe_id': U, 'map': {'id': 'map/region', 'name': {'en': 'Region'}, 'image_base64': b64(png()),
+        'places': [{'location_id': 'location/lighthouse', 'x': 0.4, 'y': 0.6}]}}))
+    ok(call(client, 'delete_map', {'universe_id': U, 'map_id': 'map/region', 'expected_revision': 1, **conv}))
+    ok(call(client, 'undo_conversation_writes', {'universe_id': U, 'request': {'conversation_id': 'conv-undo'}}))
+    restored = access.get_map(owner, U, 'map/region')
+    assert [(p['location_id'], p['x'], p['y']) for p in restored['places']] == [('location/lighthouse', 0.4, 0.6)]
+    assert client.get(restored['image_url']).status_code == 200
+
+
+def test_ai_map_change_after_a_hand_placement_waits_for_the_creator(http):
+    client, token, access, membership, owner = http
+    locations(access, owner)
+    ok(call(client, 'import_map', {'universe_id': U, 'map': {'id': 'map/coast', 'name': {'en': 'Coast'}, 'image_base64': b64(png()),
+        'places': [{'location_id': 'location/trouville', 'x': 0.5, 'y': 0.5}]}, 'conversation_id': 'conv-hold'}))
+    # Lieu déplacé à la main dans le Studio : la carte est « corrigée à la main ».
+    moved = client.put('/api/v1/universes/coast/maps/coast/places', json={'expected_revision': 1, 'places': [
+        {'location_id': 'location/trouville', 'x': 0.7, 'y': 0.2}]})
+    assert moved.status_code == 200, moved.text
+    held = ok(call(client, 'place_locations', {'universe_id': U, 'map_id': 'map/coast', 'update': {'expected_revision': 2,
+        'places': [{'location_id': 'location/trouville', 'x': 0.1, 'y': 0.1}]}, 'conversation_id': 'conv-hold'}))
+    assert held['pending_change']['status'] == 'pending' and held['revision'] == 2
+    assert [(p['x'], p['y']) for p in access.get_map(owner, U, 'map/coast')['places']] == [(0.7, 0.2)]
+    change = client.get('/api/v1/universes/coast/pending-changes').json()['items'][0]
+    assert change['type'] == 'map' and change['before']['places'][0]['x'] == 0.7 and change['after']['places'][0]['x'] == 0.1
+    slug = change['id'].split('/')[1]
+    assert client.post(f'/api/v1/universes/coast/pending-changes/{slug}/decision', json={'decision': 'accept'}).status_code == 200
+    assert [(p['x'], p['y']) for p in access.get_map(owner, U, 'map/coast')['places']] == [(0.1, 0.1)]
+    # Suppression par l'IA d'une carte corrigée à la main : en attente aussi.
+    client.patch('/api/v1/universes/coast/maps/coast', json={'expected_revision': 3, 'name': {'en': 'Mine'}})
+    held = ok(call(client, 'delete_map', {'universe_id': U, 'map_id': 'map/coast', 'expected_revision': 4}))
+    assert held['pending_change']['status'] == 'pending' and access.get_map(owner, U, 'map/coast')['revision'] == 4

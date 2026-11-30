@@ -21,15 +21,18 @@ from pydantic import StringConstraints
 
 from sqlmodel import select
 
-from .models import Entity, PendingChange, Provenance, Relation, ScenarioPosition, Universe, UniverseVersion, WriteJournal, utc_now
+from .maps import MapPatch, PlacesUpdate
+from .models import (Entity, PendingChange, Provenance, Relation, ScenarioPosition, Universe, UniverseMap, UniverseVersion,
+                     WriteJournal, utc_now)
 from .preparation import iso
 from .repository import (ENTITY_FIELDS, PARENTS, RELATION_FIELDS, DomainError, Repository, current_version_in_session,
                          detail, snapshot)
 from .schemas import EntityPatch, RelationPatch, StrictModel, UniversePatch
 
-MODELS = {"universe": Universe, "entity": Entity, "relation": Relation}
+MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "map": UniverseMap}
 # Champs modifiables (avant / après) : ce que l'IA et le Studio écrivent.
-EDITABLE = {"universe": ("name", "description", "edition_id"),
+EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system"),
+            "map": ("name", "visibility", "world", "places"),
             "entity": tuple(name for name in ENTITY_FIELDS if name not in ("id", "universe_id", "type")),
             "relation": tuple(name for name in RELATION_FIELDS if name not in ("id", "universe_id"))}
 MAX_GROUPS = 100
@@ -109,11 +112,15 @@ class PendingMixin:
         with self.repository.transaction() as session:
             current = self.repository._universe(session, universe_id) if kind == "universe" else \
                 self.repository._resource(session, MODELS[kind], universe_id, resource_id)
-            before = snapshot(current)
+            before = self._map_state(session, current) if kind == "map" else snapshot(current)
         # Mêmes droits et validations qu'une écriture directe, dans une transaction annulée.
         try:
-            with self.repository.transaction():
-                raise _DryRun(apply())
+            with self.repository.transaction() as session:
+                result = apply()
+                if kind == "map":  # avant / après dans la même forme que l'avant (textes {en, fr}, lieux placés)
+                    card = session.get(UniverseMap, {"id": resource_id, "universe_id": universe_id})
+                    result = self._map_state(session, card) if card is not None else None
+                raise _DryRun(result)
         except _DryRun as dry:
             after = dry.result
         with self.repository.transaction() as session:
@@ -134,7 +141,9 @@ class PendingMixin:
                                    proposed_by=actor.sub, conversation_id=self._conversation)
             session.add(change)
             session.flush()
-            return snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at}, {
+            unchanged = self._map_view(session, current, "full", campaign_ref, "en") if kind == "map" else \
+                snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at}
+            return unchanged, {
                 "id": change.id, "status": "pending", "message": {
                     "en": "This element was corrected by hand: your change waits for the creator's choice in the Studio "
                           "(before / after). Do not retry it; continue with other elements.",
@@ -188,8 +197,15 @@ class PendingMixin:
                 author = self._direct("ai", row.conversation_id)
                 where = {"campaign_ref": campaign_ref}
                 if row.operation == "delete":
-                    delete = author.delete_relation if row.resource_kind == "relation" else author.delete_entity
+                    delete = {"relation": author.delete_relation, "map": author.delete_map}.get(row.resource_kind,
+                                                                                              author.delete_entity)
                     delete(actor, universe_id, row.resource_id, row.base_revision, **where)
+                elif row.resource_kind == "map" and "places" in row.patch:
+                    author.set_map_places(actor, universe_id, row.resource_id, PlacesUpdate.model_validate(
+                        {**row.patch, "expected_revision": row.base_revision}), **where)
+                elif row.resource_kind == "map":
+                    author.update_map(actor, universe_id, row.resource_id, MapPatch.model_validate(
+                        {**row.patch, "expected_revision": row.base_revision}), **where)
                 elif row.resource_kind == "universe":
                     author.update_universe(actor, universe_id, UniversePatch.model_validate(
                         {**row.patch, "expected_revision": row.base_revision}), **where)
@@ -286,6 +302,11 @@ class PendingMixin:
             WriteJournal.universe_id == universe_id, WriteJournal.resource_id == resource_id, WriteJournal.seq > entry.seq,
             WriteJournal.undone_at.is_not(None)).order_by(WriteJournal.undone_at.desc(), WriteJournal.seq)).first()
         expected = later.undone_revision if later is not None else entry.after_revision
+        if kind == "map":
+            revision = self._revert_map(session, direct, actor, universe_id, entry, current, expected, changed, campaign_ref)
+            if entry.operation != "create":
+                self.repository.restore_provenance(session, universe_id, resource_id, entry.before_provenance)
+            return revision
         if entry.operation == "create":
             if current is None:
                 return None  # déjà supprimé depuis : rien à défaire

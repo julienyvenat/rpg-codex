@@ -280,7 +280,7 @@ class ArchiveService:
         for record in records:
             kind, resource = record["kind"], record["resource"]
             if kind == "universe":
-                resource.setdefault("rules_system", None)  # archives written before migration 11
+                resource.setdefault("rules_system", None)  # archives written before migration 13
             if set(resource) != set(MODELS[kind].model_fields):
                 raise DomainError("validation_error")
             if kind != "universe" and resource["universe_id"] != universe_id:

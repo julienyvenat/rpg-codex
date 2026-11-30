@@ -126,6 +126,8 @@ class AttachResult(BaseModel):
     universe: ResourceView
     previous_rules_system: str | None
     to_link: list[dict]
+    # Univers corrigé à la main : le rattachement attend le choix du créateur (UC-8), rien n'est changé.
+    pending_change: dict | None = None
 
 
 class MapView(BaseModel):
@@ -597,11 +599,11 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
 
     @server.tool(description='Supprimer une carte et ses placements (expected_revision obligatoire) ; les lieux restent. Son id n’est jamais réutilisé.', annotations=DELETE)
     async def delete_map(universe_id: LocalId, map_id: MapId, expected_revision: Revision, ctx: Context,
-                         campaign_ref: CampaignRef | None = None) -> DeleteResult:
+                         campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
         def write(service, who):
-            service.delete_map(who, universe_id, map_id, expected_revision, campaign_ref=campaign_ref)
-            return {'deleted': map_id}
-        return await authoring(ctx, write)
+            result = service.delete_map(who, universe_id, map_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': map_id}
+        return await authoring(ctx, write, conversation_id)
 
     @server.tool(description='Lister les règles maison d’un univers (lot 8 du moteur de règles) : cible, mode replace/extend/add, recette en briques, statut et historique. Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
     async def list_house_rules(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,

@@ -29,12 +29,14 @@ def current_version_in_session(session):
 
 
 # Contenu éditable d'un élément, tel que le journal d'annulation et l'avant / après le conservent (univers par chat, lot 5).
-UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description")
+UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description", "rules_system")
 ENTITY_FIELDS = tuple(EntityCreate.model_fields)
 RELATION_FIELDS = tuple(RelationCreate.model_fields)
 
 
 def resource_kind(resource):
+    if isinstance(resource, UniverseMap):
+        return "map"
     return "universe" if isinstance(resource, Universe) else "relation" if isinstance(resource, Relation) else "entity"
 
 
@@ -158,7 +160,7 @@ class Repository:
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             if any(changes.get(field, "missing") is None for field in ("name", "edition_id")):
                 raise DomainError("validation_error")
-            if changes.get("rules_system") is not None and current_version_in_session(session) < 11:
+            if changes.get("rules_system") is not None and current_version_in_session(session) < 13:
                 raise DomainError("schema_not_initialized")
             # Leaving text-only (late attachment, UC-24) forgets the declared system unless the patch names one.
             if (patch.edition_id and patch.edition_id != TEXT_ONLY_EDITION and resource.edition_id == TEXT_ONLY_EDITION
@@ -464,7 +466,7 @@ class Repository:
     @staticmethod
     def _unplace(session, universe_id, location_id):
         """A deleted location leaves every map it was placed on; each such map gets a new revision."""
-        if current_version_in_session(session) < 11:
+        if current_version_in_session(session) < 13:
             return
         for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id)):
             card = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})

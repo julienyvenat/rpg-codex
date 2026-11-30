@@ -231,7 +231,7 @@ class MapsMixin:
     """Méthodes de l'AccessService pour les cartes (mêmes contrôles d'acteur et de contexte que les entités)."""
 
     def _maps_ready(self, session):
-        if current_version_in_session(session) < 11:
+        if current_version_in_session(session) < 13:
             raise DomainError("schema_not_initialized")
 
     def _map(self, session, universe_id, map_id):
@@ -252,20 +252,23 @@ class MapsMixin:
     def _map_view(self, session, card, mode, campaign_ref, lang):
         places = session.exec(select(MapPlace).where(MapPlace.universe_id == card.universe_id, MapPlace.map_id == card.id)
                               .order_by(MapPlace.location_id)).all()
+        # La carte vit dans l'univers de base ; un joueur voit ses lieux tels que la version de sa campagne les montre
+        # (visibilité et révélations de la version), comme pour les entités.
+        source = card.universe_id if mode == "full" else self._route(card.universe_id, campaign_ref)
         if mode != "full":
             if card.visibility != "players":
                 return None
             visible = []
             for place in places:
-                location = session.get(Entity, {"id": place.location_id, "universe_id": card.universe_id})
-                if location is not None and self._revealed(session, card.universe_id, campaign_ref, location) is not None:
+                location = session.get(Entity, {"id": place.location_id, "universe_id": source})
+                if location is not None and self._revealed(session, source, campaign_ref, location) is not None:
                     visible.append(place)
             places = visible
         names = {}
         for place in places:
-            location = session.get(Entity, {"id": place.location_id, "universe_id": card.universe_id})
+            location = session.get(Entity, {"id": place.location_id, "universe_id": source})
             names[place.location_id] = location.name if mode == "full" else self._fields(
-                session, location, self._revealed(session, card.universe_id, campaign_ref, location), campaign_ref).get("name")
+                session, location, self._revealed(session, source, campaign_ref, location), campaign_ref).get("name")
         slug = card.universe_id.split("/", 1)[1], card.id.split("/", 1)[1]
         view = {"id": card.id, "universe_id": card.universe_id, "name": card.name, "source": card.source,
                 "visibility": card.visibility, "world": card.world, "mime": card.mime, "width": card.width,
@@ -277,6 +280,59 @@ class MapsMixin:
         if mode == "full":
             view["origin"] = card.origin  # prompt, fichier et notes non placées : vue créateur/MJ seulement
         return {**self._localize(view, lang), "lang": lang}
+
+    @staticmethod
+    def _map_state(session, card, *, image=False):
+        """Contenu d'une carte pour l'avant / après et l'annulation (l'image seulement pour rétablir une suppression)."""
+        places = session.exec(select(MapPlace).where(MapPlace.universe_id == card.universe_id, MapPlace.map_id == card.id)
+                              .order_by(MapPlace.location_id)).all()
+        state = {"id": card.id, "universe_id": card.universe_id, "name": card.name, "source": card.source,
+                 "visibility": card.visibility, "world": card.world, "mime": card.mime, "width": card.width,
+                 "height": card.height, "sha256": card.sha256, "origin": card.origin, "revision": card.revision,
+                 "places": [{"location_id": place.location_id, "x": place.x, "y": place.y} for place in places]}
+        if image:
+            state["image_base64"] = base64.b64encode(card.image).decode()
+        return state
+
+    def _restore_places(self, session, card, places):
+        for row in session.exec(select(MapPlace).where(MapPlace.universe_id == card.universe_id, MapPlace.map_id == card.id)):
+            session.delete(row)
+        session.flush()
+        for place in places:  # un lieu supprimé depuis ne revient pas sur la carte
+            if session.get(Entity, {"id": place["location_id"], "universe_id": card.universe_id}) is not None:
+                session.add(MapPlace(universe_id=card.universe_id, map_id=card.id, **place))
+        session.flush()
+
+    def _revert_map(self, session, direct, actor, universe_id, entry, current, expected, changed, campaign_ref):
+        """Annulation (lot 5, UC-10) d'une écriture de carte par l'IA ; rend la révision rétablie."""
+        if entry.operation == "create":
+            if current is None:
+                return None
+            if current.revision != expected:
+                raise changed
+            direct.delete_map(actor, universe_id, entry.resource_id, current.revision, campaign_ref=campaign_ref)
+            return None
+        before = entry.before
+        if entry.operation == "update":
+            if current is None or current.revision != expected:
+                raise changed
+            current.name, current.visibility, current.world = before["name"], before["visibility"], before["world"]
+            current.origin, current.revision, current.updated_at = before["origin"], current.revision + 1, utc_now()
+        else:
+            if current is not None:
+                raise changed
+            reserved = self.repository._reserved(session, universe_id, entry.resource_id)
+            if reserved is None or not reserved.deleted:
+                raise DomainError("conflict")
+            reserved.deleted = False
+            current = UniverseMap(**{key: before[key] for key in ("id", "universe_id", "name", "source", "visibility", "world",
+                                                                    "mime", "width", "height", "sha256", "origin")},
+                                  image=base64.b64decode(before["image_base64"]), revision=before["revision"] + 1)
+        session.add(current)
+        session.flush()
+        self._restore_places(session, current, before["places"])
+        self._world(session, current)
+        return current.revision
 
     def _apply_places(self, session, card, places, remove=()):
         seen = set()
@@ -321,6 +377,7 @@ class MapsMixin:
         session.flush()
         self._world(session, card)
         self._apply_places(session, card, places)
+        self.repository._journal(session, universe_id, card, "create")
         self.repository._authored(session, universe_id, value.id)
         return card
 
@@ -414,11 +471,30 @@ class MapsMixin:
                                    width=width, height=height, origin=origin, places=value.places)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
+    # Modifier ou supprimer une carte corrigée à la main : comme pour les éléments, l'écriture de l'IA attend le créateur
+    # (avant / après, lot 5, UC-8) ; chaque écriture de l'IA d'une conversation est journalisée pour l'annulation (UC-10).
     def update_map(self, actor, universe_id, map_id, patch: MapPatch, *, campaign_ref=None, lang="en"):
         self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "update",
+            lambda: self._update_map(actor, universe_id, map_id, patch, campaign_ref, lang),
+            patch.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"})))
+
+    def set_map_places(self, actor, universe_id, map_id, update: PlacesUpdate, *, campaign_ref=None, lang="en"):
+        self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "update",
+            lambda: self._set_map_places(actor, universe_id, map_id, update, campaign_ref, lang),
+            update.model_dump(mode="json", exclude={"expected_revision"})))
+
+    def delete_map(self, actor, universe_id, map_id, expected_revision, *, campaign_ref=None):
+        self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "delete",
+            lambda: self._delete_map(actor, universe_id, map_id, expected_revision, campaign_ref)))
+
+    def _update_map(self, actor, universe_id, map_id, patch, campaign_ref, lang):
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
             card = self._map(session, universe_id, map_id)
+            before = self._map_state(session, card)
             self.repository._revision(card, patch.expected_revision)
             if patch.name is not None:
                 card.name = patch.name.model_dump()
@@ -428,14 +504,15 @@ class MapsMixin:
             session.add(card)
             session.flush()
             self._world(session, card)
+            self.repository._journal(session, universe_id, card, "update", before)
             self.repository._authored(session, universe_id, map_id)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
-    def set_map_places(self, actor, universe_id, map_id, update: PlacesUpdate, *, campaign_ref=None, lang="en"):
-        self._actor(actor, "write")
+    def _set_map_places(self, actor, universe_id, map_id, update, campaign_ref, lang):
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
             card = self._map(session, universe_id, map_id)
+            before = self._map_state(session, card)
             self.repository._revision(card, update.expected_revision)
             self._apply_places(session, card, update.places, update.remove)
             if update.places or update.remove:
@@ -448,18 +525,21 @@ class MapsMixin:
                 if isinstance(notes, list):
                     card.origin = {**card.origin, "unplaced_notes": [note for note in notes if folded(note.get("label")) not in labels]}
             session.add(card)
+            session.flush()
+            self.repository._journal(session, universe_id, card, "update", before)
             self.repository._authored(session, universe_id, map_id)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
-    def delete_map(self, actor, universe_id, map_id, expected_revision, *, campaign_ref=None):
-        self._actor(actor, "write")
+    def _delete_map(self, actor, universe_id, map_id, expected_revision, campaign_ref):
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
             card = self._map(session, universe_id, map_id)
+            before = self._map_state(session, card, image=True)
             self.repository._revision(card, expected_revision)
             for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.map_id == map_id)):
                 session.delete(place)
             session.flush()
             self.repository._reserved(session, universe_id, map_id).deleted = True
+            self.repository._journal(session, universe_id, card, "delete", before)
             self.repository.forget_provenance(session, universe_id, map_id)
             session.delete(card)

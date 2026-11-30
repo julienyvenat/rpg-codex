@@ -11,8 +11,8 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, MapPlace, PreparationRequest, Provenance, Relation, ReservedId, ScenarioPosition,
-                     SchemaVersion, UniverseMap, UniverseTask, utc_now)
+from .models import (Entity, IndexJob, MapPlace, PendingChange, PreparationRequest, Provenance, Relation, ReservedId,
+                     ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
 SCHEMA_VERSION = 13
 MIGRATION_TABLES = {
@@ -379,14 +379,22 @@ def _expand_entity_types_v10(connection):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Migration 13 (CDC « Créer un univers par chat », lots 6 et 8) : cartes et lieux placés, système de règles nommé d'un
-# univers en texte seul. La colonne est ajoutée (nullable) ; une base créée d'un coup la porte déjà depuis la version 1,
-# dont la table univers suit le modèle courant.
+# univers en texte seul, cartes admises dans l'avant / après et le journal d'annulation. La colonne est ajoutée (nullable) ;
+# une base créée d'un coup la porte déjà depuis la version 1, dont la table univers suit le modèle courant.
 # ---------------------------------------------------------------------------------------------------------------------
 def _maps_and_rules_system_v13(connection):
     if "rules_system" not in {value["name"] for value in inspect(connection).get_columns("codex_universe")}:
         connection.exec_driver_sql("ALTER TABLE codex_universe ADD COLUMN rules_system VARCHAR(100)")
     UniverseMap.__table__.create(connection)
     MapPlace.__table__.create(connection)
+    # Les cartes entrent dans l'avant / après et le journal d'annulation de la migration 12.
+    check = "resource_kind IN ('universe','entity','relation','map')"
+    for table, name in ((PendingChange.__table__, "codex_pending_kind"), (WriteJournal.__table__, "codex_journal_kind")):
+        if connection.dialect.name == "postgresql":
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT {name}")
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT {name} CHECK ({check})")
+        else:
+            _sqlite_rebuild(connection, table)
 
 
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:

@@ -39,7 +39,7 @@ class Universe(Versioned, table=True):
     edition_id: str = Field(max_length=100)
     name: dict = Field(sa_column=Column(JSON, nullable=False))
     description: dict | None = Field(default=None, sa_column=Column(JSON))
-    # Système de règles absent de la plateforme, nommé par le créateur (édition « text-only » seulement, migration 11).
+    # Système de règles absent de la plateforme, nommé par le créateur (édition « text-only » seulement, migration 13).
     rules_system: str | None = Field(default=None, max_length=100)
 
 
@@ -343,7 +343,7 @@ class PendingChange(SQLModel, table=True):
     à rejouer, telle que validée à la proposition, sur la révision `base_revision`. Règles dans domain/pending.py."""
     __tablename__ = "codex_pending_change"
     __table_args__ = (
-        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_pending_kind"),
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_pending_kind"),
         CheckConstraint("operation IN ('update','delete')", name="codex_pending_operation"),
         CheckConstraint("status IN ('pending','accepted','rejected','superseded')", name="codex_pending_status"),
     )
@@ -370,7 +370,7 @@ class WriteJournal(SQLModel, table=True):
     Une ligne par élément écrit ; `group_id` regroupe les lignes d'un même appel d'outil (unité d'annulation)."""
     __tablename__ = "codex_write_journal"
     __table_args__ = (
-        CheckConstraint("resource_kind IN ('universe','entity','relation')", name="codex_journal_kind"),
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_journal_kind"),
         CheckConstraint("operation IN ('create','update','delete')", name="codex_journal_operation"),
     )
     seq: int | None = Field(default=None, primary_key=True)

@@ -422,7 +422,10 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
 
     @routed
     def attach_rules_system(self, actor, universe_id, edition_id, expected_revision, *, campaign_ref=None):
-        """Rattache un système ajouté depuis à un univers en texte seul (UC-24) ; rend les PNJ et rencontres à relier."""
+        """Rattache un système ajouté depuis à un univers en texte seul (UC-24) ; rend les PNJ et objets à relier.
+
+        L'écriture est celle de `update_universe` : journalisée pour l'annulation, et en attente du créateur si l'univers a
+        été corrigé à la main (avant / après, lot 5)."""
         self._actor(actor, "write")
         if not isinstance(edition_id, str) or edition_id == TEXT_ONLY_EDITION:
             raise DomainError("validation_error", [detail("edition_id", "text_only_target", "Choose an edition with "
@@ -432,17 +435,20 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
             if universe.edition_id != TEXT_ONLY_EDITION:
                 raise DomainError("conflict", [detail("edition_id", "not_text_only", "This universe already uses a rules "
                     "edition; late attachment only applies to a text-only universe.")])
-            known = {value["id"]: value for value in self.rules.editions("en")["items"]}  # rules unreachable: service_unavailable
-            if edition_id not in known or known[edition_id].get("text_only"):
-                raise DomainError("validation_error", [detail("edition_id", "unknown_edition", "This edition is not "
-                    "available in rpg-rules; pick one returned by list_rule_editions.")])
             declared = universe.rules_system
-            updated = self.repository.update_universe(universe_id, UniversePatch(expected_revision=expected_revision,
-                                                                                  edition_id=edition_id))
+        known = {value["id"]: value for value in self.rules.editions("en")["items"]}  # rules unreachable: service_unavailable
+        if edition_id not in known or known[edition_id].get("text_only"):
+            raise DomainError("validation_error", [detail("edition_id", "unknown_edition", "This edition is not "
+                "available in rpg-rules; pick one returned by list_rule_editions.")])
+        result = self.update_universe(actor, universe_id, UniversePatch(expected_revision=expected_revision,
+                                                                        edition_id=edition_id), campaign_ref=campaign_ref)
+        pending = result.pop("pending_change", None)
+        with self.repository.transaction() as session:
             to_link = [{"id": row.id, "type": row.type, "name": row.name} for row in session.exec(
                 select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(("npc", "item"))).order_by(Entity.id))
                 if not (row.data.get("stat_block") or row.data.get("rules_ref"))]
-            return {"universe": updated.model_dump(), "previous_rules_system": declared, "to_link": to_link}
+        value = {"universe": result, "previous_rules_system": declared, "to_link": to_link}
+        return value if pending is None else {**value, "pending_change": pending}
 
     @staticmethod
     def _rules_bindings(entity_type, data):

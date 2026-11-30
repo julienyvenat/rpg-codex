@@ -130,3 +130,20 @@ def test_real_rules_lists_text_only_and_validates_the_attached_edition(setup):
         access.attach_rules_system(owner, U, 'starfinder-1e', 1)
     attached = access.attach_rules_system(owner, U, 'dnd5e-srd-5.2.1', 1)
     assert attached['universe']['edition_id'] == 'dnd5e-srd-5.2.1'
+
+
+def test_late_attachment_is_undoable_and_waits_after_a_hand_correction(http):
+    client, token, access, membership, owner = http
+    ok(call(client, 'create_universe', {'universe_id': U, 'name': {'en': 'Pact Worlds'}, 'edition_id': 'text-only',
+                                         'rules_system': STARFINDER, 'conversation_id': 'conv-sf'}))
+    ok(call(client, 'attach_rules_system', {'universe_id': U, 'edition_id': 'dnd5e-srd-5.2.1', 'expected_revision': 1,
+                                            'conversation_id': 'conv-sf'}))
+    ok(call(client, 'undo_conversation_writes', {'universe_id': U, 'request': {'conversation_id': 'conv-sf'}}))
+    back = client.get('/api/v1/universes/pact').json()
+    assert (back['edition_id'], back['rules_system']) == ('text-only', STARFINDER)
+    # Univers corrigé à la main dans le Studio : le rattachement par l'IA attend le créateur.
+    assert client.patch('/api/v1/universes/pact', json={'expected_revision': back['revision'],
+                                                        'name': {'en': 'Pact Worlds (mine)'}}).status_code == 200
+    held = ok(call(client, 'attach_rules_system', {'universe_id': U, 'edition_id': 'dnd5e-srd-5.2.1',
+                                                   'expected_revision': back['revision'] + 1, 'conversation_id': 'conv-sf'}))
+    assert held['pending_change']['status'] == 'pending' and held['universe']['edition_id'] == 'text-only'
