@@ -398,7 +398,8 @@ class UniverseTask(SQLModel, table=True):
     l'agent de rpg-gm-agents (scope codex:prepare) quand processed_revision < requested_revision."""
     __tablename__ = "codex_universe_task"
     __table_args__ = (
-        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image')", name="codex_task_kind"),
+        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image','npc_lines','creature_cry')",
+                        name="codex_task_kind"),
         CheckConstraint("status IN ('queued','in_progress','ready','error')", name="codex_task_status"),
         CheckConstraint("requested_revision >= processed_revision"),
     )
@@ -414,6 +415,23 @@ class UniverseTask(SQLModel, table=True):
     worker_sub: str | None = Field(default=None, max_length=200)
     requested_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class NpcIdentity(Versioned, table=True):
+    """Identité audiovisuelle d'un PNJ (`npc/<slug>`) ou d'un type de créature (`monster/<slug>`, pour
+    `rules:monster/<slug>`) : CDC « Identité visuelle et sonore des PNJ », lots 2 et 4. Règles dans domain/identities.py.
+
+    `portrait`, `voice` et `cry` : propositions de l'architecte et choix confirmé du créateur ; `lines` : répliques
+    fétiches. Les fichiers restent dans rpg-media (références `media:asset/…`)."""
+    __tablename__ = "codex_npc_identity"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    owner_id: str = Field(primary_key=True, max_length=200)
+    speaks: bool | None = None
+    portrait: dict | None = Field(default=None, sa_column=Column(JSON))
+    voice: dict | None = Field(default=None, sa_column=Column(JSON))
+    cry: dict | None = Field(default=None, sa_column=Column(JSON))
+    lines: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
 from pgvector.sqlalchemy import Vector

@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, MapPlace, PendingChange, PreparationRequest, Provenance, Relation, ReservedId,
-                     ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
+from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, Provenance, Relation,
+                     ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -29,6 +29,7 @@ MIGRATION_TABLES = {
     11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
     12: ("codex_pending_change", "codex_write_journal", "codex_universe_task"),
     13: ("codex_map", "codex_map_place"),
+    14: ("codex_npc_identity",),
 }
 
 
@@ -397,6 +398,21 @@ def _maps_and_rules_system_v13(connection):
             _sqlite_rebuild(connection, table)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 14 (CDC « Identité visuelle et sonore des PNJ », lots 2 et 4) : identités des PNJ et des types de créatures,
+# tâches « répliques fétiches » et « cri » dans la liste de tâches de l'univers.
+# ---------------------------------------------------------------------------------------------------------------------
+def _npc_identity_v14(connection):
+    NpcIdentity.__table__.create(connection)
+    table = UniverseTask.__table__
+    if connection.dialect.name == "postgresql":
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_task_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_task_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_task_kind CHECK ({check.sqltext})")
+    else:
+        _sqlite_rebuild(connection, table)
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -429,6 +445,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 Provenance.__table__.create(connection)
             elif version == 13:
                 _maps_and_rules_system_v13(connection)
+            elif version == 14:
+                _npc_identity_v14(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

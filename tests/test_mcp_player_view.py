@@ -13,7 +13,8 @@ from tests.test_rest import http
 from tests.test_scenarios import hierarchy
 
 CAMPAIGN = 'campaign/a'
-READ_TOOLS = ('search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes')
+READ_TOOLS = ('search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes',
+              'get_npc_identity')  # identité des PNJ : aperçu joueur (has_portrait seulement)
 
 
 @pytest.fixture

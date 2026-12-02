@@ -21,7 +21,9 @@ from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, StrictModel
 
 TARGET_KINDS = {"npc": ("npc_portrait", "npc_voice"), "location": ("location_image",)}
-TASK_KINDS = ("npc_portrait", "npc_voice", "location_image")
+# Identité des PNJ (lots 2 et 4) : répliques fétiches après confirmation d'une voix, cri d'une créature qui ne parle pas ;
+# portrait, voix et cri d'un type de créature (`monster/<slug>`). Ces tâches n'existent que demandées (jamais « à faire »).
+TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry")
 KIND_TARGET = {kind: target for target, kinds in TARGET_KINDS.items() for kind in kinds}
 LIST_KINDS = (*TASK_KINDS, "scene_preparation")
 STATES = ("todo", "queued", "in_progress", "ready", "error")
@@ -37,7 +39,8 @@ class TaskReport(StrictModel):
 
 class TaskLaunch(StrictModel):
     """Lancer la liste : tout ce qui est à faire ou en erreur, ou seulement certains types / éléments."""
-    kinds: list[Literal["npc_portrait", "npc_voice", "location_image", "scene_preparation"]] | None = None
+    kinds: list[Literal["npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry",
+                        "scene_preparation"]] | None = None
     target_ids: list[Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_length=200)]] | None = Field(
         default=None, max_length=500)
     redo_ready: bool = False
@@ -88,6 +91,7 @@ class TasksMixin:
     def _forget_tasks(self, session, universe_id, entity_id):
         if current_version_in_session(session) < 12:
             return
+        self._forget_identity(session, universe_id, entity_id)
         for row in session.exec(select(UniverseTask).where(UniverseTask.universe_id == universe_id,
                                                            UniverseTask.target_id == entity_id)):
             session.delete(row)
@@ -107,10 +111,11 @@ class TasksMixin:
         else:
             requests = {}
         items = []
+        names = {entity.id: entity.name for entity in entities}
         for entity in entities:
             name = entity.name
             for kind in TARGET_KINDS.get(entity.type, ()):
-                row = rows.get((kind, entity.id))
+                row = rows.pop((kind, entity.id), None)
                 items.append({"kind": kind, "target_id": entity.id, "target_type": entity.type, "name": name,
                               "state": state_of(row), "error_code": row.error_code if row else None,
                               "result": row.result if row else None,
@@ -131,6 +136,13 @@ class TasksMixin:
                 items.append({"kind": "scene_preparation", "target_id": entity.id, "target_type": "scene", "name": name,
                               "state": state, "error_code": None, "result": None,
                               "updated_at": iso(request.requested_at) if request else None})
+        for (kind, target_id), row in sorted(rows.items(), key=lambda pair: (pair[0][1], pair[0][0])):
+            if target_id not in names and not target_id.startswith("monster/"):
+                continue  # tâche d'un élément supprimé
+            items.append({"kind": kind, "target_id": target_id, "target_type": target_id.split("/", 1)[0],
+                          "name": names.get(target_id) or {"en": target_id.split("/", 1)[1], "fr": None},
+                          "state": state_of(row), "error_code": row.error_code, "result": row.result,
+                          "updated_at": iso(row.updated_at)})
         return items
 
     def universe_tasks(self, actor, universe_id, *, kind=None, state=None, campaign_ref=None):
@@ -210,7 +222,9 @@ class TasksMixin:
             return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
                                  "description": universe.description},
                     "task": task_view(row), "target": entity_material(target),
-                    "related": [entity_material(value) for value in related if value is not None]}
+                    "related": [entity_material(value) for value in related if value is not None],
+                    # Bloc identité (descriptions, voix confirmée…) : ce qu'il faut pour proposer ou enregistrer.
+                    "identity": self._identity_material(session, universe_id, target_id)}
 
     def report_universe_task(self, actor, universe_id, kind, target_id, report: TaskReport):
         """Avancement d'une tâche. Une demande arrivée pendant le travail laisse la tâche en file (`pending`)."""

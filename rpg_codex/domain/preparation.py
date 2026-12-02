@@ -349,6 +349,9 @@ class PreparationMixin:
                               npcs=[entity_material(get(npc_id)) for npc_id in scene.data.get("npc_ids", []) if get(npc_id)],
                               act=entity_material(act),
                               scenario=entity_material(get(act.data.get("scenario_id")) if act is not None else None))
+                # Voix confirmées des PNJ présents (identité des PNJ) : leurs répliques s'enregistrent avec elles.
+                result["identities"] = {npc_id: self._identity_material(session, universe_id, npc_id)
+                                        for npc_id in scene.data.get("npc_ids", []) if get(npc_id)}
             return result
 
     def store_prepared_elements(self, actor, universe_id, owner_id, submit: PreparationSubmit):

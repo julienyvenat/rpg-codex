@@ -26,6 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
+from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
@@ -48,6 +49,8 @@ DELETE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent
 # Identifiant de la conversation de l'IA, enregistré dans la provenance des écritures (UC-9).
 ConversationId = Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$')]
 Revision = Annotated[int, Field(strict=True, ge=1)]
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
+IdentityOwner = Annotated[str, Field(pattern=r'^(npc|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)]
 # Outils d'écriture du créateur (lot 0) : leurs erreurs de validation et de conflit portent des détails exploitables par
 # une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
 AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_universe', 'get_universe', 'update_universe', 'list_entities',
@@ -513,7 +516,8 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
 
     @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
     async def get_universe_tasks(universe_id: LocalId, ctx: Context,
-                                 kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'scene_preparation'] | None = None,
+                                 kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
+                                               'scene_preparation'] | None = None,
                                  state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None,
                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.universe_tasks(who, universe_id, kind=kind, state=state,
@@ -525,17 +529,17 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await invoke(ctx, lambda service, who: service.launch_universe_tasks(who, universe_id, launch, campaign_ref=campaign_ref))
 
     @server.tool(description='File des tâches de génération (portraits, voix, images de lieux) à traiter, du plus ancien au plus récent. Agent de génération seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
-    async def get_task_queue(ctx: Context, kind: Literal['npc_portrait', 'npc_voice', 'location_image'] | None = None,
+    async def get_task_queue(ctx: Context, kind: TaskKind | None = None,
                              limit: Limit = 20, offset: Offset = 0) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.task_queue(who, kind=kind, limit=limit, offset=offset))
 
     @server.tool(description='Matériau d’une tâche de génération : l’élément visé (PNJ ou lieu, vue MJ complète), son univers et sa race. Scope codex:prepare ; aucune écriture.', annotations=READ)
-    async def get_task_material(universe_id: LocalId, kind: Literal['npc_portrait', 'npc_voice', 'location_image'],
+    async def get_task_material(universe_id: LocalId, kind: TaskKind,
                                 target_id: LocalId, ctx: Context) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.task_material(who, universe_id, kind, target_id))
 
     @server.tool(description='Rapporter l’avancement d’une tâche de génération (in_progress, ready avec les références des médias produits, error avec un code) pour la request_revision lue dans la file. Scope codex:prepare.', annotations=UPDATE)
-    async def report_universe_task(universe_id: LocalId, kind: Literal['npc_portrait', 'npc_voice', 'location_image'],
+    async def report_universe_task(universe_id: LocalId, kind: TaskKind,
                                    target_id: LocalId, report: TaskReport, ctx: Context) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.report_universe_task(who, universe_id, kind, target_id, report))
 
@@ -681,5 +685,34 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def get_scenario_usage(universe_id: LocalId, scenario_id: LocalId, campaign_ref: CampaignRef, ctx: Context,
                                  lang: Lang = 'en') -> OpenResult:
         return await invoke(ctx, lambda service, who: service.scenario_usage(who, universe_id, scenario_id, campaign_ref=campaign_ref, lang=lang))
+
+    # ---- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4) ----
+    # Aucun outil ne confirme : seul le créateur humain retient un portrait, une voix ou un cri, dans le Studio (ID-3).
+    @server.tool(description='Bloc identité d’un PNJ (npc/<slug>) ou d’un type de créature (monster/<slug> pour rules:monster/<slug>) : portrait, voix, cri (candidats proposés, choix confirmé par le créateur), répliques fétiches et de scénario, et ce que la table utilisera (effective, hérité du type de créature). Vue MJ complète ; un joueur ne reçoit que has_portrait. Aucune écriture.', annotations=READ)
+    async def get_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, ctx: Context,
+                               campaign_ref: CampaignRef | None = None, view: View = 'gm') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.get_identity(who, universe_id, owner_id, campaign_ref=campaign_ref), view)
+
+    @server.tool(description='PNJ et types de créatures de l’univers (stat blocks, rencontres) avec l’état de leur portrait, voix et cri (none, proposed, confirmed), et s’ils parlent. Vue MJ ; aucune écriture.', annotations=READ)
+    async def list_npc_identities(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_identities(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Proposer des candidats (1 à 5) pour le portrait, la voix (extrait de référence + transcription) ou le cri (son de banque avec source et licence) d’un PNJ ou d’un type de créature. Les candidats attendent la confirmation du créateur dans le Studio. Architecte (scope codex:prepare) ou codex:write.', annotations=WRITE)
+    async def propose_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, proposal: IdentityProposal, ctx: Context,
+                                   campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.propose_identity(who, universe_id, owner_id, proposal,
+                                                                               campaign_ref=campaign_ref))
+
+    @server.tool(description='Régler l’identité d’un PNJ ou d’un type de créature à la demande du créateur : parle ou non (speaks), description plus précise d’un volet, volets à relancer (nouvelle génération ; le choix confirmé reste en place jusqu’au remplacement). expected_revision = 0 pour une identité nouvelle. Écriture codex:write.', annotations=UPDATE)
+    async def update_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, patch: IdentityPatch, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.update_identity(who, universe_id, owner_id, patch,
+                                                                              campaign_ref=campaign_ref), authoring=True)
+
+    @server.tool(description='Écrire ou retirer des répliques fétiches d’un PNJ (greeting, farewell, threat, refusal, bargain, fear, thanks, anger, rumor, dont_know ou clé libre) : texte, et audio enregistré avec la voix confirmée (asset_ref + voice_asset_ref). Contenu MJ seul. Architecte (scope codex:prepare) ou codex:write.', annotations=UPDATE)
+    async def set_npc_lines(universe_id: LocalId, owner_id: IdentityOwner, submit: LinesSubmit, ctx: Context,
+                            campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.set_identity_lines(who, universe_id, owner_id, submit,
+                                                                                 campaign_ref=campaign_ref))
 
     return server

@@ -104,7 +104,10 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    # Cartes et système de règles (même CDC, lots 6 et 8)
                                                    'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map',
                                                    'generate_map', 'import_map', 'import_foundry_scene', 'place_locations',
-                                                   'update_map', 'delete_map'}
+                                                   'update_map', 'delete_map',
+                                                   # Identité des PNJ (CDC Identité des PNJ, lots 2 et 4)
+                                                   'get_npc_identity', 'list_npc_identities', 'propose_npc_identity',
+                                                   'update_npc_identity', 'set_npc_lines'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']
@@ -137,7 +140,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 55  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5), list_my_universes (lot 1) et 10 cartes/système de règles (lots 6 et 8)
+                        assert len(listed.tools) == 60  # dont 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5), list_my_universes (lot 1), 10 cartes/système de règles (lots 6 et 8) et 5 d’identité des PNJ
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())
