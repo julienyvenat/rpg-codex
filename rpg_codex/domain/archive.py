@@ -17,8 +17,8 @@ from sqlmodel import select
 import yaml
 
 from .database import current_version
-from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparedElement,
-                     Relation, ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
+from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, Improvisation, IndexJob, NpcIdentity,
+                     PreparedElement, Relation, ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
 from .preparation import KINDS, STATUSES, ElementLicense, bounded, check_key, element_id
 from .repository import DomainError, PARENTS, current_version_in_session
 from .schemas import (EntityCreate, EntityPatch, LocalId, RelationCreate, RelationPatch, SLUG,
@@ -30,8 +30,11 @@ BODY_START = "<!-- codex:body:start -->\n"
 BODY_END = "\n<!-- codex:body:end -->"
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "campaign": CampaignUniverse,
           "gm_grant": UniverseGMGrant, "service_grant": UniverseServiceGrant, "revelation": Revelation,
-          "embedding_consent": EmbeddingConsent, "prepared": PreparedElement, "improvisation": Improvisation}
-PREPARATION_KINDS = ("prepared", "improvisation")  # schéma 11 : préparation du scénario (docs/preparation.md)
+          "embedding_consent": EmbeddingConsent, "prepared": PreparedElement, "improvisation": Improvisation,
+          "identity": NpcIdentity}
+# Schéma 11 : préparation du scénario (docs/preparation.md) ; schéma 14 : identité des PNJ (docs/npc-identity.md).
+PREPARATION_KINDS = ("prepared", "improvisation", "identity")
+SCHEMA_OF = {"prepared": 11, "improvisation": 11, "identity": 14}
 
 
 class SafeUniqueLoader(yaml.SafeLoader):
@@ -101,6 +104,8 @@ def path_for(kind, value):
         return "prepared/" + value["id"].split("/", 1)[1] + ".md"
     if kind == "improvisation":
         return "improvisations/" + value["resource_id"] + ".md"
+    if kind == "identity":
+        return "identities/" + value["owner_id"] + ".md"
     return "policies/embedding-consent.md"
 
 
@@ -201,7 +206,7 @@ def read_zip(payload):
                     raise ValueError()
                 if info.is_dir():
                     continue
-                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/", "prepared/", "improvisations/"))
+                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/", "prepared/", "improvisations/", "identities/"))
                 if not recognized:
                     unknown.append(name)
                     continue
@@ -227,7 +232,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -255,7 +260,7 @@ class ArchiveService:
                 values.pop("rules_system")  # only text-only universes carry it: older archives stay identical
             records = [("universe", values)]
             for kind, model in MODELS.items():
-                if kind == "universe" or kind in PREPARATION_KINDS and current_version_in_session(session) < 11:
+                if kind == "universe" or kind in SCHEMA_OF and current_version_in_session(session) < SCHEMA_OF[kind]:
                     continue
                 values = session.exec(select(model).where(model.universe_id == universe_id)).all()
                 records.extend((kind, value.model_dump()) for value in values)
@@ -323,6 +328,8 @@ class ArchiveService:
                 raise DomainError("validation_error")
             if kind == "prepared":
                 ArchiveService._validate_prepared(resource)
+            if kind == "identity":
+                ArchiveService._validate_identity(resource)
             if kind == "improvisation":
                 TypeAdapter(LocalId).validate_python(resource["resource_id"], strict=True)
                 if (not re.fullmatch("campaign/" + SLUG, resource["campaign_ref"]) or resource["author_kind"] not in ("human_gm", "ai_gm")
@@ -360,6 +367,40 @@ class ArchiveService:
         except (KeyError, ValueError, ValidationError):
             raise DomainError("validation_error") from None
 
+    @staticmethod
+    def _validate_identity(resource):
+        from .identities import FACETS, OWNER, Candidate, LineIn
+        try:
+            if (not isinstance(resource["owner_id"], str) or not OWNER.fullmatch(resource["owner_id"])
+                    or resource["speaks"] not in (None, True, False) or not isinstance(resource["lines"], list)):
+                raise ValueError()
+            for name in FACETS:
+                facet = resource[name]
+                if facet is None:
+                    continue
+                if not isinstance(facet, dict) or not set(facet) <= {"description", "serial", "candidates", "confirmed",
+                                                                      "confirmed_by", "confirmed_at"}:
+                    raise ValueError()
+                if type(facet.get("serial", 0)) is not int or not isinstance(facet.get("candidates", []), list):
+                    raise ValueError()
+                if facet.get("description") is not None and not isinstance(facet["description"], str):
+                    raise ValueError()
+                for candidate in [*facet.get("candidates", []), *([facet["confirmed"]] if facet.get("confirmed") else [])]:
+                    extra = {"id", "proposed_by", "proposed_at"}
+                    if (not isinstance(candidate, dict) or not re.fullmatch(r"[0-9]{1,6}", str(candidate.get("id")))
+                            or not re.fullmatch("(user|service)/" + SLUG, str(candidate.get("proposed_by")))):
+                        raise ValueError()
+                    Candidate.model_validate({key: child for key, child in candidate.items() if key not in extra})
+            keys = set()
+            for line in resource["lines"]:
+                LineIn.model_validate(line)
+                keys.add(line["key"])
+            if len(keys) != len(resource["lines"]):
+                raise ValueError()
+            bounded({name: resource[name] for name in (*FACETS, "lines")}, 256 * 1024)
+        except (KeyError, TypeError, ValueError, ValidationError):
+            raise DomainError("validation_error") from None
+
     def _preparation_records(self, session, universe_id, records, report, expected, dry_run):
         """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8).
 
@@ -379,6 +420,12 @@ class ArchiveService:
                     PreparedElement.key == value["key"], PreparedElement.id != value["id"])).first()
                 if clash is not None:
                     raise DomainError("conflict")
+            elif record["kind"] == "identity":
+                try:
+                    self.access._identity_owner(session, universe_id, value["owner_id"])
+                except DomainError:
+                    raise DomainError("validation_error") from None
+                row = session.get(NpcIdentity, (universe_id, value["owner_id"]))
             else:
                 if session.get(Entity, {"id": value["resource_id"], "universe_id": universe_id}) is None:
                     raise DomainError("validation_error")
@@ -388,13 +435,15 @@ class ArchiveService:
                 session.add(MODELS[record["kind"]](**value))
                 change = "created"
             elif any(canonical(getattr(row, key)) != canonical(child) for key, child in mutable.items()):
-                if record["kind"] == "prepared":
-                    report["required_revisions"][value["id"]] = row.revision
-                    if value["id"] in expected and expected[value["id"]] != row.revision or not dry_run and value["id"] not in expected:
+                if record["kind"] in ("prepared", "identity"):
+                    # Une identité n'a pas d'identifiant propre : sa révision est annoncée sous le chemin du fichier.
+                    key = value["id"] if record["kind"] == "prepared" else record["path"]
+                    report["required_revisions"][key] = row.revision
+                    if key in expected and expected[key] != row.revision or not dry_run and key not in expected:
                         raise DomainError("conflict")
                 for key, child in mutable.items():
                     setattr(row, key, child)
-                if record["kind"] == "prepared":
+                if record["kind"] in ("prepared", "identity"):
                     row.revision += 1
                     row.updated_at = datetime.now(timezone.utc)
                 session.add(row)
@@ -539,7 +588,8 @@ class ArchiveService:
                     self._restore_metadata(session, session.get(Relation, {"id": value["id"], "universe_id": universe_id}), value, fresh)
                 self._authority_records(session, actor, universe_id, records, report, restore_consent)
                 if any(record["kind"] in PREPARATION_KINDS for record in records):
-                    if current_version_in_session(session) < 11:
+                    if any(current_version_in_session(session) < SCHEMA_OF[record["kind"]] for record in records
+                           if record["kind"] in SCHEMA_OF):
                         raise DomainError("schema_not_initialized")
                     self._preparation_records(session, universe_id, records, report, expected, dry_run)
                 for record in records:
