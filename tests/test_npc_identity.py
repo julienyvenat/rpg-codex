@@ -20,6 +20,7 @@ from rpg_codex.domain.schemas import EntityCreate, UniverseCreate
 from tests.rules_fixture import RulesFixture
 from tests.test_access import Membership, actors, engine, failure, player, setup, visible  # noqa: F401 - fixtures partagées
 from tests.test_preparation import preparer, submit, element, world
+from tests.test_rest import http  # noqa: F401
 
 U = "universe/coast"
 SECRETS = ("PORTRAIT_PROMPT", "VOICE_DESCRIPTION", "VOICE_TRANSCRIPT", "LINE_SECRET", "PORTRAIT_DESCRIPTION")
@@ -280,3 +281,89 @@ def test_migration_14_adds_identities_and_the_new_task_kinds(tmp_path, actors):
     access.update_identity(owner, U, "monster/boar", IdentityPatch(expected_revision=0, speaks=False, relaunch=["cry", "portrait"]))
     assert access.universe_tasks(owner, U, kind="creature_cry")["items"][0]["target_type"] == "monster"
     engine.dispose()
+
+
+@pytest.fixture
+def studio(http):
+    from tests.test_preparation_studio import FakeMedia
+    client, token, access, membership, owner = http
+    media = FakeMedia()
+    client.app.state.prepared_media = media
+    return client, token, access, owner, media
+
+
+def test_rest_studio_flow_by_role_and_a_creator_imported_cry(studio, actors):
+    client, token, access, owner, media = studio
+    world(access, owner)
+    agent = {"Authorization": "Bearer " + token("service/gm-agents", scopes=["codex:prepare"], campaigns={})}
+    proposal = portraits(2).model_dump(mode="json", exclude_none=True)
+    media.files[proposal["candidates"][0]["asset_ref"]] = (b"\x89PNGfake", "image/png")
+    proposed = client.post("/api/v1/universes/coast/identities/npc/mara/proposals", json=proposal, headers=agent)
+    assert proposed.status_code == 200, proposed.text
+    base = "/api/v1/universes/coast/identities/npc/mara"
+    listened = client.get(base + "/media/portrait/1")
+    assert listened.status_code == 200 and listened.content == b"\x89PNGfake" and listened.headers["cache-control"] == "no-store"
+    assert client.get(base + "/media/portrait/confirmed").status_code == 404  # rien de confirmé
+    confirmed = client.post(base + "/confirm", json={"expected_revision": proposed.json()["revision"], "facet": "portrait",
+                                                    "candidate_id": "1"})
+    assert confirmed.status_code == 200 and confirmed.json()["portrait"]["status"] == "confirmed"
+    assert client.post(base + "/confirm", json={"expected_revision": 9, "facet": "portrait", "candidate_id": "1"},
+                       headers=agent).status_code == 403
+    access.reveal(owner, U, "npc/mara", "campaign/a", scope="presence")
+    player_headers = {"Authorization": "Bearer " + token("user/player", campaigns={"campaign/a": "player"})}
+    seen = client.get(base + "?campaign_ref=campaign/a", headers=player_headers)
+    assert seen.status_code == 200 and seen.json() == {"owner_id": "npc/mara", "has_portrait": True}
+    assert client.get(base + "/media/portrait/confirmed?campaign_ref=campaign/a", headers=player_headers).status_code == 200
+    assert client.get(base + "/media/portrait/2?campaign_ref=campaign/a", headers=player_headers).status_code == 404
+    assert client.get("/api/v1/universes/coast/identities?campaign_ref=campaign/a", headers=player_headers).status_code == 403
+    assert client.post(base + "/upload?facet=portrait&campaign_ref=campaign/a", content=b"\x89PNG",
+                       headers=player_headers | {"Content-Type": "image/png"}).status_code == 403
+    assert not media.uploads  # refusé avant tout envoi à rpg-media
+
+    # Le créateur importe un cri MP3 pour un type de créature muet, avec sa source et sa licence (ID-10).
+    created = client.patch("/api/v1/universes/coast/identities/monster/boar", json={"expected_revision": 0, "speaks": False})
+    assert created.status_code == 200 and created.json()["speaks"] is False
+    uploaded = client.post("/api/v1/universes/coast/identities/monster/boar/upload?facet=cry&title=Grognement"
+                           "&source=BigSoundBank&license=CC0-1.0&attribution=Joseph%20Sardin&url=https://bigsoundbank.com/x",
+                           content=b"ID3fake-mp3", headers={"Content-Type": "audio/mpeg"})
+    assert uploaded.status_code == 200, uploaded.text
+    candidate = uploaded.json()["cry"]["candidates"][0]
+    assert candidate["license"] == {"source": "BigSoundBank", "license": "CC0-1.0", "attribution": "Joseph Sardin",
+                                    "url": "https://bigsoundbank.com/x"}
+    assert media.uploads[0][1:3] == ("music", "audio/mpeg")
+    assert client.post("/api/v1/universes/coast/identities/monster/boar/upload?facet=cry", content=b"x",
+                       headers={"Content-Type": "image/png"}).status_code == 422
+    done = client.post("/api/v1/universes/coast/identities/monster/boar/confirm",
+                       json={"expected_revision": uploaded.json()["revision"], "facet": "cry", "candidate_id": "1"})
+    assert done.status_code == 200 and done.json()["effective"]["cry"]["title"] == "Grognement"
+    assert client.get("/api/v1/universes/coast/identities/monster/boar/media/cry/confirmed").content == b"ID3fake-mp3"
+    listed = client.get("/api/v1/universes/coast/identities").json()
+    assert {item["owner_id"]: item["cry"] for item in listed["items"]}["monster/boar"] == "confirmed"
+    assert client.get("/api/v1/universes/coast/identities/location/port").status_code == 422
+
+
+def test_mcp_tools_never_confirm_and_never_leak_to_a_player(http):
+    from tests.test_mcp import call, rpc
+    client, token, access, membership, owner = http
+    world(access, owner)
+    tools = {row["name"] for row in rpc(client, "tools/list")["tools"]}
+    assert {"get_npc_identity", "list_npc_identities", "propose_npc_identity", "update_npc_identity", "set_npc_lines"} <= tools
+    assert not any("confirm" in name for name in tools)  # ID-3 : la confirmation reste au créateur, dans le Studio
+    client.headers["Authorization"] = "Bearer " + token("service/gm-agents", scopes=["codex:prepare"], campaigns={})
+    proposed = call(client, "propose_npc_identity", {"universe_id": U, "owner_id": "npc/mara",
+                                                     "proposal": voices().model_dump(mode="json", exclude_none=True)})
+    assert not proposed.get("isError"), proposed
+    lines = call(client, "set_npc_lines", {"universe_id": U, "owner_id": "npc/mara",
+                                           "submit": {"lines": [{"key": "greeting", "text": {"fr": "LINE_SECRET"}}]}})
+    assert not lines.get("isError"), lines
+    client.headers["Authorization"] = "Bearer " + token()
+    relaunched = call(client, "update_npc_identity", {"universe_id": U, "owner_id": "npc/mara", "patch": {
+        "expected_revision": lines["structuredContent"]["revision"], "relaunch": ["voice"]}})
+    assert not relaunched.get("isError") and relaunched["structuredContent"]["voice"]["status"] == "proposed"
+    access.reveal(owner, U, "npc/mara", "campaign/a", scope="presence")
+    preview = call(client, "get_npc_identity", {"universe_id": U, "owner_id": "npc/mara", "campaign_ref": "campaign/a",
+                                                "view": "player"})
+    assert preview["structuredContent"] == {"owner_id": "npc/mara", "has_portrait": False} and not leaks(preview)
+    client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/a": "player"})
+    seen = call(client, "get_npc_identity", {"universe_id": U, "owner_id": "npc/mara", "campaign_ref": "campaign/a"})
+    assert not leaks(seen) and seen["structuredContent"]["has_portrait"] is False

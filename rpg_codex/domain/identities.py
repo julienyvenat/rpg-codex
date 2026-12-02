@@ -314,6 +314,16 @@ class IdentitiesMixin:
             return {"universe_id": universe_id, "items": items, "total": len(items)}
 
     # ---------- écriture ----------
+    def identity_upload_target(self, actor, universe_id, owner_id, *, campaign_ref=None):
+        """Avant l'envoi à rpg-media d'un fichier du créateur : droit d'écriture humain sur l'univers de base."""
+        self._actor(actor, "write")
+        if actor.token_use != "user":
+            raise DomainError("forbidden")
+        with self.repository.transaction() as session:
+            identity_schema(session)
+            self._identity_writer(session, actor, universe_id, campaign_ref)
+            self._identity_owner(session, universe_id, owner_id)
+
     def propose_identity(self, actor, universe_id, owner_id, proposal: IdentityProposal, *, campaign_ref=None):
         """Ajoute des candidats à un volet (l'architecte, ou le créateur qui importe son propre fichier)."""
         self._actor(actor, "prepare" if architect(actor) else "write")

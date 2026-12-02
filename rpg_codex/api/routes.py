@@ -10,6 +10,7 @@ from pydantic import Field, ValidationError
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
@@ -445,7 +446,7 @@ def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[Campai
 
 # ---------- Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5) ----------
 # Voir docs/universe-chat.md.
-TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image']
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
 
 
 @router.get('/universes/{slug}/dashboard')
@@ -455,7 +456,8 @@ def universe_dashboard(slug: Slug, who: Actor, service: Access, campaign_ref: Ca
 
 @router.get('/universes/{slug}/tasks')
 def universe_tasks(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
-                   kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'scene_preparation'] | None = None,
+                   kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
+                                 'scene_preparation'] | None = None,
                    state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None) -> dict:
     return service.universe_tasks(who, uid(slug), kind=kind, state=state, campaign_ref=campaign_ref)
 
@@ -480,6 +482,107 @@ def task_material(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Own
 def report_universe_task(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Owner, report: TaskReport, who: Actor,
                          service: Access) -> dict:
     return service.report_universe_task(who, uid(slug), kind, target_id, report)
+
+
+# ---------- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4 ; docs/npc-identity.md) ----------
+OwnerKind = Literal['npc', 'monster']
+IdentityFacet = Literal['portrait', 'voice', 'cry']
+UPLOAD_KINDS = {'portrait': ('scene', ('image/png', 'image/jpeg')), 'voice': ('voice', ('audio/wav', 'audio/mpeg')),
+                'cry': ('music', ('audio/wav', 'audio/mpeg'))}
+
+
+@router.get('/universes/{slug}/identities')
+def list_identities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.list_identities(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/identities/{kind}/{name}')
+def get_identity(slug: Slug, kind: OwnerKind, name: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Vue MJ complète, ou pour un joueur la seule présence d'un portrait confirmé d'un PNJ révélé (ID-2)."""
+    return service.get_identity(who, uid(slug), f'{kind}/{name}', campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/identities/{kind}/{name}')
+def update_identity(slug: Slug, kind: OwnerKind, name: Slug, patch: IdentityPatch, who: Actor, service: Access,
+                    campaign_ref: Campaign = None) -> dict:
+    return service.update_identity(who, uid(slug), f'{kind}/{name}', patch, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/proposals')
+def propose_identity(slug: Slug, kind: OwnerKind, name: Slug, proposal: IdentityProposal, who: Actor, service: Access,
+                     campaign_ref: Campaign = None) -> dict:
+    return service.propose_identity(who, uid(slug), f'{kind}/{name}', proposal, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/confirm')
+def confirm_identity(slug: Slug, kind: OwnerKind, name: Slug, confirm: IdentityConfirm, who: Actor, service: Access,
+                     campaign_ref: Campaign = None) -> dict:
+    """Le créateur humain retient un candidat dans le Studio (ID-3) ; il n'existe aucun outil MCP équivalent."""
+    return service.confirm_identity(who, uid(slug), f'{kind}/{name}', confirm, campaign_ref=campaign_ref)
+
+
+@router.put('/universes/{slug}/identities/{kind}/{name}/lines')
+def set_identity_lines(slug: Slug, kind: OwnerKind, name: Slug, submit: LinesSubmit, who: Actor, service: Access,
+                       campaign_ref: Campaign = None) -> dict:
+    return service.set_identity_lines(who, uid(slug), f'{kind}/{name}', submit, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/identities/{kind}/{name}/media/{facet}/{item}')
+def identity_media_file(slug: Slug, kind: OwnerKind, name: Slug, facet: Literal['portrait', 'voice', 'cry', 'line'],
+                        item: Annotated[str, Path(pattern=r'^(?:confirmed|[0-9]{1,6}|[a-z0-9]+(?:[_-][a-z0-9]+)*)$', max_length=60)],
+                        request: Request, who: Actor, service: Access, campaign_ref: Campaign = None):
+    """Fichier d'un candidat, du choix confirmé ou d'une réplique, relayé depuis rpg-media après contrôle d'accès."""
+    ref = service.identity_media(who, uid(slug), f'{kind}/{name}', facet, item, campaign_ref=campaign_ref)
+    content, mime = prepared_media(request).file(ref, uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/upload', openapi_extra=MEDIA_BODY)
+async def upload_identity_candidate(slug: Slug, kind: OwnerKind, name: Slug, facet: Annotated[IdentityFacet, Query()],
+                                    request: Request, who: Actor, service: Access,
+                                    title: Annotated[str, Query(min_length=1, max_length=200)] = 'Import du créateur',
+                                    transcript: Annotated[str | None, Query(min_length=1, max_length=2000)] = None,
+                                    source: Annotated[str, Query(min_length=1, max_length=300)] = 'Import du créateur',
+                                    license: Annotated[str, Query(min_length=1, max_length=200)] = 'User-provided',
+                                    attribution: Annotated[str | None, Query(min_length=1, max_length=500)] = None,
+                                    url: Annotated[str | None, Query(max_length=500, pattern=r'^https://')] = None,
+                                    campaign_ref: Campaign = None) -> dict:
+    """Le créateur importe son propre fichier (portrait, voix de référence, cri MP3 avec sa source et sa licence) : il
+    devient un candidat, à confirmer comme les autres."""
+    import hashlib
+    from uuid import NAMESPACE_URL, uuid5
+    media = prepared_media(request)
+    mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    mime = MIME_ALIASES.get(mime, mime)
+    media_kind, mimes = UPLOAD_KINDS[facet]
+    if mime not in mimes:
+        raise DomainError('validation_error')
+    candidate = {'asset_ref': 'media:asset/00000000-0000-4000-8000-000000000000', 'title': title}
+    if facet == 'voice':
+        candidate['transcript'] = transcript
+    if facet == 'cry':
+        candidate['license'] = {'source': source, 'license': license, 'attribution': attribution or who.sub,
+                                **({'url': url} if url else {})}
+    try:
+        IdentityProposal.model_validate({'facet': facet, 'candidates': [candidate]})
+    except ValidationError:
+        raise DomainError('validation_error') from None
+    # Droit d'écriture vérifié avant l'envoi à rpg-media.
+    await run_in_threadpool(service.identity_upload_target, who, uid(slug), f'{kind}/{name}', campaign_ref=campaign_ref)
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_REPLACEMENT_BYTES:
+            raise DomainError('validation_error')
+    if not payload:
+        raise DomainError('validation_error')
+    operation = uuid5(NAMESPACE_URL, f'codex-identity/{uid(slug)}/{kind}/{name}/{facet}/' + hashlib.sha256(payload).hexdigest())
+    candidate['asset_ref'] = await run_in_threadpool(media.upload, uid(slug), media_kind, bytes(payload), mime,
+                                                     f'{kind}/{name} · {facet}', str(operation))
+    proposal = IdentityProposal.model_validate({'facet': facet, 'candidates': [candidate]})
+    return await run_in_threadpool(service.propose_identity, who, uid(slug), f'{kind}/{name}', proposal,
+                                   campaign_ref=campaign_ref)
 
 
 @router.get('/universes/{slug}/pending-changes')
