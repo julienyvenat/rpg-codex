@@ -10,13 +10,15 @@ CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_fo
          500: 'internal_error', 503: 'service_unavailable'}
 STATUS = {value: key for key, value in CODES.items() if key != 405}
 STATUS.update(external_source_invalid=422, external_source_too_large=413, external_source_unavailable=503, external_mapping_invalid=422, external_pdf_invalid=422,
-              map_image_invalid=422, map_too_large=413, map_generation_pending=503)
+              map_image_invalid=422, map_too_large=413, map_generation_pending=503,
+              assistant_unavailable=503, member_key_rejected=422)
 MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication required',
             'forbidden': 'Access denied', 'not_found': 'Resource not found', 'conflict': 'Revision or resource conflict',
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
             'external_source_invalid': 'Unsupported or invalid external source', 'external_source_too_large': 'External source exceeds import limits', 'external_source_unavailable': 'External source unavailable', 'external_mapping_invalid': 'JSON mapping does not match the source', 'external_pdf_invalid': 'PDF text extraction failed',
             'map_image_invalid': 'Map image or Foundry scene is invalid', 'map_too_large': 'Map image exceeds import limits',
             'map_generation_pending': 'Map generation still running; retry the same request',
+            'assistant_unavailable': 'Studio assistant unavailable', 'member_key_rejected': 'Your AI provider refused the key or the model',
             'internal_error': 'Request failed', 'service_unavailable': 'Service unavailable'}
 
 

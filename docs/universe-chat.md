@@ -1,4 +1,4 @@
-# Univers par chat : tableau de bord, liste de tâches, avant / après (lots 3 à 5)
+# Univers par chat : tableau de bord, liste de tâches, avant / après, IA intégrée (lots 3 à 5 et 7)
 
 CDC « Créer un univers par chat » v1.0 (validé le 27/11/2026), lots 3, 4 et 5 : UC-8, UC-10, UC-13 à UC-18. Le lot 0
 (outils MCP d'écriture, provenance, versions par élément) est décrit dans [MCP](mcp.md). Code : `domain/dashboard.py`,
@@ -116,7 +116,29 @@ n'est pas annulable.
 MCP (droits habituels du codex, vue MJ) : `get_universe_dashboard`, `get_universe_tasks`, `launch_universe_tasks`,
 `list_pending_changes`, `list_conversation_writes`, `undo_conversation_writes`. Pour l'agent (`codex:prepare`) :
 `get_task_queue`, `get_task_material`, `report_universe_task`. Le profil « créateur d'univers » de la passerelle
-rpg-gm-agents (lot 1) doit exposer les six premiers outils.
+rpg-gm-agents les expose (`creator_get_universe_dashboard`, etc.).
 
 Studio : « Tableau de bord » (bilan, manques, règles de calcul, liste de tâches et « Lancer ») et « À confirmer »
 (avant / après, annulation par conversation).
+
+## IA intégrée au Studio (lot 7, UC-1)
+
+La 2e voie d'accès, pour le créateur qui branche sa propre clé (OpenRouter ou OpenAI) au lieu de son Claude.
+
+- **Studio** : onglet « Assistant IA », réservé au créateur et aux co-créateurs invités, sur l'univers de base. Le membre
+  choisit son fournisseur et son modèle (`openrouter/auto` par défaut) et colle sa clé. La clé reste dans la mémoire de
+  l'onglet : elle n'est enregistrée ni par la plateforme, ni dans le stockage du navigateur.
+- **REST** : `POST /universes/{slug}/assistant` avec `{conversation_id, lang, provider, model, api_key, messages}`
+  (40 messages au plus, texte seul). Le codex vérifie le rôle (créateur ou co-créateur, jamais un MJ invité, un joueur
+  ou un service), puis relaie à rpg-gm-agents (`POST /api/v1/studio/assistant`) avec le **jeton utilisateur du
+  membre** (celui de sa session Studio ou de son en-tête Bearer). Réponse : `{reply, writes, stopped}`, revalidée.
+- **Écritures** : gm-agents fait tourner l'IA du membre avec le guide et les outils du profil « créateur d'univers ».
+  Ses écritures passent par le MCP du codex avec ce jeton : mêmes validations, mêmes droits, provenance « ai » avec
+  la conversation, avant / après et annulation comme pour Claude. Le codex lui-même n'appelle aucun fournisseur LLM.
+- **Configuration** : `CODEX_GM_AGENTS_ORIGIN` (HTTPS ; HTTP loopback en développement). Sans elle, la route répond
+  503 `assistant_unavailable`.
+- **Erreurs** : 422 `member_key_rejected` (clé, crédit ou modèle refusés par le fournisseur du membre) ; 503
+  `assistant_unavailable` (gm-agents injoignable, en erreur ou réponse invalide). La clé n'est jamais journalisée ni
+  renvoyée.
+- **Tests** : `tests/test_studio_assistant.py` (droits, relais, erreurs) et `tests/test_studio_assistant_browser.py`
+  (Studio réel : message, écriture MCP avec le jeton de session, annulation de la conversation).

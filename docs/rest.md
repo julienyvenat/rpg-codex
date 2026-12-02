@@ -104,6 +104,7 @@ Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que 
 | `POST /universes/{slug}/pending-changes/{slug}/decision` | `{decision: accept\|reject}` ; jeton utilisateur éditeur ; 409 si déjà décidée ou obsolète. |
 | `GET /universes/{slug}/conversations` | Écritures de l'IA par conversation. |
 | `POST /universes/{slug}/conversations/undo` | `{conversation_id, count}` : annule les derniers appels ; 409 `changed_since` si un élément a changé depuis. |
+| `POST /universes/{slug}/assistant` | IA intégrée au Studio (lot 7) : `{conversation_id, lang, provider, model, api_key, messages}` relayé à rpg-gm-agents avec le jeton du membre ; créateur et co-créateurs ; 422 `member_key_rejected`, 503 `assistant_unavailable`. |
 
 Règles et contrats : [univers par chat](universe-chat.md).
 

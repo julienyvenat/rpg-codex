@@ -19,6 +19,8 @@ from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
                                      RelationKind, RelationPatch, ReorderRequest, StrictModel, UniverseCreate, UniversePatch)
+from rpg_codex.core.assistant import AssistantChat
+from rpg_codex.core.auth import member_token
 from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
@@ -608,6 +610,20 @@ def conversation_writes(slug: Slug, who: Actor, service: Access, campaign_ref: C
 @router.post('/universes/{slug}/conversations/undo')
 def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     return service.undo_conversation(who, uid(slug), request, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/assistant')
+def studio_assistant(slug: Slug, chat: AssistantChat, request: Request, who: Actor, service: Access) -> dict:
+    """IA intégrée au Studio avec la clé du membre (lot 7) : créateur et co-créateurs de l'univers de base seulement."""
+    assistant = request.app.state.studio_assistant
+    if assistant is None:
+        raise DomainError('assistant_unavailable')
+    if who.token_use != 'user':
+        raise DomainError('forbidden')
+    context = service.studio_context(who, uid(slug))
+    if context['campaign_version'] or not (context['owner'] or context['co_creator']):
+        raise DomainError('forbidden')
+    return assistant.ask(member_token(request), uid(slug), chat)
 
 
 @router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])
