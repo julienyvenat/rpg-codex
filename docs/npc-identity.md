@@ -24,7 +24,7 @@ Trois volets, chacun `{description, candidates, confirmed, confirmed_by, confirm
 Plus `speaks` (le PNJ ou le type parle ; sinon il a un cri) et les **répliques fétiches** `lines` :
 `{key, text, asset_ref?, voice_asset_ref?}` (clés du CDC `greeting`, `farewell`, `threat`, `refusal`, `bargain`, `fear`,
 `thanks`, `anger`, `rumor`, `dont_know`, ou clé libre). L'état d'une réplique se déduit : `ready` (enregistrée avec la voix
-confirmée), `stale` (enregistrée avec une ancienne voix), `text_only`. Les **répliques de scénario** restent des éléments
+utilisée : celle du PNJ, sinon celle de son type), `stale` (enregistrée avec une ancienne voix), `text_only`. Les **répliques de scénario** restent des éléments
 préparés `npc_line` des scènes ([préparation](preparation.md)) ; la vue MJ de l'identité les liste (`scenario_lines`).
 
 `effective` donne, volet par volet, ce que la table utilisera : le choix confirmé du PNJ, sinon celui de son type de
@@ -37,14 +37,16 @@ créature (`from` indique l'origine). `speaks` s'hérite de la même façon ; pa
    fichier depuis le Studio (portrait PNG/JPEG, voix ou cri WAV/MP3 avec sa source et sa licence) : il devient un candidat.
 2. **Confirmer** (`confirm`, ID-3) : **seul un humain**, depuis le Studio (REST, jeton utilisateur, hors passerelle
    Claude). Aucun outil MCP ne confirme. Les autres candidats sont écartés. Confirmer une voix met en file la tâche
-   `npc_lines` (répliques fétiches à réenregistrer) et les scènes où le PNJ figure (répliques de scénario).
+   `npc_lines` (répliques fétiches à réenregistrer) et les scènes où le PNJ figure (répliques de scénario). La voix d'un
+   type de créature fait de même pour chaque PNJ qui la reprend faute de voix propre.
 3. **Relancer** (`update` avec `relaunch`) : le créateur précise la description d'un volet et la tâche de génération
    repart (`npc_portrait`, `npc_voice` ou `creature_cry` de la [liste de tâches](universe-chat.md)). Le choix confirmé
    reste en place, consultable, jusqu'à la confirmation d'un nouveau candidat (ID-4).
 4. **Répliques** (`lines`) : l'architecte écrit textes et audios ; un humain qui change un texte en retire l'audio et remet
    `npc_lines` en file.
 
-Supprimer le PNJ supprime son identité. `GET /tasks/material` et la préparation des scènes (`identities`) donnent à
+Supprimer le PNJ supprime son identité ; annuler cette suppression depuis le journal de l'IA rend la fiche, pas son
+identité (à reproposer et confirmer). `GET /tasks/material` et la préparation des scènes (`identities`) donnent à
 l'agent le bloc complet (descriptions, voix confirmée).
 
 ## Visibilité (ID-2)
@@ -77,7 +79,9 @@ lecture) lit le bloc complet pour faire parler le PNJ.
 
 Chaque identité est un fichier `identities/<npc|monster>/<slug>.md` (genre `identity`) : candidats, choix confirmés et
 répliques font l'aller-retour. Remplacer une identité qui diffère exige sa révision, annoncée sous le chemin du fichier
-dans `required_revisions`.
+dans `required_revisions`. Une archive qui change un choix confirmé n'est acceptée que d'un humain (jeton utilisateur,
+hors passerelle Claude), sinon `forbidden`. Les candidats importés sont vérifiés : identifiants uniques, jamais
+au-delà du compteur, 10 au plus.
 
 ## Cris d'animaux (ID-10)
 
