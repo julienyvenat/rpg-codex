@@ -367,3 +367,21 @@ def test_mcp_tools_never_confirm_and_never_leak_to_a_player(http):
     client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/a": "player"})
     seen = call(client, "get_npc_identity", {"universe_id": U, "owner_id": "npc/mara", "campaign_ref": "campaign/a"})
     assert not leaks(seen) and seen["structuredContent"]["has_portrait"] is False
+
+
+def test_a_player_of_a_campaign_with_its_own_universe_version_sees_the_revealed_portrait(setup, actors):
+    """Mémoire de campagne : la campagne joue sur sa version de l'univers, où sont faites les révélations."""
+    access, _, owner = setup
+    world(access, owner)
+    agent = preparer(actors)
+    revision = access.propose_identity(agent, U, "npc/mara", portraits(1))["revision"]
+    access.confirm_identity(owner, U, "npc/mara", IdentityConfirm(expected_revision=revision, facet="portrait", candidate_id="1"))
+    access.link_campaign(owner, U, "campaign/b", version_from="base")
+    pl = player(actors, "b")
+    with failure("not_found"):
+        access.get_identity(pl, U, "npc/mara", campaign_ref="campaign/b")
+    access.reveal(owner, U, "npc/mara", "campaign/b", scope="presence")
+    assert access.get_identity(pl, U, "npc/mara", campaign_ref="campaign/b") == {"owner_id": "npc/mara", "has_portrait": True}
+    assert access.identity_media(pl, U, "npc/mara", "portrait", "confirmed", campaign_ref="campaign/b").startswith("media:asset/")
+    # Le créateur, dans le Studio de cette campagne, lit toujours l'identité de l'univers de base.
+    assert access.get_identity(owner, U, "npc/mara", campaign_ref="campaign/b")["portrait"]["status"] == "confirmed"

@@ -212,6 +212,14 @@ class IdentitiesMixin:
                 PreparedElement.owner_id, PreparedElement.key))] if entity is not None else []
         return result
 
+    def _player_sees(self, session, version_id, owner_id, campaign_ref, entity):
+        """Fiche du PNJ révélée au joueur : dans la version de sa campagne (mémoire de campagne), sinon dans la base."""
+        if entity is None:
+            return False
+        if version_id != entity.universe_id:
+            entity = session.get(Entity, {"id": owner_id, "universe_id": version_id})
+        return entity is not None and self._revealed(session, version_id, campaign_ref, entity) is not None
+
     def _identity_writer(self, session, actor, universe_id, campaign_ref):
         """Écriture : l'architecte (service `codex:prepare`) ou un rédacteur de la vue complète ; jamais une version."""
         if architect(actor):
@@ -241,13 +249,14 @@ class IdentitiesMixin:
     def get_identity(self, actor, universe_id, owner_id, *, campaign_ref=None):
         """Vue MJ complète, ou projection joueur : la seule présence d'un portrait confirmé d'un PNJ révélé."""
         self._actor(actor, "read")
+        version_id = self._route(universe_id, campaign_ref)
         with self.repository.transaction() as session:
             identity_schema(session)
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             entity = self._identity_owner(session, universe_id, owner_id)
             if mode == "full":
                 return self._identity_full(session, universe_id, owner_id, entity)
-            if entity is None or self._revealed(session, universe_id, campaign_ref, entity) is None:
+            if not self._player_sees(session, version_id, owner_id, campaign_ref, entity):
                 raise DomainError("not_found")
             row, inherited = self._identity_rows(session, universe_id, owner_id, entity)
             view = identity_view(row, owner_id, inherited)
@@ -259,14 +268,15 @@ class IdentitiesMixin:
         self._actor(actor, "read")
         if facet not in (*FACETS, "line") or not isinstance(item, str):
             raise DomainError("validation_error")
+        version_id = self._route(universe_id, campaign_ref)
         with self.repository.transaction() as session:
             identity_schema(session)
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             entity = self._identity_owner(session, universe_id, owner_id)
             row, inherited = self._identity_rows(session, universe_id, owner_id, entity)
             if mode != "full":
-                if (facet, item) != ("portrait", "confirmed") or entity is None or self._revealed(
-                        session, universe_id, campaign_ref, entity) is None:
+                if (facet, item) != ("portrait", "confirmed") or not self._player_sees(
+                        session, version_id, owner_id, campaign_ref, entity):
                     raise DomainError("not_found")
             view = identity_view(row, owner_id, inherited)
             if facet == "line":
