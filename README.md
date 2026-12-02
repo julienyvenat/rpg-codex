@@ -128,6 +128,10 @@ par le chat et le Studio ; la liste de tâches lance portraits, voix, images de 
 modification de l'IA sur un élément corrigé à la main attend le créateur (avant / après) et les écritures d'une
 conversation s'annulent. Voir [docs/universe-chat.md](docs/universe-chat.md).
 
+Identité des PNJ : portrait, voix et cri d'un PNJ ou d'un type de créature, proposés par l'architecte d'univers et
+confirmés ou relancés par le créateur dans le Studio ; répliques fétiches ; rien de tout cela n'atteint un joueur, hormis
+la présence d'un portrait confirmé. Voir [docs/npc-identity.md](docs/npc-identity.md).
+
 ## Validation
 
 ```sh

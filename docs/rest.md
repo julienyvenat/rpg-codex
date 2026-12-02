@@ -123,3 +123,10 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
 
 Règles et contrats : [cartes et texte seul](universe-maps.md).
+
+## Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4)
+
+`/universes/{slug}/identities…` : portrait, voix et cri d'un PNJ (`npc/<slug>`) ou d'un type de créature
+(`monster/<slug>`), proposés par l'architecte, confirmés par le seul créateur humain, relancés avec une description plus
+précise ; répliques fétiches ; relais des fichiers. Les joueurs ne reçoivent que `has_portrait`. Les tâches `npc_lines`
+et `creature_cry` rejoignent la liste de tâches. Règles et routes : [identité des PNJ](npc-identity.md).
