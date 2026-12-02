@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from rpg_codex.domain.repository import DomainError
-from .observability import REQUEST_ID
+from .observability import current_request_id
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
@@ -53,8 +53,8 @@ class PreparedMedia:
         except Exception:
             raise DomainError("service_unavailable") from None
         headers = {"Authorization": "Bearer " + token, **extra}
-        if REQUEST_ID.get(None):
-            headers["X-Request-ID"] = REQUEST_ID.get()
+        if current_request_id():
+            headers["X-Request-ID"] = current_request_id()
         return headers
 
     def _client(self):
@@ -151,7 +151,7 @@ class MediaMaps:
             token = self.token()
         except Exception:
             raise DomainError("service_unavailable") from None
-        request_id = str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())
+        request_id = str(UUID(current_request_id())) if current_request_id() else str(uuid4())
         try:
             with client.stream("POST", self.origin + path, json=body, headers={
                     "Authorization": "Bearer " + token, "X-Request-ID": request_id,

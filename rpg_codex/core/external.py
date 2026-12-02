@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from rpg_codex.core.observability import NO_REQUEST_ID
 from rpg_codex.domain.repository import DomainError
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -81,7 +82,7 @@ def fetch(url, *, method='GET', value=None, bearer='', session='', protocol='', 
             if protocol: headers['MCP-Protocol-Version'] = protocol
             with httpx.Client(trust_env=False, timeout=min(8, remaining()), follow_redirects=False) as client:
                 with client.stream(method, pinned, json=value if method == 'POST' else None,
-                                   headers=headers, extensions={'sni_hostname': host}) as response:
+                                   headers=headers, extensions={'sni_hostname': host, NO_REQUEST_ID: True}) as response:
                     remaining()
                     if response.status_code in (301, 302, 303, 307, 308):
                         # Never resend credentials or RPC payloads to a redirect target.
