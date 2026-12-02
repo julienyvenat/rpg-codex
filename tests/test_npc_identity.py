@@ -385,3 +385,81 @@ def test_a_player_of_a_campaign_with_its_own_universe_version_sees_the_revealed_
     assert access.identity_media(pl, U, "npc/mara", "portrait", "confirmed", campaign_ref="campaign/b").startswith("media:asset/")
     # Le créateur, dans le Studio de cette campagne, lit toujours l'identité de l'univers de base.
     assert access.get_identity(owner, U, "npc/mara", campaign_ref="campaign/b")["portrait"]["status"] == "confirmed"
+
+
+def test_an_archive_never_confirms_without_a_human_and_rejects_forged_candidates(setup, actors, tmp_path):
+    import io
+    import zipfile
+    import yaml
+    from rpg_codex.domain.archive import markdown, parse_markdown
+    access, _, owner = setup
+    world(access, owner)
+    agent = preparer(actors)
+    revision = access.propose_identity(agent, U, "npc/mara", voices())["revision"]
+    access.confirm_identity(owner, U, "npc/mara", IdentityConfirm(expected_revision=revision, facet="voice", candidate_id="2"))
+    exported = access.export_archive(owner, U)
+    target = make_engine(Settings(development=True, database_url=f"sqlite:///{tmp_path / 'gateway.db'}"))
+    migrate(target)
+    restored = AccessService(Repository(target), Membership(), RulesFixture())
+    assert restored.import_archive(owner, U, exported, dry_run=False)["preparation_changes"]
+    assert access.import_archive(actors(universe=U), U, exported, dry_run=True)["dry_run"]  # rien de confirmé ne change
+    # Le créateur change de voix ; l'ancienne archive, importée par la passerelle Claude (jeton limité à l'univers) ou par
+    # un service délégué en écriture, ne peut pas remettre l'ancien choix confirmé.
+    revision = access.propose_identity(agent, U, "npc/mara", voices(1))["revision"]
+    access.confirm_identity(owner, U, "npc/mara", IdentityConfirm(expected_revision=revision, facet="voice", candidate_id="3"))
+    with failure("forbidden"):
+        access.import_archive(actors(universe=U), U, exported, dry_run=True)
+    access.grant_service(owner, U, "service/gm-agents", "campaign/a", ["read", "write"])
+    with failure("forbidden"):
+        access.import_archive(actors("service/gm-agents", campaigns={"campaign/a": "gm"}), U, exported, dry_run=True,
+                              campaign_ref="campaign/a")
+    assert access.import_archive(owner, U, exported, dry_run=True)["required_revisions"]["identities/npc/mara.md"]
+
+    def forged(change):
+        source = zipfile.ZipFile(io.BytesIO(exported))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "identities/npc/mara.md":
+                    header = parse_markdown(content)
+                    change(header["resource"]["voice"])
+                    content = markdown("identity", header["resource"]).encode()
+                archive.writestr(name, content)
+        return output.getvalue()
+
+    def integer_id(voice):
+        voice["confirmed"]["id"] = 2
+
+    def beyond_serial(voice):
+        voice["serial"] = 1
+
+    def duplicate(voice):
+        voice["candidates"] = [voice["confirmed"], voice["confirmed"]]
+    for change in (integer_id, beyond_serial, duplicate):
+        with failure("validation_error"):
+            access.import_archive(owner, U, forged(change), dry_run=True)
+    target.dispose()
+    assert yaml  # noqa: F401 - parse_markdown s'appuie sur PyYAML
+
+
+def test_an_npc_speaking_with_its_creature_type_voice_follows_that_voice(setup, actors):
+    access, _, owner = setup
+    world(access, owner)
+    agent = preparer(actors)
+    access.create_entity(owner, EntityCreate(id="npc/grik", universe_id=U, type="npc", name={"en": "Grik"},
+                                             data={"stat_block": {"base": {"ref": "rules:monster/goblin",
+                                                                           "edition_id": "dnd5e-srd-5.2.1"}}}))
+    revision = access.propose_identity(agent, U, "monster/goblin", voices())["revision"]
+    voice = access.confirm_identity(owner, U, "monster/goblin", IdentityConfirm(expected_revision=revision, facet="voice",
+                                                                                candidate_id="1"))["voice"]["confirmed"]["asset_ref"]
+    queued = {(row["kind"], row["target_id"]) for row in access.universe_tasks(owner, U, kind="npc_lines")["items"]
+              if row["state"] == "queued"}
+    assert ("npc_lines", "npc/grik") in queued  # le PNJ qui parle avec la voix du type a ses répliques à enregistrer
+    lines = access.set_identity_lines(agent, U, "npc/grik", LinesSubmit.model_validate({"lines": [
+        {"key": "threat", "text": {"fr": "Grik pas content !"}, "asset_ref": asset(), "voice_asset_ref": voice}]}))
+    assert lines["lines"][0]["status"] == "ready" and lines["effective"]["voice"]["from"] == "monster/goblin"
+    revision = access.propose_identity(agent, U, "monster/goblin", voices(1))["revision"]
+    access.confirm_identity(owner, U, "monster/goblin", IdentityConfirm(expected_revision=revision, facet="voice",
+                                                                         candidate_id="3"))
+    assert access.get_identity(owner, U, "npc/grik")["lines"][0]["status"] == "stale"

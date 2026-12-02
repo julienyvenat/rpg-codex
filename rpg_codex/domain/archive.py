@@ -369,7 +369,7 @@ class ArchiveService:
 
     @staticmethod
     def _validate_identity(resource):
-        from .identities import FACETS, OWNER, Candidate, LineIn
+        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineIn
         try:
             if (not isinstance(resource["owner_id"], str) or not OWNER.fullmatch(resource["owner_id"])
                     or resource["speaks"] not in (None, True, False) or not isinstance(resource["lines"], list)):
@@ -381,16 +381,29 @@ class ArchiveService:
                 if not isinstance(facet, dict) or not set(facet) <= {"description", "serial", "candidates", "confirmed",
                                                                       "confirmed_by", "confirmed_at"}:
                     raise ValueError()
-                if type(facet.get("serial", 0)) is not int or not isinstance(facet.get("candidates", []), list):
+                candidates = facet.get("candidates", [])
+                if (type(facet.get("serial", 0)) is not int or not isinstance(candidates, list)
+                        or len(candidates) > MAX_CANDIDATES):
                     raise ValueError()
                 if facet.get("description") is not None and not isinstance(facet["description"], str):
                     raise ValueError()
-                for candidate in [*facet.get("candidates", []), *([facet["confirmed"]] if facet.get("confirmed") else [])]:
+                if facet.get("confirmed_by") is not None and not re.fullmatch("user/" + SLUG, str(facet["confirmed_by"])):
+                    raise ValueError()
+                if facet.get("confirmed_at") is not None:
+                    timestamp(facet["confirmed_at"])
+                ids = []
+                for candidate in [*candidates, *([facet["confirmed"]] if facet.get("confirmed") else [])]:
                     extra = {"id", "proposed_by", "proposed_at"}
-                    if (not isinstance(candidate, dict) or not re.fullmatch(r"[0-9]{1,6}", str(candidate.get("id")))
+                    if (not isinstance(candidate, dict) or not isinstance(candidate.get("id"), str)
+                            or not re.fullmatch(r"[0-9]{1,6}", candidate["id"])
                             or not re.fullmatch("(user|service)/" + SLUG, str(candidate.get("proposed_by")))):
                         raise ValueError()
                     Candidate.model_validate({key: child for key, child in candidate.items() if key not in extra})
+                    ids.append(int(candidate["id"]))
+                # Identifiants uniques parmi les candidats, jamais au-delà du compteur (une proposition suivante ne les
+                # réutilise pas).
+                if len(set(ids[:len(candidates)])) != len(candidates) or ids and max(ids) > facet.get("serial", 0):
+                    raise ValueError()
             keys = set()
             for line in resource["lines"]:
                 LineIn.model_validate(line)
@@ -401,7 +414,7 @@ class ArchiveService:
         except (KeyError, TypeError, ValueError, ValidationError):
             raise DomainError("validation_error") from None
 
-    def _preparation_records(self, session, universe_id, records, report, expected, dry_run):
+    def _preparation_records(self, session, universe_id, records, report, expected, dry_run, actor=None):
         """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8).
 
         Remplacer un élément préparé qui diffère exige sa révision, comme pour une entité : une correction du créateur
@@ -426,6 +439,13 @@ class ArchiveService:
                 except DomainError:
                     raise DomainError("validation_error") from None
                 row = session.get(NpcIdentity, (universe_id, value["owner_id"]))
+                from .identities import FACETS, human_creator
+                # Un choix confirmé n'entre que par un humain (ID-3) : ni un service délégué, ni la passerelle Claude.
+                if not human_creator(actor) and any(
+                        canonical((value[name] or {}).get("confirmed")) != canonical((getattr(row, name) or {}).get("confirmed")
+                                                                                       if row is not None else None)
+                        for name in FACETS):
+                    raise DomainError("forbidden")
             else:
                 if session.get(Entity, {"id": value["resource_id"], "universe_id": universe_id}) is None:
                     raise DomainError("validation_error")
@@ -591,7 +611,7 @@ class ArchiveService:
                     if any(current_version_in_session(session) < SCHEMA_OF[record["kind"]] for record in records
                            if record["kind"] in SCHEMA_OF):
                         raise DomainError("schema_not_initialized")
-                    self._preparation_records(session, universe_id, records, report, expected, dry_run)
+                    self._preparation_records(session, universe_id, records, report, expected, dry_run, actor)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
                     previous = row.payload if row is not None else {}

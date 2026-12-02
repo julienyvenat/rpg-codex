@@ -150,8 +150,13 @@ def facet_view(value: dict | None) -> dict:
             "confirmed_by": value.get("confirmed_by"), "confirmed_at": value.get("confirmed_at")}
 
 
-def line_view(line: dict, voice: dict | None) -> dict:
-    current = ((voice or {}).get("confirmed") or {}).get("asset_ref")
+def human_creator(actor) -> bool:
+    """Un humain du Studio : jeton utilisateur, hors passerelle Claude (limitée à un univers). Seul lui confirme (ID-3)."""
+    return actor.token_use == "user" and actor.universe_scope is None
+
+
+def line_view(line: dict, current: str | None) -> dict:
+    """`current` : la voix que la table utilise (celle du PNJ, sinon celle de son type de créature)."""
     status = "text_only" if not line.get("asset_ref") else "ready" if line.get("voice_asset_ref") == current else "stale"
     return {**line, "status": status}
 
@@ -171,7 +176,7 @@ def identity_view(row: NpcIdentity | None, owner_id: str, inherited: NpcIdentity
         inherited.speaks if inherited is not None and inherited.speaks is not None else owner_id.startswith("npc/"))
     return {"owner_id": owner_id, "kind": owner_id.split("/", 1)[0], "speaks": speaks,
             "speaks_set": row.speaks if row is not None else None, **own,
-            "lines": [line_view(line, getattr(row, "voice", None)) for line in (row.lines if row else [])],
+            "lines": [line_view(line, (effective["voice"] or {}).get("asset_ref")) for line in (row.lines if row else [])],
             "type_id": inherited.owner_id if inherited is not None else None, "effective": effective,
             "revision": row.revision if row else 0, "updated_at": iso(row.updated_at) if row else None}
 
@@ -362,7 +367,8 @@ class IdentitiesMixin:
         """Le créateur humain retient un candidat (ID-3) : seulement depuis le Studio, jamais par une IA."""
         self._actor(actor, "write")
         confirm = IdentityConfirm.model_validate(confirm.model_dump())
-        if actor.token_use != "user" or actor.universe_scope is not None or self._origin != "manual":
+        # REST du Studio seulement : un outil MCP d'écriture de l'IA (`as_author("ai")`) ne confirme jamais.
+        if not human_creator(actor) or self._origin != "manual":
             raise DomainError("forbidden")
         with self.repository.transaction() as session:
             identity_schema(session)
@@ -381,10 +387,17 @@ class IdentitiesMixin:
             setattr(row, confirm.facet, facet)
             self._bump(session, row)
             if confirm.facet == "voice":
-                # Nouvelle voix : les répliques fétiches et de scénario sont à réenregistrer avec elle (parcours, étape 4).
+                # Nouvelle voix : les répliques fétiches et de scénario sont à réenregistrer avec elle (parcours, étape 4),
+                # pour ce PNJ ou, pour un type de créature, pour chaque PNJ qui en hérite la voix.
+                speakers = [entity] if entity is not None else [
+                    npc for npc in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type == "npc"))
+                    if monster_owner(npc) == owner_id and not ((getattr(session.get(NpcIdentity, (universe_id, npc.id)), "voice",
+                                                                         None) or {}).get("confirmed"))]
                 request_task(session, universe_id, "npc_lines", owner_id, "voice_confirmed")
-                if entity is not None:
-                    for scene_id in scenes_using(session, universe_id, entity):
+                for speaker in speakers:
+                    if speaker.id != owner_id:
+                        request_task(session, universe_id, "npc_lines", speaker.id, "voice_confirmed")
+                    for scene_id in scenes_using(session, universe_id, speaker):
                         enqueue(session, universe_id, scene_id, "dependency")
             return self._identity_full(session, universe_id, owner_id, entity)
 
