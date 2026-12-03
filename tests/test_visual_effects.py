@@ -58,6 +58,15 @@ def test_invented_elements_get_an_effect_from_their_text():
     assert unknown["effect"] == "impact" and unknown["params"]["theme"] == "arcane"  # toujours un effet, jamais d'erreur
 
 
+def test_keywords_match_whole_words_only():
+    """Un mot-clé ne compte qu'en début de mot : « besoin » n'est pas un soin, « sacrifice » n'est pas de la glace."""
+    lance = effect({"kind": "ability", "label": "Lance de givre"}, "Si besoin, projette une lance de glace.")
+    assert lance["effect"] == "projectile" and lance["params"]["theme"] == "cold"
+    dagger = effect({"kind": "item", "label": "Dague du sacrifice"}, "Une lame obscure au service du culte.")
+    assert dagger["effect"] == "impact" and dagger["params"]["theme"] == "arcane"
+    assert effect({"kind": "ability", "label": "Portrait gris"}, "Rien de spécial, une balance.")["effect"] == "impact"
+
+
 def invent(access, owner, universe="coast", visibility="players"):
     access.create_entity(owner, EntityCreate(
         id="ability/ice-lance", universe_id="universe/" + universe, type="ability", name={"fr": "Lance de givre"},

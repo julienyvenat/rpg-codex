@@ -10,6 +10,7 @@ au lot 4 ; d'ici là, toute association a l'origine `generated`.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Literal
 
@@ -76,7 +77,8 @@ def plain(text):
 
 
 def found(words, text):
-    return next((name for name, stems in words if any(stem in text for stem in stems)), None)
+    """Premier thème ou famille dont un radical commence un mot du texte (« besoin » ne contient pas « soin »)."""
+    return next((name for name, stems in words if any(re.search(r"\b" + stem, text) for stem in stems)), None)
 
 
 def generate(element: EffectElement, text: str = "") -> dict:
