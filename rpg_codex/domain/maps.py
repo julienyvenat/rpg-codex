@@ -122,6 +122,8 @@ def check_elements(walls, lights):
     table), deux extrémités distinctes, état réservé aux portes, pénombre au moins égale à la lumière vive."""
     def fail(path, issue, message):
         raise DomainError("validation_error", [detail(path, issue, message)])
+    if walls is None and lights is None:
+        fail("walls", "missing", "Send walls, lights or both.")
     for name, items in (("walls", walls or ()), ("lights", lights or ())):
         seen = set()
         for index, item in enumerate(items):

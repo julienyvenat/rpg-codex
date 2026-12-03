@@ -60,13 +60,14 @@ def test_walls_doors_windows_and_lights_are_saved_with_the_map(http):
     ([{'id': 'w-1', 'kind': 'wall', 'door': 'open', 'c': [0, 0, 1, 0]}], [], 'walls.0.door'),  # état réservé aux portes
     ([], [{'id': 'l-1', 'x': 0.5, 'y': 0.5, 'bright': 30, 'dim': 10}], 'lights.0.dim'),
     ([], [{'id': 'l-1', 'x': 0.5, 'y': 0.5, 'bright': 10, 'dim': 20, 'color': 'red'}], 'lights.0.color'),
+    (None, None, 'walls'),  # ni murs ni lumières : rien à écrire
 ])
 def test_invalid_walls_and_lights_are_refused_with_a_usable_error(http, walls, lights, path):
     client, token, access, membership, owner = http
     card(access, owner)
     failed = error(call(client, 'set_map_walls', {'universe_id': U, 'map_id': 'map/crypt', 'update': {
-        'expected_revision': 1, 'walls': walls, 'lights': lights}}))
-    assert failed['code'] == 'validation_error'
+        'expected_revision': 1, **({'walls': walls, 'lights': lights} if walls is not None else {})}}))
+    assert failed['code'] == 'validation_error' and failed['details'][0]['path'] in (path, 'update.' + path)
     assert access.get_map(owner, U, 'map/crypt')['walls'] == []
 
 
