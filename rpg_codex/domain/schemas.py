@@ -153,12 +153,35 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
+# Garde-fous de table (GF-5) : même liste de thèmes que « Mes limites » de rpg-hub (`rpg_hub/core/limits.py`, THEMES) ;
+# les identifiants doivent rester identiques dans les deux dépôts.
+SENSITIVE_THEMES = ("sexual-content", "sexual-violence", "torture", "gore", "harm-to-children", "animal-cruelty",
+                    "self-harm", "domestic-abuse", "slavery", "discrimination", "addiction", "body-horror",
+                    "spiders-insects", "confinement")
+SensitiveThemeId = Literal[SENSITIVE_THEMES]
+
+
+class SensitiveTheme(StrictModel):
+    """Thème sensible du scénario et traitement choisi par le créateur : normal, voile (présent, jamais décrit), retiré."""
+    theme: SensitiveThemeId
+    treatment: Literal["normal", "veil", "removed"] = "normal"
+
+
 class ScenarioData(StrictModel):
     summary: Localized | None = None
     objectives: list[Localized] = Field(default_factory=list)
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
+    # Absent (None) tant que ni la préparation ni le créateur ne les a déclarés : les scénarios existants gardent leurs
+    # données à l'identique, et la préparation ne propose que dans ce cas (une déclaration n'est jamais réécrite).
+    sensitive_themes: list[SensitiveTheme] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+
+    @model_validator(mode="after")
+    def unique_themes(self):
+        if self.sensitive_themes and len({t.theme for t in self.sensitive_themes}) != len(self.sensitive_themes):
+            raise ValueError("Duplicate sensitive theme")
+        return self
 
 
 class ActData(StrictModel):

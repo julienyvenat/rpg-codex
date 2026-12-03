@@ -19,6 +19,12 @@ def test_studio_shell_private_assets_csp_and_bilingual_access(http):
     client.cookies.set(client.app.state.sso.settings.cookie, cookie)
     schema=client.get('/api/v1/studio-schema')
     assert schema.status_code==200 and 'NPCData' in schema.json()['schemas']
+    # Garde-fous (GF-5) : le formulaire du scénario propose les thèmes sensibles, chacun avec un libellé français.
+    themes = schema.json()['schemas']['SensitiveTheme']['properties']
+    assert 'sensitive_themes' in schema.json()['schemas']['ScenarioData']['properties']
+    script = client.get('/studio/assets/studio.js').text
+    for value in themes['theme']['enum'] + themes['treatment']['enum']:
+        assert (f"'{value}':" in script or f",{value}:" in script or f"{{{value}:" in script), value
     shell = client.get('/studio')
     assert shell.status_code == 200 and 'Studio' in shell.text
     assert "script-src 'self'" in shell.headers['Content-Security-Policy']

@@ -88,7 +88,19 @@ La préparation a lieu dans le Studio, avant toute campagne : la délégation pa
 applique pas. `codex:prepare` est donc une autorité d'opérateur de confiance, comme l'indexeur : réservée aux jetons
 **service** (un jeton humain portant ce scope est refusé, `forbidden`), émise par le hub au seul compte de service de
 rpg-gm-agents. Elle donne la file de tous les univers, leur matière en vue MJ complète et l'écriture des seuls éléments
-préparés (jamais des entités).
+préparés (jamais des entités), à une exception près : les thèmes sensibles du scénario (ci-dessous).
+
+## Thèmes sensibles du scénario (garde-fous de table, GF-5)
+
+`ScenarioData.sensitive_themes` déclare les thèmes sensibles d'un scénario (liste partagée avec « Mes limites » de
+rpg-hub, `SENSITIVE_THEMES`) et le traitement choisi pour chacun : `normal`, `veil` (présent, jamais décrit) ou
+`removed` (retiré). Le champ est absent tant que rien n'est déclaré. L'agent de préparation peut joindre à un rendu de
+scène `sensitive_themes` (identifiants de thèmes) : le codex les écrit au scénario de la scène, en traitement `normal`
+et avec la provenance « IA », **seulement si le scénario n'en déclare pas encore** (rapport `sensitive_themes` :
+`proposed`, sinon `kept`). Une déclaration, proposée puis corrigée dans le Studio par le créateur, n'est donc jamais
+réécrite ; cette écriture ne relance pas la préparation des scènes. Pour « aucun thème », enregistrer une liste vide
+(REST ou MCP) ; le Studio retire le champ quand la liste est vide, et la préparation suivante proposera de nouveau.
+Le contrôle au lancement (avertissement anonyme au créateur, GF-6) est fait par rpg-gm-agents.
 
 ## Export / import (PS-8)
 

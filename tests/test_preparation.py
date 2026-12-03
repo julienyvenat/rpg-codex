@@ -50,9 +50,9 @@ def queue(access, agent):
     return {item["owner_id"]: item for item in access.preparation_queue(agent, limit=200)["items"] if item["universe_id"] == U}
 
 
-def submit(revision, *elements, retire=()):
+def submit(revision, *elements, retire=(), themes=None):
     return PreparationSubmit.model_validate({"request_revision": revision, "generator": {"agent": "preparer", "model": "fake"},
-                                             "elements": list(elements), "retire": list(retire)})
+                                             "elements": list(elements), "retire": list(retire), "sensitive_themes": themes})
 
 
 def element(kind, key, text, source, **extra):
@@ -468,3 +468,35 @@ def test_rest_and_mcp_surfaces(http):
     assert not queue_result.get("isError") and "items" in queue_result["structuredContent"]
     denied = call(client, "list_prepared_elements", {"universe_id": U})
     assert denied["isError"]  # le scope codex:prepare ne donne pas la lecture MJ du Studio
+
+
+def test_preparation_proposes_scenario_sensitive_themes_once_and_never_overwrites_the_creator(setup, actors):
+    """Garde-fous GF-5 : la préparation propose les thèmes sensibles du scénario ; le créateur corrige, et sa
+    correction n'est jamais réécrite. La proposition ne relance pas la préparation des scènes."""
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    revision = queue(access, agent)["scene/dock"]["revision"]
+    before = access.get_entity(owner, U, "scenario/light")
+    report = access.store_prepared_elements(agent, U, "scene/dock", submit(revision, *five(), themes=["torture", "gore"]))
+    assert report["sensitive_themes"] == "proposed" and not report["pending"]
+    scenario = access.get_entity(owner, U, "scenario/light")
+    assert scenario["data"]["sensitive_themes"] == [{"theme": "torture", "treatment": "normal"},
+                                                    {"theme": "gore", "treatment": "normal"}]
+    assert scenario["revision"] == before["revision"] + 1 and "scene/dock" not in queue(access, agent)
+    # Déjà déclarés : une nouvelle proposition ne change rien.
+    again = access.store_prepared_elements(agent, U, "scene/dock", submit(revision, themes=["slavery"]))
+    assert again["sensitive_themes"] == "kept"
+    assert access.get_entity(owner, U, "scenario/light")["revision"] == scenario["revision"]
+    # Le créateur passe la torture en voile et retire le gore : la préparation suivante garde sa correction.
+    corrected = access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=scenario["revision"], data={
+        "premise": {"en": "A lighthouse goes dark"}, "sensitive_themes": [{"theme": "torture", "treatment": "veil"}]}))
+    revision = queue(access, agent)["scene/dock"]["revision"]
+    assert access.store_prepared_elements(agent, U, "scene/dock", submit(revision, themes=["gore"]))["sensitive_themes"] == "kept"
+    assert access.get_entity(owner, U, "scenario/light")["data"]["sensitive_themes"] == corrected["data"]["sensitive_themes"]
+    # Sans proposition, rien n'est signalé ; thème inconnu ou stock de l'univers : refusé.
+    assert access.store_prepared_elements(agent, U, "scene/dock", submit(revision))["sensitive_themes"] is None
+    with pytest.raises(Exception):
+        submit(revision, themes=["unknown"])
+    with failure("validation_error"):
+        access.store_prepared_elements(agent, U, U, submit(0, themes=["gore"]))

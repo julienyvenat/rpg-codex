@@ -29,8 +29,8 @@ from sqlmodel import select
 
 from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
                      utc_now)
-from .repository import DomainError, current_version_in_session
-from .schemas import SLUG, LocalId, Localized, StrictModel
+from .repository import DomainError, current_version_in_session, snapshot
+from .schemas import SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
 from .versions import routed
 
 KINDS = ("narration", "image", "music", "npc_line", "waiting_text")
@@ -103,6 +103,8 @@ class PreparationSubmit(StrictModel):
     generator: Generator | None = None
     elements: list[PreparedElementIn] = Field(default_factory=list, max_length=MAX_ELEMENTS)
     retire: list[ElementRef] = Field(default_factory=list, max_length=MAX_ELEMENTS)
+    # Thèmes sensibles proposés pour le scénario de la scène (garde-fous GF-5) ; None : pas de proposition.
+    sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=20)
 
     @model_validator(mode="after")
     def unique(self):
@@ -354,6 +356,26 @@ class PreparationMixin:
                                         for npc_id in scene.data.get("npc_ids", []) if get(npc_id)}
             return result
 
+    def _propose_themes(self, session, actor, universe_id, scene, themes):
+        """Thèmes sensibles proposés au scénario de la scène, seulement s'il n'en déclare pas encore : une déclaration,
+        proposée ou corrigée par le créateur, n'est jamais réécrite. Écrits sans relancer la préparation des scènes."""
+        act = session.get(Entity, {"id": scene.data.get("act_id"), "universe_id": universe_id})
+        scenario = session.get(Entity, {"id": (act.data or {}).get("scenario_id"), "universe_id": universe_id}) if act else None
+        if scenario is None:
+            return None
+        if "sensitive_themes" in (scenario.data or {}):
+            return "kept"
+        before = snapshot(scenario)
+        unique = list(dict.fromkeys(themes))
+        scenario.data = {**scenario.data, "sensitive_themes": [{"theme": theme, "treatment": "normal"} for theme in unique]}
+        scenario.revision += 1
+        scenario.updated_at = utc_now()
+        session.add(scenario)
+        self.repository._enqueue_index(session, scenario)
+        self.repository._journal(session, universe_id, scenario, "update", before)
+        self.repository.record_provenance(session, universe_id, scenario.id, actor.sub, "ai")
+        return "proposed"
+
     def store_prepared_elements(self, actor, universe_id, owner_id, submit: PreparationSubmit):
         """Enregistre ce que l'agent a préparé. Un élément corrigé à la main n'est jamais réécrit ni retiré (PS-6)."""
         self._preparer(actor)
@@ -366,7 +388,11 @@ class PreparationMixin:
             scene = self._owner_entity(session, universe_id, owner_id)
             allowed = SCENE_KINDS if scene is not None else UNIVERSE_KINDS
             report = {"owner_id": owner_id, "written": [], "unchanged": [], "skipped_corrected": [], "retired": [],
-                      "pending": False}
+                      "pending": False, "sensitive_themes": None}
+            if submit.sensitive_themes is not None:
+                if scene is None:
+                    raise DomainError("validation_error")
+                report["sensitive_themes"] = self._propose_themes(session, actor, universe_id, scene, submit.sensitive_themes)
             generator = submit.generator.model_dump() if submit.generator else None
             for value in submit.elements:
                 if value.kind not in allowed:
