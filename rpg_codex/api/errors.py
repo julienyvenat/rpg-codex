@@ -17,7 +17,7 @@ MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication re
             'forbidden': 'Access denied', 'not_found': 'Resource not found', 'conflict': 'Revision or resource conflict',
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
             'external_source_invalid': 'Unsupported or invalid external source', 'external_source_too_large': 'External source exceeds import limits', 'external_source_unavailable': 'External source unavailable', 'external_mapping_invalid': 'JSON mapping does not match the source', 'external_pdf_invalid': 'PDF text extraction failed',
-            'map_image_invalid': 'Map image or Foundry scene is invalid', 'map_too_large': 'Map image exceeds import limits',
+            'map_image_invalid': 'Map image, Foundry scene or Universal VTT file is invalid', 'map_too_large': 'Map image exceeds import limits',
             'map_generation_pending': 'Map generation still running; retry the same request',
             'assistant_unavailable': 'Studio assistant unavailable', 'member_key_rejected': 'Your AI provider refused the key or the model',
             'member_rate_limited': 'Your AI provider is rate limiting this key (quota or credit)', 'assistant_busy': 'A previous message is still being processed',

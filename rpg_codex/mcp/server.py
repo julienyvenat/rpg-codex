@@ -30,7 +30,7 @@ from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSu
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
-from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapId, MapImport, MapPatch, PlacesUpdate
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapId, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
                                       RelationCreate, RelationPatch, ReorderRequest, RulesSystemName, Source, UniverseCreate,
@@ -60,7 +60,9 @@ AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_univ
                        'get_universe_dashboard', 'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes',
                        # Lots 6 et 8 : cartes, lieux placés, système de règles absent puis rattaché.
                        'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map', 'generate_map', 'import_map',
-                       'import_foundry_scene', 'place_locations', 'update_map', 'delete_map'})
+                       'import_foundry_scene', 'place_locations', 'update_map', 'delete_map',
+                       # CDC Murs, portes, vision et éclairage, lot 0 : murs et lumières des cartes, import Universal VTT.
+                       'set_map_walls', 'import_universal_vtt'})
 DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid')
 
 
@@ -185,6 +187,9 @@ AUTHORING_CONVENTIONS = [
     'Maps: generate_map (from the discussion), import_map (PNG/JPEG/WebP in base64) or import_foundry_scene (Foundry VTT '
     'scene export + its background image). Place existing locations with fractions x, y in [0, 1] of the image '
     '(0, 0 = top left) via place_locations; world=true marks the world map shown by the table.',
+    'Walls: import_foundry_scene and import_universal_vtt (Dungeondraft, Dungeon Alchemist) bring walls, doors and lights; '
+    'origin.import_report lists what was ignored. set_map_walls replaces walls (wall blocks sight and movement, window '
+    'movement only, door open/closed/locked; secret and dc are GM only) and/or lights (bright and dim radii in feet).',
 ]
 
 
@@ -607,6 +612,18 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                               campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
         return await authoring(ctx, lambda service, who: service.set_map_places(who, universe_id, map_id, update,
                                                                                 campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Importer une carte Universal VTT (.dd2vtt, .df2vtt, .uvtt de Dungeondraft ou Dungeon Alchemist : JSON du fichier dans `uvtt`, image incluse, sinon dans image_base64) avec ses murs, portes et lumières. Import tolérant : origin.import_report liste les éléments ignorés et leur raison. Provenance « ai ».', annotations=WRITE)
+    async def import_universal_vtt(universe_id: LocalId, map: UvttImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                   conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_uvtt(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Remplacer d’un bloc les murs (walls) et/ou les lumières (lights) d’une carte, avec expected_revision ; un champ omis ne change pas. Mur : id, kind wall (bloque vue et passage) / window (passage seulement) / door, c = [x0, y0, x1, y1] en fractions 0–1 de l’image, door open/closed/locked, secret et dc (MJ seul). Lumière : id, x, y, bright et dim (rayon extérieur) en pieds, color #rrggbb, on. Provenance « ai ».', annotations=UPDATE)
+    async def set_map_walls(universe_id: LocalId, map_id: MapId, update: WallsUpdate, ctx: Context,
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.set_map_walls(who, universe_id, map_id, update,
+                                                                               campaign_ref=campaign_ref), conversation_id)
 
     @server.tool(description='Renommer une carte, changer sa visibilité (gm/players) ou en faire la carte du monde (world=true, une seule par univers), avec expected_revision. Provenance « ai ».', annotations=UPDATE)
     async def update_map(universe_id: LocalId, map_id: MapId, patch: MapPatch, ctx: Context,

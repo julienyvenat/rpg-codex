@@ -79,7 +79,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -466,7 +466,7 @@ class Repository:
     @staticmethod
     def _unplace(session, universe_id, location_id):
         """A deleted location leaves every map it was placed on; each such map gets a new revision."""
-        if current_version_in_session(session) < 13:
+        if current_version_in_session(session) < 15:  # table des cartes au modèle courant (murs, migration 15)
             return
         for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id)):
             card = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})
