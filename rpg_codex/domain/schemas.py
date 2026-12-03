@@ -153,12 +153,28 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
+class Milestone(StrictModel):
+    """Jalon prévu du scénario (CDC XP et montée de niveau, XP-3) : fin de chapitre ou objectif atteint.
+
+    Référencé ailleurs comme ``codex:scenario/<slug>#<id>`` ; validé par le MJ ou le MJ IA dans rpg-characters."""
+    id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+    title: Localized
+    kind: Literal["chapter_end", "objective"] = "objective"
+
+
 class ScenarioData(StrictModel):
     summary: Localized | None = None
     objectives: list[Localized] = Field(default_factory=list)
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
+    milestones: list[Milestone] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_milestones(self):
+        if len({milestone.id for milestone in self.milestones}) != len(self.milestones):
+            raise ValueError("Duplicate milestone id")
+        return self
 
 
 class ActData(StrictModel):
