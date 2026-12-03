@@ -14,8 +14,8 @@ from threading import Lock
 
 from sqlmodel import select
 
-from .models import Entity, Relation
-from .repository import DomainError
+from .models import Entity, MapPlace, Relation, UniverseMap
+from .repository import DomainError, current_version_in_session
 
 RULES_VERSION = 1
 
@@ -74,8 +74,10 @@ GAP_RULES = {
     "universe.no_description": (SUGGESTION, "The universe has no description.", "L’univers n’a pas de description."),
     "universe.no_faction": (SUGGESTION, "The universe has no faction.", "L’univers n’a aucune faction."),
     "universe.no_lore": (SUGGESTION, "The universe has no history or lore entry.", "L’univers n’a aucune fiche d’histoire ou de lore."),
+    "universe.no_map": (SUGGESTION, "The universe has no map.", "L’univers n’a aucune carte."),
     "location.no_faction": (SUGGESTION, "{name} has no faction or guild.", "{name} n’a ni faction ni guilde."),
     "location.no_description": (SUGGESTION, "{name} has no description.", "{name} n’a pas de description."),
+    "location.no_map": (SUGGESTION, "{name} is placed on no map.", "{name} n’est placé sur aucune carte."),
     "npc.no_description": (SUGGESTION, "{name} has neither a role nor a description.", "{name} n’a ni rôle ni description."),
     "npc.unplaced": (SUGGESTION, "{name} is in no location and no scene.", "{name} n’est dans aucun lieu ni aucune scène."),
     "faction.no_member": (SUGGESTION, "{name} has no member.", "{name} n’a aucun membre."),
@@ -145,8 +147,10 @@ def challenge(rules, reference):
     return value
 
 
-def compute(universe, entities, relations, rules):
-    """Tableau de bord d'un univers à partir de son contenu (vue MJ complète). Pur et déterministe."""
+def compute(universe, entities, relations, rules, maps=0, placed=frozenset()):
+    """Tableau de bord d'un univers à partir de son contenu (vue MJ complète). Pur et déterministe.
+
+    `maps` : nombre de cartes de l'univers ; `placed` : lieux placés sur au moins une carte (lot 6)."""
     by_type = {}
     for row in sorted(entities, key=lambda value: value.id):
         by_type.setdefault(row.type, []).append(row)
@@ -263,9 +267,13 @@ def compute(universe, entities, relations, rules):
                        ("faction", "universe.no_faction"), ("lore", "universe.no_lore")):
         if not rows(kind):
             gap(code)
+    if not maps:  # sans carte, un seul manque pour l'univers plutôt qu'un par lieu
+        gap("universe.no_map")
     for location in rows("location"):
         if not has_text(location.body):
             gap("location.no_description", location)
+        if maps and location.id not in placed:
+            gap("location.no_map", location)
         inhabited = (location.data.get("population") or 0) > 0 or contained(location.id) or location.id in homelands
         if inhabited:
             places = area(location.id)
@@ -342,5 +350,9 @@ class DashboardMixin:
             universe = self._full(session, actor, universe_id, campaign_ref, "read")
             entities = list(session.exec(select(Entity).where(Entity.universe_id == universe_id)))
             relations = list(session.exec(select(Relation).where(Relation.universe_id == universe_id)))
+            maps, placed = 0, frozenset()
+            if current_version_in_session(session) >= 13:  # cartes (migration 13)
+                maps = len(session.exec(select(UniverseMap.id).where(UniverseMap.universe_id == universe_id)).all())
+                placed = frozenset(session.exec(select(MapPlace.location_id).where(MapPlace.universe_id == universe_id)))
         # rpg-rules (facteurs de puissance) est lu hors de la transaction, qui ne reste pas ouverte pendant ces appels.
-        return compute(universe, entities, relations, self.rules)
+        return compute(universe, entities, relations, self.rules, maps, placed)
