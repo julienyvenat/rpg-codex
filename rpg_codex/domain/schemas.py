@@ -168,11 +168,12 @@ class ScenarioData(StrictModel):
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
-    milestones: list[Milestone] = Field(default_factory=list, max_length=50)
+    # Absent (None) tant que le scénario n'en prévoit pas : les scénarios existants gardent leurs données à l'identique.
+    milestones: list[Milestone] | None = Field(default=None, max_length=50)
 
     @model_validator(mode="after")
     def unique_milestones(self):
-        if len({milestone.id for milestone in self.milestones}) != len(self.milestones):
+        if self.milestones and len({milestone.id for milestone in self.milestones}) != len(self.milestones):
             raise ValueError("Duplicate milestone id")
         return self
 
