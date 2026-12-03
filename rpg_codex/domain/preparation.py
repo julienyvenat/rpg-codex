@@ -30,7 +30,7 @@ from sqlmodel import select
 from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
                      utc_now)
 from .repository import DomainError, current_version_in_session, snapshot
-from .schemas import SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
+from .schemas import SENSITIVE_THEMES, SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
 from .versions import routed
 
 KINDS = ("narration", "image", "music", "npc_line", "waiting_text")
@@ -357,23 +357,30 @@ class PreparationMixin:
             return result
 
     def _propose_themes(self, session, actor, universe_id, scene, themes):
-        """Thèmes sensibles proposés au scénario de la scène, seulement s'il n'en déclare pas encore : une déclaration,
-        proposée ou corrigée par le créateur, n'est jamais réécrite. Écrits sans relancer la préparation des scènes."""
+        """Thèmes sensibles proposés pour le scénario de la scène (GF-5), réunis avec ceux des autres scènes dans
+        `proposed_sensitive_themes`. Jamais dans la déclaration du créateur (`sensitive_themes`) : dès qu'elle existe,
+        la proposition est ignorée (`kept`). Écrit sans provenance « IA » (la protection des textes du créateur reste)
+        et sans relancer la préparation des scènes."""
+        if session.get(UniverseVersion, universe_id) is not None:
+            raise DomainError("not_found")  # la préparation ne vise que l'univers de base
         act = session.get(Entity, {"id": scene.data.get("act_id"), "universe_id": universe_id})
         scenario = session.get(Entity, {"id": (act.data or {}).get("scenario_id"), "universe_id": universe_id}) if act else None
         if scenario is None:
             return None
-        if "sensitive_themes" in (scenario.data or {}):
+        data = scenario.data or {}
+        if "sensitive_themes" in data:
             return "kept"
+        known = set(data.get("proposed_sensitive_themes") or []) | set(themes)
+        union = [theme for theme in SENSITIVE_THEMES if theme in known]
+        if union == data.get("proposed_sensitive_themes"):
+            return "unchanged"
         before = snapshot(scenario)
-        unique = list(dict.fromkeys(themes))
-        scenario.data = {**scenario.data, "sensitive_themes": [{"theme": theme, "treatment": "normal"} for theme in unique]}
+        scenario.data = {**data, "proposed_sensitive_themes": union}
         scenario.revision += 1
         scenario.updated_at = utc_now()
         session.add(scenario)
         self.repository._enqueue_index(session, scenario)
         self.repository._journal(session, universe_id, scenario, "update", before)
-        self.repository.record_provenance(session, universe_id, scenario.id, actor.sub, "ai")
         return "proposed"
 
     def store_prepared_elements(self, actor, universe_id, owner_id, submit: PreparationSubmit):

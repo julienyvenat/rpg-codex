@@ -92,15 +92,22 @@ préparés (jamais des entités), à une exception près : les thèmes sensibles
 
 ## Thèmes sensibles du scénario (garde-fous de table, GF-5)
 
-`ScenarioData.sensitive_themes` déclare les thèmes sensibles d'un scénario (liste partagée avec « Mes limites » de
-rpg-hub, `SENSITIVE_THEMES`) et le traitement choisi pour chacun : `normal`, `veil` (présent, jamais décrit) ou
-`removed` (retiré). Le champ est absent tant que rien n'est déclaré. L'agent de préparation peut joindre à un rendu de
-scène `sensitive_themes` (identifiants de thèmes) : le codex les écrit au scénario de la scène, en traitement `normal`
-et avec la provenance « IA », **seulement si le scénario n'en déclare pas encore** (rapport `sensitive_themes` :
-`proposed`, sinon `kept`). Une déclaration, proposée puis corrigée dans le Studio par le créateur, n'est donc jamais
-réécrite ; cette écriture ne relance pas la préparation des scènes. Pour « aucun thème », enregistrer une liste vide
-(REST ou MCP) ; le Studio retire le champ quand la liste est vide, et la préparation suivante proposera de nouveau.
-Le contrôle au lancement (avertissement anonyme au créateur, GF-6) est fait par rpg-gm-agents.
+Deux champs de `ScenarioData`, avec la même liste de thèmes que « Mes limites » de rpg-hub (`SENSITIVE_THEMES`) :
+
+- `proposed_sensitive_themes` : la **proposition de la préparation**, à relire. L'agent joint à un rendu de scène
+  `sensitive_themes` (identifiants) ; le codex les réunit avec ceux des autres scènes du même scénario (ordre de la
+  liste ; rapport `proposed`, `unchanged` ou `kept`). Écriture sans provenance « IA », ce qui garde la protection des
+  textes du créateur face à l'IA du chat, et sans relancer la préparation des scènes. Jamais dans une version de
+  campagne (`not_found`).
+- `sensitive_themes` : la **déclaration du créateur** (`{theme, treatment}`, traitement `normal`, `veil` ou
+  `removed`). Elle fait foi dès qu'elle existe, **même vide** ; l'IA ne l'écrit jamais et la proposition est alors
+  ignorée (`kept`). Dans le Studio, retirer tous les thèmes d'une déclaration existante enregistre une liste vide ;
+  un scénario jamais déclaré reste sans déclaration.
+
+Le contrôle au lancement (avertissement anonyme, GF-6) est fait par rpg-gm-agents : déclaration si elle existe, sinon
+proposition (traitement normal). Il lit le scénario de la version de la campagne : une proposition ou une déclaration
+faite après la création de la campagne n'y apparaît qu'une fois la mise à jour de l'univers acceptée (MC-15). Les
+deux champs sont exclus de l'index de recherche.
 
 ## Export / import (PS-8)
 

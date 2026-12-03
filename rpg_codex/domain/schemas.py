@@ -173,14 +173,19 @@ class ScenarioData(StrictModel):
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
-    # Absent (None) tant que ni la préparation ni le créateur ne les a déclarés : les scénarios existants gardent leurs
-    # données à l'identique, et la préparation ne propose que dans ce cas (une déclaration n'est jamais réécrite).
+    # Déclaration du créateur (Studio, REST, MCP) : fait foi dès qu'elle existe, même vide ; jamais écrite par l'IA.
+    # Absente (None) tant que rien n'est déclaré : les scénarios existants gardent leurs données à l'identique.
     sensitive_themes: list[SensitiveTheme] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+    # Proposition de la préparation en amont (union des scènes préparées), à relire : ne sert que tant que le créateur
+    # n'a rien déclaré. Le créateur la corrige en déclarant `sensitive_themes`.
+    proposed_sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
 
     @model_validator(mode="after")
     def unique_themes(self):
         if self.sensitive_themes and len({t.theme for t in self.sensitive_themes}) != len(self.sensitive_themes):
             raise ValueError("Duplicate sensitive theme")
+        if self.proposed_sensitive_themes and len(set(self.proposed_sensitive_themes)) != len(self.proposed_sensitive_themes):
+            raise ValueError("Duplicate proposed sensitive theme")
         return self
 
 

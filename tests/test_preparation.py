@@ -471,32 +471,47 @@ def test_rest_and_mcp_surfaces(http):
 
 
 def test_preparation_proposes_scenario_sensitive_themes_once_and_never_overwrites_the_creator(setup, actors):
-    """Garde-fous GF-5 : la préparation propose les thèmes sensibles du scénario ; le créateur corrige, et sa
-    correction n'est jamais réécrite. La proposition ne relance pas la préparation des scènes."""
+    """Garde-fous GF-5 : la préparation propose les thèmes sensibles du scénario, réunis sur toutes ses scènes, dans un
+    champ à relire ; la déclaration du créateur fait foi dès qu'elle existe et n'est jamais écrite par l'IA. La
+    proposition ne retire pas la protection des textes du créateur et ne relance pas la préparation des scènes."""
+    from pydantic import ValidationError
     access, _, owner = setup
     agent = preparer(actors)
     world(access, owner)
-    revision = queue(access, agent)["scene/dock"]["revision"]
+    access.create_entity(owner, story_entity("scene", "tower", {"act_id": "act/arrival", "position": 1}))
+    pending = queue(access, agent)
     before = access.get_entity(owner, U, "scenario/light")
-    report = access.store_prepared_elements(agent, U, "scene/dock", submit(revision, *five(), themes=["torture", "gore"]))
+    assert access._hand_corrected("entity", U, "scenario/light")
+    report = access.store_prepared_elements(agent, U, "scene/dock", submit(pending["scene/dock"]["revision"], *five(),
+                                                                           themes=["gore", "torture"]))
     assert report["sensitive_themes"] == "proposed" and not report["pending"]
+    # Deuxième scène : union, dans l'ordre de la liste partagée ; une redite ne change rien.
+    tower = access.store_prepared_elements(agent, U, "scene/tower", submit(pending["scene/tower"]["revision"],
+                                                                         themes=["slavery", "gore"]))
+    assert tower["sensitive_themes"] == "proposed"
+    assert access.store_prepared_elements(agent, U, "scene/tower", submit(0, themes=["torture"]))["sensitive_themes"] == "unchanged"
     scenario = access.get_entity(owner, U, "scenario/light")
-    assert scenario["data"]["sensitive_themes"] == [{"theme": "torture", "treatment": "normal"},
-                                                    {"theme": "gore", "treatment": "normal"}]
-    assert scenario["revision"] == before["revision"] + 1 and "scene/dock" not in queue(access, agent)
-    # Déjà déclarés : une nouvelle proposition ne change rien.
-    again = access.store_prepared_elements(agent, U, "scene/dock", submit(revision, themes=["slavery"]))
-    assert again["sensitive_themes"] == "kept"
-    assert access.get_entity(owner, U, "scenario/light")["revision"] == scenario["revision"]
-    # Le créateur passe la torture en voile et retire le gore : la préparation suivante garde sa correction.
+    assert scenario["data"]["proposed_sensitive_themes"] == ["torture", "gore", "slavery"]
+    assert "sensitive_themes" not in scenario["data"] and scenario["revision"] == before["revision"] + 2
+    assert "scene/dock" not in queue(access, agent) and "scene/tower" not in queue(access, agent)
+    # La provenance du scénario reste celle du créateur : l'IA du chat doit toujours faire relire ses changements.
+    assert access._hand_corrected("entity", U, "scenario/light")
+    # Le créateur déclare (gore retiré, torture en voile) : la déclaration fait foi, plus aucune proposition écrite.
     corrected = access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=scenario["revision"], data={
-        "premise": {"en": "A lighthouse goes dark"}, "sensitive_themes": [{"theme": "torture", "treatment": "veil"}]}))
-    revision = queue(access, agent)["scene/dock"]["revision"]
-    assert access.store_prepared_elements(agent, U, "scene/dock", submit(revision, themes=["gore"]))["sensitive_themes"] == "kept"
-    assert access.get_entity(owner, U, "scenario/light")["data"]["sensitive_themes"] == corrected["data"]["sensitive_themes"]
+        "premise": {"en": "A lighthouse goes dark"}, "proposed_sensitive_themes": ["torture", "gore", "slavery"],
+        "sensitive_themes": [{"theme": "torture", "treatment": "veil"}, {"theme": "slavery"}]}))
+    assert access.store_prepared_elements(agent, U, "scene/dock", submit(0, themes=["gore", "addiction"]))["sensitive_themes"] == "kept"
+    after = access.get_entity(owner, U, "scenario/light")
+    assert after["revision"] == corrected["revision"]
+    assert after["data"]["sensitive_themes"] == [{"theme": "torture", "treatment": "veil"}, {"theme": "slavery", "treatment": "normal"}]
+    # « Aucun thème » est une déclaration aussi : une liste vide fait foi.
+    empty = access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=corrected["revision"], data={
+        "premise": {"en": "A lighthouse goes dark"}, "sensitive_themes": []}))
+    assert empty["data"]["sensitive_themes"] == []
+    assert access.store_prepared_elements(agent, U, "scene/dock", submit(0, themes=["gore"]))["sensitive_themes"] == "kept"
     # Sans proposition, rien n'est signalé ; thème inconnu ou stock de l'univers : refusé.
-    assert access.store_prepared_elements(agent, U, "scene/dock", submit(revision))["sensitive_themes"] is None
-    with pytest.raises(Exception):
-        submit(revision, themes=["unknown"])
+    assert access.store_prepared_elements(agent, U, "scene/dock", submit(0))["sensitive_themes"] is None
+    with pytest.raises(ValidationError):
+        submit(0, themes=["unknown"])
     with failure("validation_error"):
         access.store_prepared_elements(agent, U, U, submit(0, themes=["gore"]))

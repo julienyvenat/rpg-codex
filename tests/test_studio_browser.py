@@ -308,3 +308,49 @@ def test_real_studio_rules_structured_forms_reorder_conflict_and_offline_draft()
         finally:
             context.close()
             browser.close()
+
+
+def test_real_studio_declares_sensitive_themes_and_an_emptied_declaration_stays_declared(tmp_path):
+    """Garde-fous GF-5 : le créateur déclare les thèmes sensibles d'un scénario dans le Studio ; retirer tous les
+    thèmes garde une déclaration vide (qui fait foi), au lieu de rendre la main aux propositions de la préparation."""
+    with live_fixture() as fixture, sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        page = browser.new_context(viewport={'width': 1280, 'height': 900}).new_page()
+        try:
+            login(page, fixture, 'reviewadmin')
+            page.get_by_role('button', name='Nouvel univers', exact=True).click()
+            page.get_by_role('button', name='Partir de zéro', exact=True).click()
+            page.get_by_text('Options avancées · identifiant', exact=True).click()
+            page.get_by_label('Identifiant de l’univers', exact=True).fill('themes-world')
+            page.get_by_label('Nom · English', exact=True).fill('Themes')
+            page.get_by_role('button', name='Créer l’univers', exact=True).click()
+            expect(page.get_by_role('heading', name='Vérification des fiches', exact=True)).to_be_visible()
+            page.get_by_role('navigation', name='Navigation du Studio').get_by_role('button', name='Univers', exact=True).click()
+            create_entity(page, 'Scénarios', 'light', 'Missing light')
+            label = 'Thèmes sensibles (votre déclaration, fait foi)'
+            url = fixture.codex_origin + '/api/v1/universes/themes-world/entities/scenario/light?view=bilingual'
+
+            def save():
+                with page.expect_response(lambda r: r.request.method == 'PATCH' and '/entities/' in r.url) as response:
+                    page.get_by_role('button', name='Enregistrer', exact=True).click()
+                assert response.value.status == 200, response.value.text()
+                page.get_by_role('button', name='Modifier la fiche', exact=True).wait_for()
+                return page.context.request.get(url).json()['data']
+
+            page.get_by_role('button', name='Modifier la fiche', exact=True).click()
+            page.get_by_role('button', name='Ajouter · ' + label, exact=True).click()
+            page.get_by_label('Thème', exact=True).select_option('torture')
+            page.get_by_label('Traitement', exact=True).select_option('veil')
+            assert save()['sensitive_themes'] == [{'theme': 'torture', 'treatment': 'veil'}]
+            page.get_by_role('button', name='Modifier la fiche', exact=True).click()
+            page.get_by_role('button', name='Retirer cet élément', exact=True).click()
+            assert save()['sensitive_themes'] == []
+            # Un scénario jamais déclaré reste sans déclaration quand on l'enregistre.
+            create_entity(page, 'Scénarios', 'other', 'Other')
+            page.get_by_role('button', name='Modifier la fiche', exact=True).click()
+            with page.expect_response(lambda r: r.request.method == 'PATCH' and '/entities/' in r.url):
+                page.get_by_role('button', name='Enregistrer', exact=True).click()
+            other = page.context.request.get(url.replace('/light', '/other')).json()['data']
+            assert 'sensitive_themes' not in other
+        finally:
+            browser.close()
