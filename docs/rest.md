@@ -146,3 +146,9 @@ et `creature_cry` rejoignent la liste de tâches. Règles et routes : [identité
 `GET /demo` : paquet de la démo de recette « Le Phare des Brumes » (univers, fiches, passages par fonctionnalité,
 profils des personnages prêts), identique pour tout utilisateur connecté, sans paramètre. Contenu et règles de mise à
 jour : [démo de recette](demo.md).
+
+## Effets visuels de combat (CDC Effets visuels de combat, lot 1)
+
+`POST /universes/{slug}/visual-effects/resolve` : effet associé à chaque élément d'une action de combat (sort, action de
+monstre, état, arme, objet ou capacité inventés), généré d'après l'école de magie, le type de dégâts et la forme de zone.
+Lecture seule. Voir [effets visuels](visual-effects.md).
