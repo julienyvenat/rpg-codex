@@ -515,3 +515,41 @@ def test_preparation_proposes_scenario_sensitive_themes_once_and_never_overwrite
         submit(0, themes=["unknown"])
     with failure("validation_error"):
         access.store_prepared_elements(agent, U, U, submit(0, themes=["gore"]))
+
+
+def test_scenario_sensitive_themes_are_never_written_by_the_ai_nor_lost_by_a_patch(setup, actors):
+    """Garde-fous GF-5 : l'IA du chat (provenance « ai », donc sans avant / après) ne déclare ni ne propose les thèmes
+    sensibles ; un patch de `data` qui omet la proposition de la préparation ne l'efface pas."""
+    access, _, owner = setup
+    agent = preparer(actors)
+    world(access, owner)
+    ai = access.as_author("ai", "chat-themes")
+    with failure("validation_error"):
+        ai.create_entity(owner, story_entity("scenario", "dark", {"sensitive_themes": []}))
+    created = ai.create_entity(owner, story_entity("scenario", "dark", {"proposed_sensitive_themes": ["gore"]}))
+    assert "proposed_sensitive_themes" not in created["data"] and not access._hand_corrected("entity", U, "scenario/dark")
+    pending = queue(access, agent)
+    access.store_prepared_elements(agent, U, "scene/dock", submit(pending["scene/dock"]["revision"], *five(),
+                                                                  themes=["torture"]))
+    scenario = access.get_entity(owner, U, "scenario/light")
+    # Le créateur (REST, ou le chat qui réécrit la prémisse) omet la proposition : elle est reprise.
+    kept = access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=scenario["revision"], data={
+        "premise": {"en": "A lighthouse goes dark"}}))
+    assert kept["data"]["proposed_sensitive_themes"] == ["torture"]
+    declared = access.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=kept["revision"], data={
+        "premise": {"en": "A lighthouse goes dark"}, "sensitive_themes": [{"theme": "torture", "treatment": "veil"}]}))
+    # L'IA écrit directement (avant / après seulement sur un élément corrigé à la main) : déclaration reprise si omise
+    # ou renvoyée inchangée, refusée si elle la change ; sa proposition est ignorée.
+    direct = access._direct("ai", "chat-themes")
+    echoed = direct.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=declared["revision"], data={
+        "premise": {"en": "The lighthouse is dark"}, "proposed_sensitive_themes": [],
+        "sensitive_themes": [{"theme": "torture", "treatment": "veil"}]}))
+    omitted = direct.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=echoed["revision"], data={
+        "premise": {"en": "The lighthouse is darker"}}))
+    for value in (echoed, omitted):
+        assert value["data"]["sensitive_themes"] == [{"theme": "torture", "treatment": "veil"}]
+        assert value["data"]["proposed_sensitive_themes"] == ["torture"]
+    for themes in ([], [{"theme": "torture", "treatment": "removed"}]):
+        with failure("validation_error"):
+            direct.update_entity(owner, U, "scenario/light", EntityPatch(expected_revision=omitted["revision"], data={
+                "premise": {"en": "x"}, "sensitive_themes": themes}))
