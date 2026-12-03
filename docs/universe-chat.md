@@ -39,8 +39,9 @@ affichées dans le Studio. Ce sont des ordres de grandeur.
   Exemples : `universe.no_scenario`, `scenario.no_act`, `act.no_scene`, `location.no_npc` (« Trouville n'a aucun PNJ »),
   `location.no_faction`, `faction.no_member`, `scene.no_outcome`. Un lieu est **habité** s'il a une population, contient
   d'autres lieux ou est la terre d'origine d'un peuple. Seuls les lieux habités appellent des PNJ et une faction, et ce qui
-  se trouve dans un lieu contenu compte pour son parent (une guilde du port compte pour la ville). Les cartes (lot 6)
-  ajouteront leur propre manque.
+  se trouve dans un lieu contenu compte pour son parent (une guilde du port compte pour la ville). Cartes (lot 6) :
+  sans aucune carte, un seul manque `universe.no_map` ; dès qu'il y en a une, `location.no_map` pour chaque lieu placé
+  sur aucune carte.
 
 Vue MJ complète uniquement (créateur, co-créateur, MJ autorisé, service délégué) : un joueur reçoit `forbidden`.
 
