@@ -17,7 +17,7 @@ from sqlmodel import select
 from .models import Entity, MapPlace, Relation, UniverseMap
 from .repository import DomainError, current_version_in_session
 
-RULES_VERSION = 1
+RULES_VERSION = 2  # 2 : manques des cartes (universe.no_map, location.no_map)
 
 # ---------- Durée (UC-13) ----------
 SCENE_MINUTES = 30      # une scène jouée

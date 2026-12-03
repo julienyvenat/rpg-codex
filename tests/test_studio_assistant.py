@@ -102,3 +102,21 @@ def test_gm_agents_origin_must_be_https_outside_development():
     with pytest.raises(ValueError):
         StudioAssistant('https://gm-agents.test/api')
     assert StudioAssistant('https://gm-agents.test/').origin == 'https://gm-agents.test'
+
+
+def test_member_provider_rate_limit_and_busy_member_have_their_own_codes(http, gm):
+    client, *_ = http
+    seen, replies = gm
+    replies.append(httpx.Response(503, json={'error': {'code': 'service_unavailable', 'message': 'x',
+                                                       'details': [{'code': 'llm_rate_limited'}]}}))
+    r = client.post('/api/v1/universes/coast/assistant', json=body())
+    assert r.status_code == 429 and r.json()['error']['code'] == 'member_rate_limited'
+    replies.append(httpx.Response(429, json={'error': {'code': 'rate_limited', 'message': 'x',
+                                                       'details': [{'code': 'assistant_busy'}]}}))
+    r = client.post('/api/v1/universes/coast/assistant', json=body())
+    assert r.status_code == 429 and r.json()['error']['code'] == 'assistant_busy'
+
+
+def test_dashboard_rules_version_follows_the_map_gaps(http):
+    client, *_ = http
+    assert client.get('/api/v1/universes/coast/dashboard').json()['rules']['version'] == 2

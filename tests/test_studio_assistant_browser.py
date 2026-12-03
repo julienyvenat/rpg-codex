@@ -27,6 +27,9 @@ def test_creator_chats_with_their_own_ai_key_and_the_universe_is_written():
         def gm_agents(request):
             body = json.loads(request.content)
             received.append(body)
+            if body['messages'][-1]['content'] == 'Avec une clé révoquée.':
+                return httpx.Response(422, json={'error': {'code': 'validation_error', 'message': 'x',
+                                                           'details': [{'code': 'member_key_rejected'}]}})
             bearer = request.headers['Authorization']
             response = httpx.post(fixture.codex_origin + '/mcp', timeout=8, headers={**HEADERS, 'Authorization': bearer}, json={
                 'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'create_entity', 'arguments': {
@@ -77,6 +80,12 @@ def test_creator_chats_with_their_own_ai_key_and_the_universe_is_written():
             # La clé n'est gardée ni dans le stockage du navigateur ni dans un cookie.
             stored = page.evaluate('() => JSON.stringify({...localStorage}) + JSON.stringify({...sessionStorage}) + document.cookie')
             assert KEY not in stored and all(KEY not in c['value'] for c in context.cookies())
+
+            # Clé refusée par le fournisseur du membre : message clair, le texte du créateur est conservé.
+            page.get_by_label('Message', exact=True).fill('Avec une clé révoquée.')
+            page.get_by_role('button', name='Envoyer', exact=True).click()
+            expect(page.locator('#status')).to_contain_text('Votre fournisseur IA a refusé la clé ou le modèle')
+            expect(page.get_by_label('Message', exact=True)).to_have_value('Avec une clé révoquée.')
 
             # Annuler les écritures de la conversation depuis le même écran.
             page.once('dialog', lambda dialog: dialog.accept())

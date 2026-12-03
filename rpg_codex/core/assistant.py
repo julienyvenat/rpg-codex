@@ -77,6 +77,10 @@ class StudioAssistant:
             reasons = {d.get("code") for d in details or () if isinstance(d, dict)}
             if status == 422 and "member_key_rejected" in reasons:
                 raise DomainError("member_key_rejected")
+            if status == 503 and "llm_rate_limited" in reasons:  # quota ou crédit du fournisseur du membre
+                raise DomainError("member_rate_limited")
+            if status == 429 and "assistant_busy" in reasons:
+                raise DomainError("assistant_busy")
             if status == 401:
                 raise DomainError("unauthorized")
             raise DomainError("assistant_unavailable")

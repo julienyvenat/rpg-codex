@@ -41,7 +41,7 @@ affichées dans le Studio. Ce sont des ordres de grandeur.
   d'autres lieux ou est la terre d'origine d'un peuple. Seuls les lieux habités appellent des PNJ et une faction, et ce qui
   se trouve dans un lieu contenu compte pour son parent (une guilde du port compte pour la ville). Cartes (lot 6) :
   sans aucune carte, un seul manque `universe.no_map` ; dès qu'il y en a une, `location.no_map` pour chaque lieu placé
-  sur aucune carte.
+  sur aucune carte. Version des règles du tableau de bord : 2.
 
 Vue MJ complète uniquement (créateur, co-créateur, MJ autorisé, service délégué) : un joueur reçoit `forbidden`.
 
@@ -138,8 +138,11 @@ La 2e voie d'accès, pour le créateur qui branche sa propre clé (OpenRouter ou
   la conversation, avant / après et annulation comme pour Claude. Le codex lui-même n'appelle aucun fournisseur LLM.
 - **Configuration** : `CODEX_GM_AGENTS_ORIGIN` (HTTPS ; HTTP loopback en développement). Sans elle, la route répond
   503 `assistant_unavailable`.
-- **Erreurs** : 422 `member_key_rejected` (clé, crédit ou modèle refusés par le fournisseur du membre) ; 503
-  `assistant_unavailable` (gm-agents injoignable, en erreur ou réponse invalide). La clé n'est jamais journalisée ni
-  renvoyée.
+- **Erreurs** : 422 `member_key_rejected` (clé, crédit ou modèle refusés par le fournisseur du membre) ; 429
+  `member_rate_limited` (le fournisseur du membre limite sa clé) et `assistant_busy` (un message précédent est encore en
+  cours) ; 503 `assistant_unavailable` (gm-agents injoignable, en erreur ou réponse invalide). La clé n'est jamais
+  journalisée ni renvoyée. Après une erreur, le Studio recharge le plan de l'univers, car l'IA a pu écrire avant.
+- **Durée** : gm-agents s'arrête au bout de 240 s et rend les écritures déjà faites (`stopped: "deadline"`) ; le codex
+  attend 300 s.
 - **Tests** : `tests/test_studio_assistant.py` (droits, relais, erreurs) et `tests/test_studio_assistant_browser.py`
   (Studio réel : message, écriture MCP avec le jeton de session, annulation de la conversation).
