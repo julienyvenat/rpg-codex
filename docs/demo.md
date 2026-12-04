@@ -33,7 +33,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 8 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
-| `fin` | La lanterne | Récapitulatif et mémoire de campagne | 4 |
+| `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 4 |
 
 Passages désactivés, en attente de la livraison de leur CDC : `garde-fous`, `pupitre`, `vision`, `effets-de-combat`,
 `inventaire-de-groupe`, `xp`.

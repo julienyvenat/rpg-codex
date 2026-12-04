@@ -132,3 +132,16 @@ def test_disabled_passages_wait_for_their_delivery(passage):
     """Un passage désactivé reste décrit (fonctionnalité, CDC) pour être activé à la livraison (PRS-12, PRS-14)."""
     entry = next(p for p in DEMO['passages'] if p['id'] == passage)
     assert entry['feature']['fr'] and entry['cdc']
+
+
+def test_keeps_the_ids_of_the_former_preprod_demo():
+    """La recette Claude de rpg-platform sème encore `recette/phare-des-brumes.json` dans l'univers de préprod : toutes
+    ses fiches doivent déjà exister ici (409, aucune fiche parasite), et ses secrets MJ y rester « MJ seul »."""
+    former = {'location/quai-des-brumes', 'location/phare-des-brumes', 'location/taverne-du-noroit',
+              'npc/yann-le-passeur', 'npc/maelle-la-gardienne', 'npc/corentin-le-contrebandier',
+              'scenario/phare-des-brumes', 'act/la-baie', 'scene/le-phare', 'scene/le-quai'}
+    assert former <= set(ENTITIES)
+    for ident, secret in (('npc/corentin-le-contrebandier', 'Il paie pour que le phare reste éteint'),
+                          ('npc/maelle-la-gardienne', 'elle cache la clé de la lanterne')):
+        assert secret in ENTITIES[ident]['body']['fr']
+        assert 'body' not in ENTITIES[ident].get('field_visibility', {})
