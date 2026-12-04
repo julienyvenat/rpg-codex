@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
 
+from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
@@ -80,6 +81,12 @@ def entity_input(value):
         return EntityCreate.model_validate(value.model_dump(exclude_unset=True))
     except ValidationError as error:
         raise DomainError('validation_error', validation_details(error, prefix='entity')) from None
+
+
+@router.get('/demo')
+def demo(who: Actor) -> dict:
+    """Paquet de la démo de recette, lisible par tout utilisateur connecté (contenu synthétique, docs/demo.md)."""
+    return package()
 
 
 @router.get('/universes', **PAGE)

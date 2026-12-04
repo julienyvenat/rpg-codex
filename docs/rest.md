@@ -130,3 +130,9 @@ Règles et contrats : [cartes et texte seul](universe-maps.md).
 (`monster/<slug>`), proposés par l'architecte, confirmés par le seul créateur humain, relancés avec une description plus
 précise ; répliques fétiches ; relais des fichiers. Les joueurs ne reçoivent que `has_portrait`. Les tâches `npc_lines`
 et `creature_cry` rejoignent la liste de tâches. Règles et routes : [identité des PNJ](npc-identity.md).
+
+## Démo de recette (CDC Parcours jusqu'à la première séance, lot 0)
+
+`GET /demo` : paquet de la démo de recette « Le Phare des Brumes » (univers, fiches, passages par fonctionnalité,
+profils des personnages prêts), identique pour tout utilisateur connecté, sans paramètre. Contenu et règles de mise à
+jour : [démo de recette](demo.md).
