@@ -9,7 +9,8 @@ simulés sont dans rpg-platform (`recette/demo/`).
 
 `rpg_codex/demo/phare-des-brumes.json`, livré avec le service, lu par `rpg_codex.demo.package()` et servi tel quel par
 `GET /api/v1/demo` à tout utilisateur connecté. Contenu entièrement fictif : aucun compte, aucune campagne, aucun
-identifiant généré (vérifié par `tests/test_demo.py`).
+identifiant généré (vérifié par `tests/test_demo.py`). Le paquet complet, secrets MJ compris, est lisible par tout
+utilisateur connecté : c'est assumé pour une démo fictive, les écrans de jeu ne montrent que la vue joueur.
 
 | Champ | Contenu |
 |---|---|
