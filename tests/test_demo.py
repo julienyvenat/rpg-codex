@@ -37,9 +37,11 @@ def test_every_entity_is_accepted_by_the_codex():
         EntityCreate.model_validate({'universe_id': DEMO['universe']['id'], **entity})
 
 
-def test_references_point_to_entities_of_the_package():
+def test_references_point_to_earlier_entities_of_the_package():
+    """Le codex refuse une référence vers une fiche absente : semé dans l'ordre, le paquet passe sans erreur."""
     scenario = DEMO['scenario']
     assert ENTITIES[scenario]['type'] == 'scenario'
+    earlier = set()
     for entity in DEMO['entities']:
         data = entity.get('data', {})
         refs = [data.get(key) for key in ('scenario_id', 'act_id', 'scene_id', 'location_id', 'race_id')]
@@ -47,7 +49,8 @@ def test_references_point_to_entities_of_the_package():
         refs += [issue.get('next_scene_id') for issue in data.get('issues', [])]
         refs += [creature.get('npc_id') for creature in data.get('creatures', [])]
         for ref in filter(None, refs):
-            assert ref in ENTITIES, f"{entity['id']} -> {ref}"
+            assert ref in earlier, f"{entity['id']} -> {ref}"
+        earlier.add(entity['id'])
     assert all(ENTITIES[e['data']['scenario_id']]['id'] == scenario for e in DEMO['entities'] if e['type'] == 'act')
 
 
