@@ -13,12 +13,13 @@ REQUEST_ID = ContextVar("codex_request_id", default=None)
 
 class JsonFormatter(logging.Formatter):
     def format(self, record):
-        event = getattr(record,'event',None) if record.name=='rpg.codex' and getattr(record,'event',None) in ('http_request','mcp_tool') else 'library_event'
-        message = 'HTTP request completed' if event=='http_request' else 'MCP invocation completed' if event=='mcp_tool' else 'Library event'
+        event = getattr(record,'event',None) if record.name=='rpg.codex' and getattr(record,'event',None) in ('http_request','mcp_tool','service_error') else 'library_event'
+        message = {'http_request': 'HTTP request completed', 'mcp_tool': 'MCP invocation completed',
+                   'service_error': 'Service error'}.get(event, 'Library event')
         fields = {"timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                   "level": record.levelname, "service": "rpg-codex", "event": event, "message": message}
         if record.name == "rpg.codex":
-            for key in ("request_id", "method", "route", "status", "duration_ms", "tool"):
+            for key in ("request_id", "method", "route", "status", "duration_ms", "tool", "code", "origin", "cause"):
                 if hasattr(record, key):
                     fields[key] = getattr(record, key)
         return json.dumps(fields, ensure_ascii=False)

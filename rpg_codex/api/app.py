@@ -80,7 +80,9 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
                     response = await call_next(request)
             else:
                 response = await call_next(request)
-        except Exception:
+        except Exception as exception:
+            from rpg_codex.api.errors import log_failure
+            log_failure(request, 500, 'internal_error', exception)
             response = JSONResponse({'error': {'code': 'internal_error', 'message': 'Request failed', 'details': []},
                                      'request_id': ident}, status_code=500)
         finally:

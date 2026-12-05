@@ -64,6 +64,12 @@ Les erreurs connues, validation et routes absentes emploient la même enveloppe
 valeurs rejetées, texte upstream ou traces. Cache-Control: no-store est systématique ;
 WWW-Authenticate et Retry-After des erreurs sont conservés.
 
+Chaque réponse 5xx laisse dans les journaux un événement `service_error` (WARNING)
+avec le `request_id`, `status`, `code`, `origin` (module:fonction du codex qui a
+levé l'erreur, ex. `rpg_codex.api.routes:prepared_media` quand CODEX_MEDIA_ORIGIN
+manque) et `cause` (type de l'exception d'origine, ex. `ConnectError`). Jamais
+son message ni une valeur reçue.
+
 ## Capacités d'univers (`ability`)
 
 `GET /api/v1/universes/{slug}/entities/ability/{slug}?campaign_ref=campaign/a`
