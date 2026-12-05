@@ -313,7 +313,8 @@ POST crée avec 201, PATCH/GET avec 200, DELETE avec 204. Les listes produisent
 `items,total,limit,offset,lang`, filtre avant total ; `limit=1..200` défaut 50
 (recherche 20), `offset>=0`, ordre stable terminé par id. Les détails d'édition
 conservent les objets bilingues annoncés par leur schéma. La santé
-`GET /healthz` retourne `{status: ok, service: rpg-codex}` sans dépendance.
+`GET /healthz` retourne `{status, service: rpg-codex, version, started_at,
+dependencies}` (base seulement ; voir `docs/docker.md`, page santé lot 1).
 
 Les erreurs REST utilisent toujours `{error: {code, message, details: []},
 request_id}` : 400 bad_request, 401 unauthorized, 403 forbidden,
