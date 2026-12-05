@@ -47,8 +47,10 @@ def client(monkeypatch, tmp_path):
 
 def journal(client, **params):
     response = client.get("/healthz/journaux", params=params, headers={"X-Sante-Token": TOKEN})
-    assert response.status_code == 200
-    return response.json()
+    assert response.status_code == 200 and response.headers["content-type"] == "application/json"
+    body = json.loads(response.text)
+    assert all(type(line["seq"]) is int for line in body["lines"])
+    return body
 
 
 def test_healthz_body_shape_with_version_and_database(client):

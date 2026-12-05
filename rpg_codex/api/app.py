@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from time import monotonic
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from starlette.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Route
@@ -149,7 +149,8 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
             return error_response(request, "validation_error")
         if not 1 <= limit <= 5000:
             return error_response(request, "validation_error")
-        return observability.RING.read(after, limit)
+        # Corps déjà sérialisé : ni décodage des lignes ni jsonable_encoder (surcoût de la collecte, CDC < 1 %).
+        return Response(content=observability.RING.read(after, limit), media_type="application/json")
 
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
     from rpg_codex.api.errors import register_errors

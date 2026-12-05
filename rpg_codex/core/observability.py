@@ -92,18 +92,19 @@ class JournalRing:
             self.seq += 1
             self.lines.append((self.seq, text))
 
-    def read(self, after: int, limit: int) -> dict:
+    def read(self, after: int, limit: int) -> str:
+        """Corps JSON de la relève, assemblé sans décoder les lignes : `seq` est collé en tête de chaque objet."""
         with self.lock:
             kept = list(self.lines)
-        oldest = kept[0][0] if kept else self.seq + 1
-        lines = []
+        lines, last = [], after
         for seq, text in kept:
             if seq > after:
-                lines.append({**json.loads(text), "seq": seq})
+                lines.append('{"seq":%d,%s' % (seq, text[1:]))
+                last = seq
                 if len(lines) == limit:
                     break
-        return {"instance": INSTANCE, "next": lines[-1]["seq"] if lines else after,
-                "lost": max(0, oldest - after - 1) if kept else 0, "lines": lines}
+        lost = max(0, kept[0][0] - after - 1) if kept else 0
+        return '{"instance":%s,"next":%d,"lost":%d,"lines":[%s]}' % (json.dumps(INSTANCE), last, lost, ",".join(lines))
 
 
 RING = JournalRing()
