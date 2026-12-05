@@ -8,6 +8,7 @@ from rpg_kit.identity import require_scope
 from rpg_kit.jwks import JwksCache
 
 from rpg_codex.config import Settings
+from rpg_codex.core.observability import bind
 
 
 class IdentityVerifier:
@@ -32,7 +33,9 @@ class IdentityVerifier:
         return _from_verified_claims(self.verify(token))
 
     def verify(self, token: str) -> dict:
-        return self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-codex")
+        claims = self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-codex")
+        bind(user_id=claims.get("sub"))
+        return claims
 
 
 def authenticated_principal(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))) -> dict:

@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from .observability import REQUEST_ID
+from .observability import current_request_id
 
 import httpx
 from jsonschema import Draft202012Validator, ValidationError as SchemaError
@@ -50,7 +50,7 @@ class RulesProvider:
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("GET", self.origin + path, params={**(params or {}), "lang": lang},
-                                   headers={"X-Request-ID": str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())}) as response:
+                                   headers={"X-Request-ID": str(UUID(current_request_id())) if current_request_id() else str(uuid4())}) as response:
                     if response.status_code == 404:
                         raise DomainError("validation_error")
                     response.raise_for_status()
@@ -183,7 +183,7 @@ class RulesProvider:
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 response = client.post(self.origin + "/api/v1/editions/" + edition_id + "/resolve", json=body,
-                                       headers={"X-Request-ID": str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())})
+                                       headers={"X-Request-ID": str(UUID(current_request_id())) if current_request_id() else str(uuid4())})
         except Exception:
             return None
         if response.status_code == 422:

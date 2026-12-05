@@ -10,7 +10,7 @@ from rpg_kit.hub import HubClient
 
 from rpg_codex.domain.repository import DomainError
 from .service_token import ServiceTokenProvider
-from .observability import REQUEST_ID
+from .observability import current_request_id
 
 
 class HubMembership:
@@ -40,7 +40,7 @@ class HubMembership:
 
     def check(self, subject, campaign_ref=None):
         try:
-            return asdict(self.client.check(subject, campaign_ref, request_id=REQUEST_ID.get()))
+            return asdict(self.client.check(subject, campaign_ref, request_id=current_request_id()))
         except Exception:
             # HubUnavailable.reason (hub_forbidden, token_insecure...) is not exposed to clients.
             raise DomainError("service_unavailable") from None
@@ -52,7 +52,7 @@ class HubMembership:
                 with client.stream('GET', self.client.origin+'/api/v1/identity/universe-check',
                                    params={'subject': subject, 'universe_id': universe_id},
                                    headers={'Authorization': 'Bearer '+self._token(),
-                                            'X-Request-ID': REQUEST_ID.get() or str(uuid4())}) as response:
+                                            'X-Request-ID': current_request_id() or str(uuid4())}) as response:
                     response.raise_for_status()
                     raw = bytearray()
                     for part in response.iter_bytes():
@@ -77,7 +77,7 @@ class HubMembership:
             try:
                 with httpx.Client(timeout=5,trust_env=False,follow_redirects=False,transport=self.transport) as client:
                     with client.stream('GET',self.client.origin+'/api/v1/campaigns/'+ident,params={'lang':lang},
-                         headers={'Authorization':'Bearer '+self.read_provider(),'X-Request-ID':REQUEST_ID.get() or str(uuid4())}) as response:
+                         headers={'Authorization':'Bearer '+self.read_provider(),'X-Request-ID':current_request_id() or str(uuid4())}) as response:
                         response.raise_for_status();raw=bytearray()
                         for part in response.iter_bytes():
                             raw.extend(part)

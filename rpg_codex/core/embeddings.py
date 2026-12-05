@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from .observability import REQUEST_ID
+from .observability import current_request_id
 
 import httpx
 
@@ -87,7 +87,7 @@ class HttpEmbeddings:
             raise DomainError("validation_error")
         try:
             headers = {"Authorization": "Bearer " + self.api_key} if self.api_key else {}
-            headers["X-Request-ID"] = str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())
+            headers["X-Request-ID"] = str(UUID(current_request_id())) if current_request_id() else str(uuid4())
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("POST", self.origin + "/embed", headers=headers,
                                    json={"model": self.model, "texts": texts}) as response:

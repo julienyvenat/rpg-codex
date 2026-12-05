@@ -16,7 +16,7 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
                access_service=None, membership=None, membership_transport=None) -> FastAPI:
     from rpg_codex.config import Settings
     from rpg_codex.core.auth import IdentityVerifier
-    from rpg_codex.core.observability import configure_logging, LOGGER, REQUEST_ID
+    from rpg_codex.core.observability import configure_logging, LOGGER, CONTEXT, begin
     configure_logging()
     settings = settings or Settings.from_env()
     identity = IdentityVerifier(settings, transport=identity_transport)
@@ -63,35 +63,37 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         except ValueError:
             ident = str(uuid4())
         request.state.request_id = ident
-        context_token = REQUEST_ID.set(ident)
+        context_token = begin(ident)
         try:
-            if request.url.path == '/mcp' and 'authorization' in request.headers:
-                from starlette.concurrency import run_in_threadpool
-                from rpg_codex.api.errors import response as error_response
-                authorization = request.headers.get('authorization', '')
-                scheme, _, bearer = authorization.partition(' ')
-                try:
-                    if len(request.headers.getlist('authorization')) != 1 or scheme.lower() != 'bearer' or not bearer:
-                        raise ValueError()
-                    await run_in_threadpool(identity.actor, bearer)
-                except Exception:
-                    response = error_response(request, 'unauthorized')
+            try:
+                if request.url.path == '/mcp' and 'authorization' in request.headers:
+                    from starlette.concurrency import run_in_threadpool
+                    from rpg_codex.api.errors import response as error_response
+                    authorization = request.headers.get('authorization', '')
+                    scheme, _, bearer = authorization.partition(' ')
+                    try:
+                        if len(request.headers.getlist('authorization')) != 1 or scheme.lower() != 'bearer' or not bearer:
+                            raise ValueError()
+                        await run_in_threadpool(identity.actor, bearer)
+                    except Exception:
+                        response = error_response(request, 'unauthorized')
+                    else:
+                        response = await call_next(request)
                 else:
                     response = await call_next(request)
-            else:
-                response = await call_next(request)
-        except Exception as exception:
-            from rpg_codex.api.errors import log_failure
-            log_failure(request, 500, 'internal_error', exception)
-            response = JSONResponse({'error': {'code': 'internal_error', 'message': 'Request failed', 'details': []},
-                                     'request_id': ident}, status_code=500)
+            except Exception as exception:
+                from rpg_codex.api.errors import log_failure
+                log_failure(request, 500, 'internal_error', exception)
+                response = JSONResponse({'error': {'code': 'internal_error', 'message': 'Request failed', 'details': []},
+                                         'request_id': ident}, status_code=500)
+            response.headers['X-Request-ID'] = ident
+            response.headers['Cache-Control'] = 'no-store'
+            # Logged before the context is reset, so the line keeps the action's user_id / session_id.
+            LOGGER.info('HTTP request completed', extra={'event': 'http_request', 'request_id': ident,
+                        'method': request.method, 'route': getattr(request.scope.get('route'), 'path', 'unmatched'),
+                        'status': response.status_code})
         finally:
-            REQUEST_ID.reset(context_token)
-        response.headers['X-Request-ID'] = ident
-        response.headers['Cache-Control'] = 'no-store'
-        LOGGER.info('HTTP request completed', extra={'event': 'http_request', 'request_id': ident,
-                    'method': request.method, 'route': getattr(request.scope.get('route'), 'path', 'unmatched'),
-                    'status': response.status_code})
+            CONTEXT.reset(context_token)
         return response
 
     @app.get("/healthz", include_in_schema=False)
