@@ -45,6 +45,8 @@ def client(monkeypatch, tmp_path):
         yield client
 
 
+# Le curseur de départ se lit avec `limit=5000` (taille de l'anneau) : l'anneau garde aussi les lignes des tests
+# précédents, et la limite par défaut s'arrêterait aux 1 000 plus anciennes.
 def journal(client, **params):
     response = client.get("/healthz/journaux", params=params, headers={"X-Sante-Token": TOKEN})
     assert response.status_code == 200 and response.headers["content-type"] == "application/json"
@@ -134,7 +136,7 @@ def test_journal_is_a_plain_404_without_the_token(client, header):
 
 
 def test_journal_returns_the_request_line_with_its_request_id_and_after_works(client):
-    start = journal(client)
+    start = journal(client, limit=5000)
     assert re.fullmatch(r"[0-9a-f-]{36}", start["instance"])
     response = client.get("/api/v1/universes", headers={"Authorization": f"Bearer {SENTINEL}"},
                           params={"token": SENTINEL})
@@ -153,7 +155,7 @@ def test_journal_returns_the_request_line_with_its_request_id_and_after_works(cl
 
 
 def test_journal_excludes_healthz_lines(client):
-    start = journal(client)
+    start = journal(client, limit=5000)
     client.get("/healthz")
     client.get("/healthz", headers={"X-Sante-Token": TOKEN})
     page = journal(client, after=start["next"])
