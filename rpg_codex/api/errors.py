@@ -36,6 +36,8 @@ def log_failure(request, status, code, exception):
     l'exception d'origine, jamais leurs messages ni les valeurs reçues."""
     if status < 500:
         return
+    while isinstance(exception, DomainError) and isinstance(exception.__cause__ or exception.__context__, DomainError):
+        exception = exception.__cause__ or exception.__context__  # DomainError ré-emballée : la plus profonde dit où
     origin, trace = None, exception.__traceback__
     while trace is not None:
         module = trace.tb_frame.f_globals.get('__name__', '')
