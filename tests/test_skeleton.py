@@ -5,9 +5,13 @@ from rpg_codex.api.app import create_app
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
-def test_healthz():
+def test_healthz(monkeypatch):
+    monkeypatch.delenv("RPG_VERSION", raising=False)
+    monkeypatch.delenv("CODEX_DATABASE_URL", raising=False)
     with TestClient(create_app()) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "rpg-codex"}
+        body = client.get("/healthz").json()
+    assert body == {"status": "ok", "service": "rpg-codex", "version": None, "started_at": body["started_at"],
+                    "dependencies": {}}
 
 
 def test_openapi():

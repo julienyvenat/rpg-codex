@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hmac
 import os
+import threading
 from contextlib import asynccontextmanager
+from time import monotonic
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from starlette.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Route
@@ -16,7 +19,7 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
                access_service=None, membership=None, membership_transport=None) -> FastAPI:
     from rpg_codex.config import Settings
     from rpg_codex.core.auth import IdentityVerifier
-    from rpg_codex.core.observability import configure_logging, LOGGER, CONTEXT, begin
+    from rpg_codex.core.observability import configure_logging, LOGGER, CONTEXT, STARTED_AT, begin
     configure_logging()
     settings = settings or Settings.from_env()
     identity = IdentityVerifier(settings, transport=identity_transport)
@@ -96,9 +99,58 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
             CONTEXT.reset(context_token)
         return response
 
+    # Page santé, lot 1 : réglages lus à la création, comme les autres (jeton vide = ni `metrics` ni journaux).
+    version = os.environ.get("RPG_VERSION") or None
+    sante_token = os.environ.get("RPG_SANTE_TOKEN", "").encode()
+    checked = {"at": None, "dependencies": {}}
+    check_lock = threading.Lock()
+
+    def sante_allowed(request) -> bool:
+        return bool(sante_token) and hmac.compare_digest(request.headers.get("X-Sante-Token", "").encode(), sante_token)
+
+    def dependencies() -> dict:
+        """Base seulement (SELECT 1), résultat gardé 10 s ; aucune dépendance sans CODEX_DATABASE_URL."""
+        with check_lock:
+            if checked["at"] is not None and monotonic() - checked["at"] < 10:
+                return checked["dependencies"]
+            result, engine = {}, app.state.engine
+            if engine is not None:
+                from sqlalchemy import text
+                start = monotonic()
+                try:
+                    with engine.connect() as connection:
+                        connection.execute(text("SELECT 1"))
+                    status = "ok"
+                except Exception:  # aucun texte d'exception dans la réponse
+                    status = "down"
+                result["database"] = {"status": status, "latency_ms": int((monotonic() - start) * 1000)}
+            checked.update(at=monotonic(), dependencies=result)
+            return result
+
     @app.get("/healthz", include_in_schema=False)
-    def healthz():
-        return {"status": "ok", "service": "rpg-codex"}
+    def healthz(request: Request):
+        found = dependencies()
+        body = {"status": "ok" if all(d["status"] == "ok" for d in found.values()) else "degraded",
+                "service": "rpg-codex", "version": version, "started_at": STARTED_AT, "dependencies": found}
+        if sante_allowed(request):
+            body["metrics"] = {}
+        return body
+
+    @app.get("/healthz/journaux", include_in_schema=False)
+    def healthz_journaux(request: Request):
+        from rpg_codex.api.errors import response as error_response
+        from rpg_codex.core import observability
+        if not sante_allowed(request):
+            return error_response(request, "not_found")  # comme une route inconnue
+        try:
+            after = int(request.query_params.get("after", "0"))
+            limit = int(request.query_params.get("limit", "1000"))
+        except ValueError:
+            return error_response(request, "validation_error")
+        if not 1 <= limit <= 5000:
+            return error_response(request, "validation_error")
+        # Corps déjà sérialisé : ni décodage des lignes ni jsonable_encoder (surcoût de la collecte, CDC < 1 %).
+        return Response(content=observability.RING.read(after, limit), media_type="application/json")
 
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
     from rpg_codex.api.errors import register_errors

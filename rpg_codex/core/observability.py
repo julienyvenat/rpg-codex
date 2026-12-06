@@ -6,12 +6,15 @@ secret-pattern filter before being written; outgoing httpx calls carry the actio
 """
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timezone
 from contextvars import ContextVar
 import json
 import logging
 from logging.config import dictConfig
 import re
+import threading
+from uuid import uuid4
 
 LOGGER = logging.getLogger("rpg.codex")
 # One mutable dict per action: values bound in a worker thread or a child task stay visible to the request log.
@@ -73,6 +76,50 @@ class JsonFormatter(logging.Formatter):
         return redact(json.dumps(fields, ensure_ascii=False))
 
 
+# Démarrage du processus et identité de l'instance, pour /healthz et /healthz/journaux (page santé, lot 1).
+STARTED_AT = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+INSTANCE = str(uuid4())
+
+
+class JournalRing:
+    """Les dernières lignes de log, telles qu'écrites (déjà filtrées), numérotées pour la relève du collecteur."""
+
+    def __init__(self, size=5000):
+        self.lines, self.seq, self.lock = deque(maxlen=size), 0, threading.Lock()
+
+    def append(self, text: str) -> None:
+        with self.lock:
+            self.seq += 1
+            self.lines.append((self.seq, text))
+
+    def read(self, after: int, limit: int) -> str:
+        """Corps JSON de la relève, assemblé sans décoder les lignes : `seq` est collé en tête de chaque objet."""
+        with self.lock:
+            kept = list(self.lines)
+        lines, last = [], after
+        for seq, text in kept:
+            if seq > after:
+                lines.append('{"seq":%d,%s' % (seq, text[1:]))
+                last = seq
+                if len(lines) == limit:
+                    break
+        lost = max(0, kept[0][0] - after - 1) if kept else 0
+        return '{"instance":%s,"next":%d,"lost":%d,"lines":[%s]}' % (json.dumps(INSTANCE), last, lost, ",".join(lines))
+
+
+RING = JournalRing()
+
+
+class JournalHandler(logging.StreamHandler):
+    """Écrit la ligne sur la sortie d'erreur, comme avant, et la garde dans l'anneau, sauf les accès à /healthz."""
+
+    def format(self, record):
+        text = super().format(record)
+        if not (record.name == "rpg.codex" and str(getattr(record, "route", "")).startswith("/healthz")):
+            RING.append(text)
+        return text
+
+
 # Set `request.extensions[NO_REQUEST_ID] = True` (or `extensions=` on the call) for a third-party provider.
 NO_REQUEST_ID = "rpg_no_request_id"
 
@@ -106,7 +153,7 @@ def propagate_request_id() -> None:
 LOG_CONFIG = {
     "version": 1, "disable_existing_loggers": False,
     "formatters": {"json": {"()": JsonFormatter}},
-    "handlers": {"stderr": {"class": "logging.StreamHandler", "stream": "ext://sys.stderr", "formatter": "json"}},
+    "handlers": {"stderr": {"()": JournalHandler, "stream": "ext://sys.stderr", "formatter": "json"}},
     "root": {"level": "INFO", "handlers": ["stderr"]},
     "loggers": {name: {"handlers": [], "propagate": True, "level": "INFO"}
                 for name in ("rpg.codex", "uvicorn", "uvicorn.error", "uvicorn.access", "mcp", "httpx")},
