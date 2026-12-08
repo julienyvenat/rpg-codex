@@ -153,6 +153,20 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
+# Garde-fous de table (GF-5) : même liste de thèmes que « Mes limites » de rpg-hub (`rpg_hub/core/limits.py`, THEMES) ;
+# les identifiants doivent rester identiques dans les deux dépôts.
+SENSITIVE_THEMES = ("sexual-content", "sexual-violence", "torture", "gore", "harm-to-children", "animal-cruelty",
+                    "self-harm", "domestic-abuse", "slavery", "discrimination", "addiction", "body-horror",
+                    "spiders-insects", "confinement")
+SensitiveThemeId = Literal[SENSITIVE_THEMES]
+
+
+class SensitiveTheme(StrictModel):
+    """Thème sensible du scénario et traitement choisi par le créateur : normal, voile (présent, jamais décrit), retiré."""
+    theme: SensitiveThemeId
+    treatment: Literal["normal", "veil", "removed"] = "normal"
+
+
 class Milestone(StrictModel):
     """Jalon prévu du scénario (CDC XP et montée de niveau, XP-3) : fin de chapitre ou objectif atteint.
 
@@ -168,8 +182,22 @@ class ScenarioData(StrictModel):
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
+    # Déclaration du créateur (Studio, REST, MCP) : fait foi dès qu'elle existe, même vide ; jamais écrite par l'IA.
+    # Absente (None) tant que rien n'est déclaré : les scénarios existants gardent leurs données à l'identique.
+    sensitive_themes: list[SensitiveTheme] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+    # Proposition de la préparation en amont (union des scènes préparées), à relire : ne sert que tant que le créateur
+    # n'a rien déclaré. Le créateur la corrige en déclarant `sensitive_themes`.
+    proposed_sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
     # Absent (None) tant que le scénario n'en prévoit pas : les scénarios existants gardent leurs données à l'identique.
     milestones: list[Milestone] | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_themes(self):
+        if self.sensitive_themes and len({t.theme for t in self.sensitive_themes}) != len(self.sensitive_themes):
+            raise ValueError("Duplicate sensitive theme")
+        if self.proposed_sensitive_themes and len(set(self.proposed_sensitive_themes)) != len(self.proposed_sensitive_themes):
+            raise ValueError("Duplicate proposed sensitive theme")
+        return self
 
     @model_validator(mode="after")
     def unique_milestones(self):

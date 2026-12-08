@@ -31,8 +31,8 @@ from rpg_codex.core.observability import bind
 
 from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
                      utc_now)
-from .repository import DomainError, current_version_in_session
-from .schemas import SLUG, LocalId, Localized, StrictModel
+from .repository import DomainError, current_version_in_session, snapshot
+from .schemas import SENSITIVE_THEMES, SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
 from .versions import routed
 
 KINDS = ("narration", "image", "music", "npc_line", "waiting_text")
@@ -105,6 +105,8 @@ class PreparationSubmit(StrictModel):
     generator: Generator | None = None
     elements: list[PreparedElementIn] = Field(default_factory=list, max_length=MAX_ELEMENTS)
     retire: list[ElementRef] = Field(default_factory=list, max_length=MAX_ELEMENTS)
+    # Thèmes sensibles proposés pour le scénario de la scène (garde-fous GF-5) ; None : pas de proposition.
+    sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=20)
 
     @model_validator(mode="after")
     def unique(self):
@@ -356,6 +358,33 @@ class PreparationMixin:
                                         for npc_id in scene.data.get("npc_ids", []) if get(npc_id)}
             return result
 
+    def _propose_themes(self, session, actor, universe_id, scene, themes):
+        """Thèmes sensibles proposés pour le scénario de la scène (GF-5), réunis avec ceux des autres scènes dans
+        `proposed_sensitive_themes`. Jamais dans la déclaration du créateur (`sensitive_themes`) : dès qu'elle existe,
+        la proposition est ignorée (`kept`). Écrit sans provenance « IA » (la protection des textes du créateur reste)
+        et sans relancer la préparation des scènes."""
+        if session.get(UniverseVersion, universe_id) is not None:
+            raise DomainError("not_found")  # la préparation ne vise que l'univers de base
+        act = session.get(Entity, {"id": scene.data.get("act_id"), "universe_id": universe_id})
+        scenario = session.get(Entity, {"id": (act.data or {}).get("scenario_id"), "universe_id": universe_id}) if act else None
+        if scenario is None:
+            return None
+        data = scenario.data or {}
+        if "sensitive_themes" in data:
+            return "kept"
+        known = set(data.get("proposed_sensitive_themes") or []) | set(themes)
+        union = [theme for theme in SENSITIVE_THEMES if theme in known]
+        if union == data.get("proposed_sensitive_themes"):
+            return "unchanged"
+        before = snapshot(scenario)
+        scenario.data = {**data, "proposed_sensitive_themes": union}
+        scenario.revision += 1
+        scenario.updated_at = utc_now()
+        session.add(scenario)
+        self.repository._enqueue_index(session, scenario)
+        self.repository._journal(session, universe_id, scenario, "update", before)
+        return "proposed"
+
     def store_prepared_elements(self, actor, universe_id, owner_id, submit: PreparationSubmit):
         """Enregistre ce que l'agent a préparé. Un élément corrigé à la main n'est jamais réécrit ni retiré (PS-6)."""
         self._preparer(actor)
@@ -368,7 +397,11 @@ class PreparationMixin:
             scene = self._owner_entity(session, universe_id, owner_id)
             allowed = SCENE_KINDS if scene is not None else UNIVERSE_KINDS
             report = {"owner_id": owner_id, "written": [], "unchanged": [], "skipped_corrected": [], "retired": [],
-                      "pending": False}
+                      "pending": False, "sensitive_themes": None}
+            if submit.sensitive_themes is not None:
+                if scene is None:
+                    raise DomainError("validation_error")
+                report["sensitive_themes"] = self._propose_themes(session, actor, universe_id, scene, submit.sensitive_themes)
             generator = submit.generator.model_dump() if submit.generator else None
             for value in submit.elements:
                 if value.kind not in allowed:

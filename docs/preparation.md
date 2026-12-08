@@ -88,7 +88,26 @@ La préparation a lieu dans le Studio, avant toute campagne : la délégation pa
 applique pas. `codex:prepare` est donc une autorité d'opérateur de confiance, comme l'indexeur : réservée aux jetons
 **service** (un jeton humain portant ce scope est refusé, `forbidden`), émise par le hub au seul compte de service de
 rpg-gm-agents. Elle donne la file de tous les univers, leur matière en vue MJ complète et l'écriture des seuls éléments
-préparés (jamais des entités).
+préparés (jamais des entités), à une exception près : les thèmes sensibles du scénario (ci-dessous).
+
+## Thèmes sensibles du scénario (garde-fous de table, GF-5)
+
+Deux champs de `ScenarioData`, avec la même liste de thèmes que « Mes limites » de rpg-hub (`SENSITIVE_THEMES`) :
+
+- `proposed_sensitive_themes` : la **proposition de la préparation**, à relire. L'agent joint à un rendu de scène
+  `sensitive_themes` (identifiants) ; le codex les réunit avec ceux des autres scènes du même scénario (ordre de la
+  liste ; rapport `proposed`, `unchanged` ou `kept`). Écriture sans provenance « IA », ce qui garde la protection des
+  textes du créateur face à l'IA du chat, et sans relancer la préparation des scènes. Jamais dans une version de
+  campagne (`not_found`).
+- `sensitive_themes` : la **déclaration du créateur** (`{theme, treatment}`, traitement `normal`, `veil` ou
+  `removed`). Elle fait foi dès qu'elle existe, **même vide** ; l'IA ne l'écrit jamais et la proposition est alors
+  ignorée (`kept`). Dans le Studio, retirer tous les thèmes d'une déclaration existante enregistre une liste vide ;
+  un scénario jamais déclaré reste sans déclaration.
+
+Le contrôle au lancement (avertissement anonyme, GF-6) est fait par rpg-gm-agents : déclaration si elle existe, sinon
+proposition (traitement normal). Il lit le scénario de la version de la campagne : une proposition ou une déclaration
+faite après la création de la campagne n'y apparaît qu'une fois la mise à jour de l'univers acceptée (MC-15). Les
+deux champs sont exclus de l'index de recherche.
 
 ## Export / import (PS-8)
 

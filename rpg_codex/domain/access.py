@@ -23,7 +23,7 @@ from .identities import IdentitiesMixin
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
-                      SLUG, UniverseCreate, UniversePatch)
+                      SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
 class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
@@ -581,8 +581,10 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
+            if value.type == "scenario":
+                value = EntityCreate.model_validate({**value.model_dump(), "data": self._scenario_themes(value.data, {})})
             value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
-            created = self.repository.create_entity(value)
+            created =self.repository.create_entity(value)
             self._prepare_after_entity(session, created)  # préparation automatique à l'enregistrement (PS-1, PS-3)
             self._tasks_after_create(session, created)  # liste de tâches de l'univers (UC-18)
             return created.model_dump()
@@ -600,12 +602,35 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
             current = self.repository._resource(session, Entity, universe_id, entity_id)
             original = {key: getattr(current, key) for key in EntityCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
+            if current.type == "scenario" and changes.get("data") is not None:
+                changes["data"] = self._scenario_themes(changes["data"], current.data or {})
+                patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "data": changes["data"]})
             prepared = self._prepare_rules(session, EntityCreate.model_validate({**original, **changes}), current)
             if self._rules_bindings(current.type, current.data) or self._rules_bindings(prepared.type, prepared.data):
                 patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "sources": [source.model_dump() for source in prepared.sources]})
             updated = self.repository.update_entity(universe_id, entity_id, patch)
             self._prepare_after_entity(session, updated)
             return updated.model_dump()
+
+    def _scenario_themes(self, data, stored):
+        """Thèmes sensibles d'un scénario (GF-5). `data` étant remplacé en entier, une proposition de la préparation
+        omise est reprise telle quelle. L'IA n'écrit jamais ni la proposition ni la déclaration du créateur : elle peut
+        renvoyer la déclaration inchangée ou l'omettre (elle est reprise), jamais la modifier."""
+        def declared(value):
+            return None if value is None else [SensitiveTheme.model_validate(item).model_dump() for item in value]
+        data = dict(data)
+        if self._origin == "ai":
+            if data.get("sensitive_themes") is not None and \
+                    declared(data["sensitive_themes"]) != declared(stored.get("sensitive_themes")):
+                raise DomainError("validation_error", [detail("data.sensitive_themes", "creator_only",
+                    "Sensitive themes are declared by the creator in the Studio, never by the AI. Send them back "
+                    "unchanged or omit them.")])
+            data.pop("proposed_sensitive_themes", None)
+            data.pop("sensitive_themes", None)
+            kept = ("sensitive_themes", "proposed_sensitive_themes")
+        else:
+            kept = () if "proposed_sensitive_themes" in data else ("proposed_sensitive_themes",)
+        return {**data, **{key: stored[key] for key in kept if stored.get(key) is not None}}
 
     @routed
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
