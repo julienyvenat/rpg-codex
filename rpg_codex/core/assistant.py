@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import httpx
 from pydantic import Field, SecretStr, StringConstraints
 
-from rpg_codex.core.observability import REQUEST_ID
+from rpg_codex.core.observability import current_request_id
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import StrictModel
 
@@ -53,7 +53,7 @@ class StudioAssistant:
     def ask(self, member_token, universe_id, chat: AssistantChat) -> dict:
         body = {"universe_id": universe_id, **chat.model_dump(exclude={"api_key"}),
                 "api_key": chat.api_key.get_secret_value()}
-        request_id = str(UUID(REQUEST_ID.get())) if REQUEST_ID.get() else str(uuid4())
+        request_id = str(UUID(current_request_id())) if current_request_id() else str(uuid4())
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream("POST", self.origin + "/api/v1/studio/assistant", json=body, headers={
