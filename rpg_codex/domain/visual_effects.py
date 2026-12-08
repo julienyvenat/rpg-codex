@@ -55,7 +55,8 @@ COLORS = {"fire": "#ff6a1a", "cold": "#8fd8ff", "lightning": "#a8b8ff", "thunder
           "poison": "#6bbf3a", "necrotic": "#5b2a86", "radiant": "#ffe9a3", "psychic": "#d36bff", "force": "#b48cff",
           "physical": "#d9d4c7", "slashing": "#d9d4c7", "piercing": "#d9d4c7", "bludgeoning": "#d9d4c7",
           "healing": "#7dffb0", "arcane": "#7aa2ff"}
-# Mots du nom ou du texte d'un élément inventé (FR et EN, sans accents), dans l'ordre de priorité.
+# Mots du nom ou du texte d'un élément inventé (FR et EN, sans accents), dans l'ordre de priorité. Un radical ambigu
+# s'arrête en fin de mot (« trait » ≠ « traître », « divin » ≠ « divination ») ; « lance » est omis car c'est aussi un verbe.
 THEME_WORDS = [("healing", ("soin", "soign", "gueri", "heal", "cure", "restaur")),
                ("fire", ("feu", "flamm", "enflamm", "braise", "brul", "incend", "fire", "flame", "burn", "ember")),
                ("cold", ("glace", "givre", "froid", "gel", "neige", "ice", "frost", "cold", "snow")),
@@ -64,12 +65,12 @@ THEME_WORDS = [("healing", ("soin", "soign", "gueri", "heal", "cure", "restaur")
                ("acid", ("acide", "acid")),
                ("poison", ("poison", "venin", "toxi", "venom")),
                ("necrotic", ("necro", "ombre", "sombre", "shadow", "death")),
-               ("radiant", ("radieu", "lumiere", "sacre", "divin", "radiant", "holy", "light")),
+               ("radiant", ("radieu", "lumiere", "sacre", r"divine?s?\b", "radiant", "holy", "light")),
                ("psychic", ("psych", "esprit", "mental", "mind"))]
 FAMILY_WORDS = [("ray", ("rayon", "faisceau", "ray", "beam")),
                 ("aura", ("aura",)),
                 ("zone_burst", ("explos", "nuage", "burst", "cloud")),
-                ("projectile", ("projet", "projectile", "lance", "trait", "fleche", "bolt", "arrow", "dard", "missile", "javelot"))]
+                ("projectile", ("projet", "projectile", r"traits?\b", "fleche", "bolt", "arrow", "dard", "missile", "javelot"))]
 
 
 def plain(text):

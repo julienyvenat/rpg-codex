@@ -65,12 +65,17 @@ def test_keywords_match_whole_words_only():
     dagger = effect({"kind": "item", "label": "Dague du sacrifice"}, "Une lame obscure au service du culte.")
     assert dagger["effect"] == "impact" and dagger["params"]["theme"] == "arcane"
     assert effect({"kind": "ability", "label": "Portrait gris"}, "Rien de spécial, une balance.")["effect"] == "impact"
+    # « lance » est aussi un verbe, « traître » n'est pas un trait, « divination » n'est pas divin.
+    oath = effect({"kind": "ability", "label": "Serment du traître"}, "Le mage lance une divination sur sa victime.")
+    assert oath["effect"] == "impact" and oath["params"]["theme"] == "arcane"
+    assert effect({"kind": "ability", "label": "Trait divin"})["effect"] == "projectile"
+    assert effect({"kind": "ability", "label": "Trait divin"})["params"]["theme"] == "radiant"
 
 
 def invent(access, owner, universe="coast", visibility="players"):
     access.create_entity(owner, EntityCreate(
         id="ability/ice-lance", universe_id="universe/" + universe, type="ability", name={"fr": "Lance de givre"},
-        visibility=visibility, field_visibility={"name": "players", "data": "players"},
+        visibility=visibility, field_visibility={"name": "players", "data": "players", "data.effect": "players"},
         data={"kind": "spell", "effect": {"fr": "Projette une lance de glace qui transperce la cible."}}))
 
 
