@@ -27,6 +27,8 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
+from rpg_codex.core.observability import bind
+
 from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
                      utc_now)
 from .repository import DomainError, current_version_in_session, snapshot
@@ -628,6 +630,7 @@ class PreparationMixin:
         """Écrit dans la version de la campagne quand elle en a une : ni la base ni une autre campagne ne le voient."""
         self._actor(actor, "write")
         value = ImprovisedElementCreate.model_validate(value.model_dump())
+        bind(session_id=value.session_ref)  # partie d'origine, dans le contexte de l'action (journaux)
         if value.owner_id == self._public_universe(universe_id):
             value = value.model_copy(update={"owner_id": universe_id})  # stock de l'univers de la version
         bounded({"text": value.text.model_dump() if value.text else None, "data": value.data, "media": value.media})
@@ -652,6 +655,7 @@ class PreparationMixin:
         """Marque une entité inventée en partie (PNJ, lieu, scène…) « improvisé en partie », avec sa session d'origine."""
         self._actor(actor, "write")
         mark = ImprovisationMark.model_validate(mark.model_dump())
+        bind(session_id=mark.session_ref)
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")

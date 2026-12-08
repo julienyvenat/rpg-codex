@@ -5,7 +5,14 @@ Python 3.12. La roue vendue `vendor/rpg_kit-0.1.1-py3-none-any.whl` est contrôl
 par `sha256sum -c` puis installée par son chemin exact (`--no-index --no-deps
 --force-reinstall`), jamais résolue par son nom. Le processus utilise `codex` UID/GID 10001, un système de fichiers en
 lecture seule dans Compose et un volume persistant `/var/lib/rpg-codex` privé.
-Le healthcheck `/healthz` ne vérifie ni PostgreSQL ni les services distants.
+Le healthcheck `/healthz` répond toujours 200 et n'appelle aucun service distant.
+Son corps (page santé, lot 1) donne `version` (argument de construction
+`RPG_VERSION`, `null` sinon), `started_at` et `dependencies.database` (`SELECT 1`
+gardé 10 s, absent sans `CODEX_DATABASE_URL`) ; une base en panne rend `degraded`.
+Avec `X-Sante-Token` égal à `RPG_SANTE_TOKEN` (vide = jamais), il ajoute
+`metrics` (`{}` pour le codex) et `GET /healthz/journaux?after=&limit=` rend les
+5 000 dernières lignes de log, déjà filtrées et numérotées (`seq`), sans les
+accès à `/healthz` ; sans le jeton, cette route répond 404.
 Aucune migration ni indexation n'est lancée par l'entrypoint.
 
 ## Démarrage local isolé

@@ -22,6 +22,8 @@ class Settings:
     hub_secret_file: Path | None = field(default=None, repr=False)
     # rpg-media, pour écouter et remplacer les médias préparés dans le Studio (lot 3) ; exige hub_secret_file.
     media_origin: str | None = None
+    # rpg-gm-agents, pour l'IA intégrée au Studio avec la clé du membre (CDC « Créer un univers par chat », lot 7).
+    gm_agents_origin: str | None = None
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -44,6 +46,10 @@ class Settings:
         if self.media_origin is not None:
             from rpg_codex.core.media import MediaMaps
             MediaMaps(self.media_origin, lambda: "", development=self.development)
+
+        if self.gm_agents_origin is not None:
+            from rpg_codex.core.assistant import StudioAssistant
+            StudioAssistant(self.gm_agents_origin, development=self.development)
 
         if self.embedding_provider not in ("disabled", "deterministic", "http"):
             raise ValueError("Invalid embedding provider")
@@ -74,4 +80,5 @@ class Settings:
                    os.environ.get('CODEX_EMBEDDING_API_KEY') or None,
                    Path(os.environ['CODEX_HUB_MEMBERSHIP_TOKEN_FILE']) if os.environ.get('CODEX_HUB_MEMBERSHIP_TOKEN_FILE') else None,
                    Path(os.environ['CODEX_HUB_SECRET_FILE']) if os.environ.get('CODEX_HUB_SECRET_FILE') else None,
-                   media_origin=os.environ.get('CODEX_MEDIA_ORIGIN') or None)
+                   media_origin=os.environ.get('CODEX_MEDIA_ORIGIN') or None,
+                   gm_agents_origin=os.environ.get('CODEX_GM_AGENTS_ORIGIN') or None)

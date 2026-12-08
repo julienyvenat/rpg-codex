@@ -8,6 +8,7 @@ from rpg_kit.identity import require_scope
 from rpg_kit.jwks import JwksCache
 
 from rpg_codex.config import Settings
+from rpg_codex.core.observability import bind
 
 
 class IdentityVerifier:
@@ -32,7 +33,9 @@ class IdentityVerifier:
         return _from_verified_claims(self.verify(token))
 
     def verify(self, token: str) -> dict:
-        return self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-codex")
+        claims = self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-codex")
+        bind(user_id=claims.get("sub"))
+        return claims
 
 
 def authenticated_principal(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))) -> dict:
@@ -69,3 +72,14 @@ def verified_actor(request: Request, credentials: HTTPAuthorizationCredentials |
         return request.app.state.identity.actor(token)
     except Exception:
         raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"}) from None
+
+
+def member_token(request: Request) -> str:
+    """Jeton utilisateur du codex de l'appelant (en-tête Bearer, ou session Studio), déjà vérifié par `verified_actor` :
+    relayé tel quel à rpg-gm-agents pour l'IA intégrée au Studio (lot 7), jamais journalisé."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if 'authorization' not in request.headers and hasattr(request.app.state, "sso"):
+        return request.app.state.sso._session_token(request.cookies.get(request.app.state.sso.settings.cookie))
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
+    return token

@@ -167,6 +167,15 @@ class SensitiveTheme(StrictModel):
     treatment: Literal["normal", "veil", "removed"] = "normal"
 
 
+class Milestone(StrictModel):
+    """Jalon prévu du scénario (CDC XP et montée de niveau, XP-3) : fin de chapitre ou objectif atteint.
+
+    Référencé ailleurs comme ``codex:scenario/<slug>#<id>`` ; validé par le MJ ou le MJ IA dans rpg-characters."""
+    id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+    title: Localized
+    kind: Literal["chapter_end", "objective"] = "objective"
+
+
 class ScenarioData(StrictModel):
     summary: Localized | None = None
     objectives: list[Localized] = Field(default_factory=list)
@@ -179,6 +188,8 @@ class ScenarioData(StrictModel):
     # Proposition de la préparation en amont (union des scènes préparées), à relire : ne sert que tant que le créateur
     # n'a rien déclaré. Le créateur la corrige en déclarant `sensitive_themes`.
     proposed_sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+    # Absent (None) tant que le scénario n'en prévoit pas : les scénarios existants gardent leurs données à l'identique.
+    milestones: list[Milestone] | None = Field(default=None, max_length=50)
 
     @model_validator(mode="after")
     def unique_themes(self):
@@ -186,6 +197,12 @@ class ScenarioData(StrictModel):
             raise ValueError("Duplicate sensitive theme")
         if self.proposed_sensitive_themes and len(set(self.proposed_sensitive_themes)) != len(self.proposed_sensitive_themes):
             raise ValueError("Duplicate proposed sensitive theme")
+        return self
+
+    @model_validator(mode="after")
+    def unique_milestones(self):
+        if self.milestones and len({milestone.id for milestone in self.milestones}) != len(self.milestones):
+            raise ValueError("Duplicate milestone id")
         return self
 
 

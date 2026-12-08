@@ -372,3 +372,22 @@ def test_ai_map_change_after_a_hand_placement_waits_for_the_creator(http):
     client.patch('/api/v1/universes/coast/maps/coast', json={'expected_revision': 3, 'name': {'en': 'Mine'}})
     held = ok(call(client, 'delete_map', {'universe_id': U, 'map_id': 'map/coast', 'expected_revision': 4}))
     assert held['pending_change']['status'] == 'pending' and access.get_map(owner, U, 'map/coast')['revision'] == 4
+
+
+def test_dashboard_reports_missing_maps_and_unmapped_locations(http):
+    """UC-14 (« Trouville n'a ni PNJ, ni guilde, ni carte ») : sans carte, un manque pour l'univers ; avec une carte,
+    un manque par lieu placé sur aucune carte. Le même dans le chat (MCP) et dans le Studio (REST)."""
+    client, token, access, membership, owner = http
+    locations(access, owner)
+    codes = lambda board, entity_id: [g['code'] for g in board['gaps'] if g['entity_id'] == entity_id]
+    board = client.get('/api/v1/universes/coast/dashboard').json()
+    assert 'universe.no_map' in codes(board, U) and codes(board, 'location/trouville').count('location.no_map') == 0
+    assert board['rules']['gaps']['codes']['location.no_map']['fr'] == '<élément> n’est placé sur aucune carte.'
+    ok(call(client, 'import_map', {'universe_id': U, 'map': {
+        'id': 'map/coast', 'name': {'en': 'Coast', 'fr': 'Côte'}, 'image_base64': b64(png()),
+        'places': [{'location_id': 'location/trouville', 'x': 0.5, 'y': 0.5}]}}))
+    board = client.get('/api/v1/universes/coast/dashboard').json()
+    assert 'universe.no_map' not in codes(board, U)
+    assert 'location.no_map' not in codes(board, 'location/trouville')
+    assert 'location.no_map' in codes(board, 'location/lighthouse')
+    assert ok(call(client, 'get_universe_dashboard', {'universe_id': U}))['fingerprint'] == board['fingerprint']

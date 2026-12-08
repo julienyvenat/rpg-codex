@@ -20,7 +20,7 @@ from rpg_codex.api.routes import entity_input
 from rpg_codex.api.schemas import CampaignRef, EntityInput, Lang, Page, ResourceView, RevelationView, SearchPage
 from rpg_codex.config import Settings
 from rpg_codex.core.auth import IdentityVerifier
-from rpg_codex.core.observability import LOGGER, REQUEST_ID
+from rpg_codex.core.observability import CONTEXT, LOGGER, begin, current_request_id
 from rpg_codex.core.runtime import DomainRuntime
 from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
@@ -208,7 +208,7 @@ def tool_error(code, details=()):
     code = code if code in STATUS else 'internal_error'
     details = list(details) if code in DETAILED else []
     return structured({'error': {'code': code, 'message': MESSAGES[code], 'details': details},
-                       'request_id': REQUEST_ID.get() or str(uuid4())}, error=True)
+                       'request_id': current_request_id() or str(uuid4())}, error=True)
 
 
 class SafeMCPServer(MCPServer):
@@ -223,8 +223,9 @@ class SafeMCPServer(MCPServer):
         try:
             request_id = str(UUID(headers.get('x-request-id', '')))
         except (ValueError, TypeError):
-            request_id = REQUEST_ID.get() or str(uuid4())
-        token = REQUEST_ID.set(request_id)
+            request_id = current_request_id() or str(uuid4())
+        # stdio (or a task outside the HTTP request): each tool invocation opens its own action context.
+        token = None if current_request_id() == request_id else begin(request_id)
         status = 'ok'
         try:
             tools = {tool.name: tool for tool in await self.list_tools()}
@@ -258,7 +259,8 @@ class SafeMCPServer(MCPServer):
             LOGGER.info('MCP invocation completed', extra={'event': 'mcp_tool', 'request_id': request_id,
                         'tool': name if self._tool_manager.get_tool(name) is not None else 'unknown',
                         'status': status})
-            REQUEST_ID.reset(token)
+            if token is not None:
+                CONTEXT.reset(token)
 
     def argument_details(self, name, validator, arguments):
         if not isinstance(arguments, dict):

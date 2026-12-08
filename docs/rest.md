@@ -64,6 +64,12 @@ Les erreurs connues, validation et routes absentes emploient la même enveloppe
 valeurs rejetées, texte upstream ou traces. Cache-Control: no-store est systématique ;
 WWW-Authenticate et Retry-After des erreurs sont conservés.
 
+Chaque réponse 5xx laisse dans les journaux un événement `service_error` (WARNING)
+avec le `request_id`, `status`, `code`, `origin` (module:fonction du codex qui a
+levé l'erreur, ex. `rpg_codex.api.routes:prepared_media` quand CODEX_MEDIA_ORIGIN
+manque) et `cause` (type de l'exception d'origine, ex. `ConnectError`). Jamais
+son message ni une valeur reçue.
+
 ## Capacités d'univers (`ability`)
 
 `GET /api/v1/universes/{slug}/entities/ability/{slug}?campaign_ref=campaign/a`
@@ -104,6 +110,7 @@ Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que 
 | `POST /universes/{slug}/pending-changes/{slug}/decision` | `{decision: accept\|reject}` ; jeton utilisateur éditeur ; 409 si déjà décidée ou obsolète. |
 | `GET /universes/{slug}/conversations` | Écritures de l'IA par conversation. |
 | `POST /universes/{slug}/conversations/undo` | `{conversation_id, count}` : annule les derniers appels ; 409 `changed_since` si un élément a changé depuis. |
+| `POST /universes/{slug}/assistant` | IA intégrée au Studio (lot 7) : `{conversation_id, lang, provider, model, api_key, messages}` relayé à rpg-gm-agents avec le jeton du membre ; créateur et co-créateurs ; 422 `member_key_rejected`, 503 `assistant_unavailable`. |
 
 Règles et contrats : [univers par chat](universe-chat.md).
 
@@ -130,3 +137,9 @@ Règles et contrats : [cartes et texte seul](universe-maps.md).
 (`monster/<slug>`), proposés par l'architecte, confirmés par le seul créateur humain, relancés avec une description plus
 précise ; répliques fétiches ; relais des fichiers. Les joueurs ne reçoivent que `has_portrait`. Les tâches `npc_lines`
 et `creature_cry` rejoignent la liste de tâches. Règles et routes : [identité des PNJ](npc-identity.md).
+
+## Démo de recette (CDC Parcours jusqu'à la première séance, lot 0)
+
+`GET /demo` : paquet de la démo de recette « Le Phare des Brumes » (univers, fiches, passages par fonctionnalité,
+profils des personnages prêts), identique pour tout utilisateur connecté, sans paramètre. Contenu et règles de mise à
+jour : [démo de recette](demo.md).

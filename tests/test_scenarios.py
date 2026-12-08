@@ -247,3 +247,17 @@ def test_scenario_declares_sensitive_themes_from_the_shared_list(setup, actors):
                 [{"theme": "gore", "treatment": "hidden"}]):
         with pytest.raises(ValidationError):
             story_entity("scenario", "other", {"sensitive_themes": bad})
+
+
+def test_scenario_milestones_are_planned_with_unique_ids(setup, actors):
+    """XP et montée de niveau, XP-3 : jalons prévus dans le scénario (fin de chapitre, objectif)."""
+    access, _, owner = setup
+    milestones = [{"id": "fin-chapitre-1", "title": {"fr": "Le Phare des Brumes"}, "kind": "chapter_end"},
+                  {"id": "lanterne", "title": {"en": "Find the lantern"}}]
+    access.create_entity(owner, story_entity("scenario", "light", {"milestones": milestones}))
+    data = access.get_entity(owner, "universe/coast", "scenario/light")["data"]
+    assert [(m["id"], m["kind"]) for m in data["milestones"]] == [("fin-chapitre-1", "chapter_end"), ("lanterne", "objective")]
+    for wrong in (milestones + milestones[:1], [{"id": "Bad Id", "title": {"en": "x"}}],
+                  [{"id": "x", "title": {"en": "x"}, "kind": "roleplay"}]):
+        with pytest.raises(ValidationError):
+            story_entity("scenario", "wrong", {"milestones": wrong})

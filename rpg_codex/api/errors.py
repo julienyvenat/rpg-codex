@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
+from rpg_codex.core.observability import LOGGER
 from rpg_codex.domain.repository import DomainError
 
 CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found',
@@ -10,13 +11,16 @@ CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_fo
          500: 'internal_error', 503: 'service_unavailable'}
 STATUS = {value: key for key, value in CODES.items() if key != 405}
 STATUS.update(external_source_invalid=422, external_source_too_large=413, external_source_unavailable=503, external_mapping_invalid=422, external_pdf_invalid=422,
-              map_image_invalid=422, map_too_large=413, map_generation_pending=503)
+              map_image_invalid=422, map_too_large=413, map_generation_pending=503,
+              assistant_unavailable=503, member_key_rejected=422, member_rate_limited=429, assistant_busy=429)
 MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication required',
             'forbidden': 'Access denied', 'not_found': 'Resource not found', 'conflict': 'Revision or resource conflict',
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
             'external_source_invalid': 'Unsupported or invalid external source', 'external_source_too_large': 'External source exceeds import limits', 'external_source_unavailable': 'External source unavailable', 'external_mapping_invalid': 'JSON mapping does not match the source', 'external_pdf_invalid': 'PDF text extraction failed',
             'map_image_invalid': 'Map image or Foundry scene is invalid', 'map_too_large': 'Map image exceeds import limits',
             'map_generation_pending': 'Map generation still running; retry the same request',
+            'assistant_unavailable': 'Studio assistant unavailable', 'member_key_rejected': 'Your AI provider refused the key or the model',
+            'member_rate_limited': 'Your AI provider is rate limiting this key (quota or credit)', 'assistant_busy': 'A previous message is still being processed',
             'internal_error': 'Request failed', 'service_unavailable': 'Service unavailable'}
 
 
@@ -30,10 +34,32 @@ def response(request, code, *, status=None, headers=None):
                          'request_id': request.state.request_id}, status_code=status or STATUS[code], headers=safe_headers)
 
 
+def log_failure(request, status, code, exception):
+    """Une réponse 5xx laisse sa cause dans les journaux : l'endroit du code qui l'a levée (module:fonction) et le type de
+    l'exception d'origine, jamais leurs messages ni les valeurs reçues."""
+    if status < 500:
+        return
+    while isinstance(exception, DomainError) and isinstance(exception.__cause__ or exception.__context__, DomainError):
+        exception = exception.__cause__ or exception.__context__  # DomainError ré-emballée : la plus profonde dit où
+    origin, trace = None, exception.__traceback__
+    while trace is not None:
+        module = trace.tb_frame.f_globals.get('__name__', '')
+        if module.startswith('rpg_codex.'):
+            origin = f'{module}:{trace.tb_frame.f_code.co_name}'
+        trace = trace.tb_next
+    # DomainError habille l'échec d'origine (`raise … from None` garde __context__) ; sinon l'exception est la cause.
+    cause = (exception.__cause__ or exception.__context__) if isinstance(exception, DomainError) else exception
+    LOGGER.warning('Service error', extra={'event': 'service_error', 'request_id': request.state.request_id,
+                                           'status': status, 'code': code, 'origin': origin,
+                                           'cause': type(cause).__name__ if cause is not None else None})
+
+
 def register_errors(app):
     @app.exception_handler(DomainError)
     async def domain(request, exception):
-        return response(request, exception.code)
+        result = response(request, exception.code)
+        log_failure(request, result.status_code, exception.code, exception)
+        return result
 
     @app.exception_handler(RequestValidationError)
     async def validation(request, exception):
@@ -46,4 +72,5 @@ def register_errors(app):
 
     @app.exception_handler(SQLAlchemyError)
     async def database(request, exception):
+        log_failure(request, 503, 'service_unavailable', exception)
         return response(request, 'service_unavailable')
