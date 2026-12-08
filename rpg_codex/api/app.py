@@ -59,6 +59,11 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
             sso_settings.hub_origin, settings.hub_secret_file, audience='rpg-media', scopes=['media:read', 'media:prepare']),
             development=settings.development)
 
+    # Studio : IA intégrée avec la clé du membre, relayée à rpg-gm-agents au nom du membre (lot 7).
+    from rpg_codex.core.assistant import StudioAssistant
+    app.state.studio_assistant = (StudioAssistant(settings.gm_agents_origin, development=settings.development)
+                                  if settings.gm_agents_origin else None)
+
     @app.middleware('http')
     async def correlated(request, call_next):
         try:

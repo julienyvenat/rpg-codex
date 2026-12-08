@@ -100,5 +100,8 @@ n'est jamais écrasée par l'IA. Détails et routes : [préparation](preparation
 - **À confirmer** : chaque modification de l'IA sur un élément corrigé à la main, avec l'avant et l'après. Choisir
   « Garder ma version » ou « Confirmer la nouvelle version ». En dessous, « Annuler le dernier appel » ou « Tout annuler »
   défait les écritures d'une conversation de l'IA.
+- **Assistant IA** : discuter avec sa propre IA (clé OpenRouter ou OpenAI du membre, jamais celle de la plateforme),
+  qui suit le guide de création et écrit directement dans l'univers. Créateur et co-créateurs seulement. « Annuler les
+  écritures de cette conversation » les défait toutes.
 
 Voir [univers par chat](universe-chat.md).

@@ -72,3 +72,14 @@ def verified_actor(request: Request, credentials: HTTPAuthorizationCredentials |
         return request.app.state.identity.actor(token)
     except Exception:
         raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"}) from None
+
+
+def member_token(request: Request) -> str:
+    """Jeton utilisateur du codex de l'appelant (en-tête Bearer, ou session Studio), déjà vérifié par `verified_actor` :
+    relayé tel quel à rpg-gm-agents pour l'IA intégrée au Studio (lot 7), jamais journalisé."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if 'authorization' not in request.headers and hasattr(request.app.state, "sso"):
+        return request.app.state.sso._session_token(request.cookies.get(request.app.state.sso.settings.cookie))
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
+    return token
