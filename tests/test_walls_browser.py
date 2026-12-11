@@ -157,6 +157,11 @@ def test_detected_walls_are_highlighted_corrected_then_saved(studio):
     assert [(w['kind'], w['door']) for w in view['walls']] == [('wall', None), ('wall', None), ('door', 'locked')]
     assert view['walls'][1]['c'] == [0.1, 0.1, 0.9, 0.1] and 'proposed' not in json.dumps(view)
     assert page.locator('.map-walls line.proposed').count() == 0
+    # Nouvelle détection : ce qui est déjà dessiné n'est pas reproposé (seul le mur supprimé revient).
+    detect.click()
+    page.get_by_text('1 mur(s) et 0 porte(s) proposés en surbrillance', exact=False).wait_for()
+    assert page.locator('.map-walls line.proposed').count() == 1
+    page.get_by_role('button', name='Écarter la proposition', exact=True).click()
     # PC occupé : message en français, les murs enregistrés restent.
     access.media = FakeMedia(error='wall_detection_busy')
     detect.click()

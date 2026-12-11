@@ -116,6 +116,7 @@ def test_media_client_sends_the_map_and_reads_the_reasons():
         return MediaMaps('https://media.example', lambda: 't', transport=httpx.MockTransport(lambda request: httpx.Response(
             status, json={'error': {'code': 'service_unavailable', 'message': 'x', 'details': [{'code': reason}]}})))
     for reason, code in (('provider_unavailable', 'wall_detection_unavailable'), ('provider_busy', 'wall_detection_busy'),
+                         ('provider_outdated', 'wall_detection_unavailable'), ('provider_failed', 'service_unavailable'),
                          ('hub_unavailable', 'service_unavailable')):
         with failure(code):
             refused(reason).detect_walls('user/owner', U, png())

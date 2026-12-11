@@ -223,4 +223,5 @@ class MediaMaps:
         with httpx.Client(timeout=self.detect_timeout, trust_env=False, follow_redirects=False,
                           transport=self.transport) as client:
             return self._call(client, "/api/v1/universe-maps/walls", body, unavailable={
-                "provider_unavailable": "wall_detection_unavailable", "provider_busy": "wall_detection_busy"})
+                "provider_unavailable": "wall_detection_unavailable", "provider_outdated": "wall_detection_unavailable",
+                "provider_busy": "wall_detection_busy"})

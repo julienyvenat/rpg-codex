@@ -100,11 +100,12 @@ nul, à la demande seulement ; méthode et limites dans `rpg-media/docs/local-gp
 **Rien n'est enregistré** : ni la carte, ni sa révision ne changent. Le Studio ajoute la proposition au dessin en
 surbrillance (rose, mention « proposé »), le créateur la corrige avec les outils de dessin ou l'écarte (« Écarter la
 proposition »), puis valide avec « Enregistrer les murs » (`PUT …/walls`, ci-dessus). Une nouvelle détection remplace
-la proposition non enregistrée ; les murs déjà dessinés restent.
+la proposition non enregistrée ; les murs déjà dessinés restent, et une proposition posée sur l'un d'eux (extrémités à 1 %
+près) est écartée. Le bouton est inactif pendant la détection ; au-delà de 5 000 murs, le reste n'est pas affiché.
 
 Droits : ceux de l'écriture des murs (créateur, co-créateur), jeton utilisateur seulement (un service ou un MJ sans
-droit d'édition reçoit `forbidden`, un joueur aussi). Repli : PC de calcul absent ou éteint
-`wall_detection_unavailable` (503), occupé par une voix ou une image `wall_detection_busy` (503), rpg-media non
+droit d'édition reçoit `forbidden`, un joueur aussi). Repli : PC de calcul absent, éteint ou à mettre à jour
+`wall_detection_unavailable` (503), occupé par une voix, une image ou une autre détection `wall_detection_busy` (503), rpg-media non
 configuré ou réponse invalide `service_unavailable` ; le dessin en cours est conservé. Délai d'attente du codex :
 180 s. Pas d'outil MCP en v1 (le CDC demande le bouton du Studio).
 
