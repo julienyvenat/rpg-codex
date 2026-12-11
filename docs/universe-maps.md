@@ -45,7 +45,9 @@ carte du monde et lieux d'avant, ou recrée la carte supprimée avec son image (
 Archives : les cartes ne sont pas encore exportées dans l'archive d'un univers (v1) ; exporter puis importer un univers
 ne les reprend pas.
 
-Studio : vue « Cartes » (import PNG ou Foundry, génération, lieux déplaçables à la souris ou au clavier).
+Studio : vue « Cartes » (import PNG, Foundry ou Universal VTT, génération, lieux déplaçables à la souris ou au clavier).
+
+Murs, portes, fenêtres et lumières de chaque carte (import, dessin, droits) : voir [murs](walls.md).
 
 ## Univers en texte seul (lot 8)
 

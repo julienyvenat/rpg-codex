@@ -12,7 +12,7 @@ from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
-from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
@@ -841,6 +841,13 @@ async def import_foundry(slug: Slug, request: Request, who: Actor, service: Acce
     return await run_in_threadpool(service.import_foundry_scene, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
 
 
+@router.post('/universes/{slug}/maps/uvtt', status_code=201)
+async def import_uvtt(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    """Fichier Universal VTT (Dungeondraft, Dungeon Alchemist) : image, murs, portes et lumières (CDC Murs, lot 0)."""
+    value = await bounded(request, UvttImport)
+    return await run_in_threadpool(service.import_uvtt, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
 @router.post('/universes/{slug}/maps/generate', status_code=201)
 def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
     return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
@@ -868,6 +875,15 @@ def update_map(slug: Slug, map_slug: Slug, value: MapPatch, who: Actor, service:
 def set_map_places(slug: Slug, map_slug: Slug, value: PlacesUpdate, who: Actor, service: Access, campaign_ref: Campaign = None,
                    lang: Lang = 'en') -> dict:
     return service.set_map_places(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/maps/{map_slug}/walls')
+async def set_map_walls(slug: Slug, map_slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None,
+                        lang: Lang = 'en') -> dict:
+    """Murs, portes, fenêtres et lumières de la carte, remplacés d'un bloc (outil de dessin du Studio, CDC Murs, lot 1)."""
+    value = await bounded(request, WallsUpdate)
+    return await run_in_threadpool(service.set_map_walls, who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref,
+                                   lang=lang)
 
 
 @router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)

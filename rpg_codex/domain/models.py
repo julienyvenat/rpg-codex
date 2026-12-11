@@ -175,7 +175,7 @@ class UniverseMap(Versioned, table=True):
     __tablename__ = "codex_map"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("source IN ('generated','png','foundry')", name="codex_map_source"),
+        CheckConstraint("source IN ('generated','png','foundry','uvtt')", name="codex_map_source"),
         CheckConstraint("visibility IN ('gm','players')", name="codex_map_visibility"),
         CheckConstraint("mime IN ('image/png','image/jpeg','image/webp')", name="codex_map_mime"),
         CheckConstraint("width > 0 AND height > 0", name="codex_map_size"),
@@ -194,6 +194,10 @@ class UniverseMap(Versioned, table=True):
     image: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     # Origine : {"asset_ref", "prompt", "provider"} (générée), {"filename"} (PNG), {"scene", "grid", "notes"} (Foundry).
     origin: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    # Murs, portes, fenêtres et lumières (CDC « Murs, portes, vision et éclairage », lot 0) : listes validées par
+    # ``maps.Wall`` et ``maps.Light``, coordonnées en fractions de l'image ; secrets et difficultés réservés au MJ.
+    walls: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    lights: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
 class MapPlace(SQLModel, table=True):

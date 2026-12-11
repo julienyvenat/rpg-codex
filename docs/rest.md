@@ -128,8 +128,10 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `PATCH /universes/{slug}/maps/{map_slug}` | `{expected_revision, name?, visibility?, world?}`. |
 | `PUT /universes/{slug}/maps/{map_slug}/places` | `{expected_revision, places, remove}` : place, déplace ou retire des lieux. |
 | `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
+| `POST /universes/{slug}/maps/uvtt` | Fichier Universal VTT (`uvtt`, image incluse ou `image_base64`) avec murs, portes et lumières. 201. |
+| `PUT /universes/{slug}/maps/{map_slug}/walls` | `{expected_revision, walls?, lights?}` : remplace les murs et/ou les lumières (outil de dessin du Studio). |
 
-Règles et contrats : [cartes et texte seul](universe-maps.md).
+Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md).
 
 ## Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4)
 

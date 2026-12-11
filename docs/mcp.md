@@ -106,6 +106,7 @@ et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un out
 `list_rule_editions`, `attach_rules_system`, `list_maps`, `get_map`, `generate_map`, `import_map`,
 `import_foundry_scene`, `place_locations`, `update_map`, `delete_map` : mêmes droits et validations que REST,
 provenance « ai » avec `conversation_id`. Règles : [cartes et texte seul](universe-maps.md).
+`import_universal_vtt` et `set_map_walls` (murs, portes, fenêtres et lumières d'une carte) : voir [murs](walls.md).
 
 ### Vue joueur (`view`)
 
