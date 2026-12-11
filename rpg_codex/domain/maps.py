@@ -791,6 +791,26 @@ class MapsMixin:
                                    width=width, height=height, origin=origin, places=value.places)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
+    def detect_map_walls(self, actor, universe_id, map_id, *, campaign_ref=None):
+        """Murs et portes proposés par l'IA sur l'image de la carte (CDC Murs, lot 2, MV-2). Rien n'est enregistré : le
+        Studio montre la proposition, le créateur la corrige puis l'enregistre avec ``set_map_walls``."""
+        self._actor(actor, "write")
+        if actor.token_use != "user":
+            raise DomainError("forbidden")  # rpg-media vérifie le membre pour qui le codex demande la détection
+        with self.repository.transaction() as session:
+            self._map_writer(session, actor, universe_id, campaign_ref)
+            image = self._map(session, universe_id, map_id).image
+        proposal = self.media.detect_walls(actor.sub, universe_id, image)  # jamais sous verrou : peut durer
+        try:
+            walls = [Wall.model_validate(wall) for wall in proposal["walls"]][:MAX_WALLS]
+            check_elements(walls, None)
+            walls = [wall.model_dump(mode="json") for wall in walls]
+            detected = {key: int(proposal["detected"][key]) for key in ("walls", "doors")}
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        return {"map_id": map_id, "walls": walls, "detected": detected,
+                "provider": proposal.get("provider"), "model": proposal.get("model")}
+
     # Modifier ou supprimer une carte corrigée à la main : comme pour les éléments, l'écriture de l'IA attend le créateur
     # (avant / après, lot 5, UC-8) ; chaque écriture de l'IA d'une conversation est journalisée pour l'annulation (UC-10).
     def update_map(self, actor, universe_id, map_id, patch: MapPatch, *, campaign_ref=None, lang="en"):
