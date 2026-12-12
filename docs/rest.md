@@ -152,3 +152,12 @@ jour : [démo de recette](demo.md).
 `POST /universes/{slug}/visual-effects/resolve` : effet associé à chaque élément d'une action de combat (sort, action de
 monstre, état, arme, objet ou capacité inventés), généré d'après l'école de magie, le type de dégâts et la forme de zone.
 Lecture seule. Voir [effets visuels](visual-effects.md).
+
+Studio (lot 4), vue MJ ; écriture par le créateur, un co-créateur ou un MJ délégué `can_edit` :
+
+- `GET /universes/{slug}/visual-effects` : objets et capacités inventés et éléments modifiés, avec leur effet et leur
+  origine, et le style « effets » de l'univers ;
+- `PUT /universes/{slug}/visual-effects/associations` : modifier l'effet d'un élément (`expected_revision` dès la deuxième
+  modification) ;
+- `DELETE /universes/{slug}/visual-effects/associations?element=<clé>` : revenir à l'effet généré ;
+- `PUT /universes/{slug}/visual-effects/style` : description, rendu et couleurs par thème.

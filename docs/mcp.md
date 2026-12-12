@@ -37,6 +37,10 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | get_preparation_queue, get_preparation_material, store_prepared_elements, list_prepared_elements, get_preparation_progress, add_improvised_element, mark_improvised, record_usage, get_scenario_usage | préparation du scénario en amont, voir [préparation](preparation.md) ; les trois premiers exigent le scope service codex:prepare |
 | get_npc_identity, list_npc_identities, propose_npc_identity, update_npc_identity, set_npc_lines | identité des PNJ et des types de créatures (portrait, voix, cri, répliques fétiches) ; aucune confirmation par MCP, voir [identité des PNJ](npc-identity.md) |
 | resolve_visual_effects | effet visuel associé à chaque élément d'une action de combat (lecture seule), voir [effets visuels](visual-effects.md) |
+| list_visual_effects | Studio des effets : objets et capacités inventés et éléments modifiés, avec leur effet, et style de l'univers (vue MJ) |
+| set_visual_effect | modifier l'effet d'un élément pour tout l'univers (origine `modified`, `expected_revision`) |
+| reset_visual_effect | revenir à l'effet généré d'un élément |
+| set_visual_effects_style | style « effets » de la direction artistique de l'univers : description, rendu, couleurs par thème |
 
 ### Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
 

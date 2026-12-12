@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -31,6 +31,7 @@ MIGRATION_TABLES = {
     13: ("codex_map", "codex_map_place"),
     14: ("codex_npc_identity",),
     15: (),
+    16: ("codex_visual_effect", "codex_art_direction"),  # effets visuels de combat, lot 4 (EV-9, EV-10)
 }
 
 

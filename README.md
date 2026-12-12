@@ -133,7 +133,8 @@ confirmés ou relancés par le créateur dans le Studio ; répliques fétiches ;
 la présence d'un portrait confirmé. Voir [docs/npc-identity.md](docs/npc-identity.md).
 
 Effets visuels de combat : chaque élément d'une action de combat (sort, arme, état, objet ou capacité inventés) reçoit un
-effet visuel généré d'après l'école de magie, le type de dégâts et la forme de zone. Voir
+effet visuel généré d'après l'école de magie, le type de dégâts et la forme de zone. Le créateur ou le MJ le modifie
+dans le Studio (écran « Effets visuels »), et le style « effets » de l'univers ajuste couleurs et rendu. Voir
 [docs/visual-effects.md](docs/visual-effects.md).
 
 ## Validation
