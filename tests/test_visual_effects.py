@@ -274,3 +274,22 @@ def test_migration_16_adds_the_effects_tables(engine):  # noqa: F811
     assert not {"codex_visual_effect", "codex_art_direction"} & set(inspect(engine).get_table_names())
     assert migrate(engine) == 16 and current_version(engine) == 16 and migrate(engine) == 16
     assert {"codex_visual_effect", "codex_art_direction"} <= set(inspect(engine).get_table_names())
+
+
+def test_review_keys_probes_and_concurrent_reset(setup, actors):  # noqa: F811
+    """Une clé que les événements n'envoient jamais est refusée ; un joueur ne sonde pas les libellés modifiés ; revenir
+    à l'effet généré respecte une modification faite entre-temps."""
+    access, membership, owner = setup
+    for wrong in ({"kind": "spell", "ref": "rules:spell/fireball"}, {"kind": "condition", "ref": "spell/fireball"},
+                  {"kind": "item", "ref": "item/ember"}, {"kind": "action"}):
+        with pytest.raises(Exception, match="must match|label"):
+            change(wrong)
+    blade = {"kind": "action", "label": "Lame du Néant", "delivery": "melee"}
+    access.set_visual_effect(owner, "universe/coast", change(blade))
+    assert resolve(access, owner, [blade])[0]["origin"] == "modified"
+    [probed] = resolve(access, player(actors), [blade], campaign_ref="campaign/a")
+    assert (probed["effect"], probed["origin"]) == ("impact", "generated")
+    access.set_visual_effect(owner, "universe/coast", change(blade, "ray", revision=1))
+    with pytest.raises(DomainError, match="^conflict$"):
+        access.reset_visual_effect(owner, "universe/coast", "label:Lame du Néant", expected_revision=1)
+    access.reset_visual_effect(owner, "universe/coast", "label:Lame du Néant", expected_revision=2)

@@ -742,8 +742,10 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                                                                      campaign_ref=campaign_ref))
 
     @server.tool(description='Studio des effets visuels de combat (lot 4) : objets et capacités inventés de l’univers et éléments dont l’effet a été modifié, avec leur effet (famille, thème, couleur, taille, rendu) et leur origine generated/modified, puis le style « effets » de la direction artistique de l’univers. Vue MJ ; aucune écriture.', annotations=READ)
-    async def list_visual_effects(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
-        return await invoke(ctx, lambda service, who: service.list_visual_effects(who, universe_id, campaign_ref=campaign_ref))
+    async def list_visual_effects(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                  lang: Literal['en', 'fr'] = 'en') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_visual_effects(who, universe_id, campaign_ref=campaign_ref,
+                                                                                  lang=lang))
 
     @server.tool(description='Modifier l’effet visuel d’un élément (sort, arme, état, capacité, y compris inventés : `codex:item/…`, `codex:ability/…`) pour tout l’univers : origine modified. color vide : couleur du thème dans le style de l’univers. expected_revision : absent pour une première modification, sinon la révision lue. Écriture codex:write.', annotations=UPDATE)
     async def set_visual_effect(universe_id: LocalId, element: EffectElement, effect: Family, theme: Theme,
@@ -756,8 +758,10 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
 
     @server.tool(description='Revenir à l’effet visuel généré pour un élément (clé `element` renvoyée par list_visual_effects). Écriture codex:write.', annotations=DELETE)
     async def reset_visual_effect(universe_id: LocalId, element: Annotated[str, Field(min_length=1, max_length=320)], ctx: Context,
+                                  expected_revision: Annotated[int, Field(ge=1)] | None = None,
                                   campaign_ref: CampaignRef | None = None) -> OpenResult:
-        await invoke(ctx, lambda service, who: service.reset_visual_effect(who, universe_id, element, campaign_ref=campaign_ref))
+        await invoke(ctx, lambda service, who: service.reset_visual_effect(who, universe_id, element, expected_revision=expected_revision,
+                                                                           campaign_ref=campaign_ref))
         return {"universe_id": universe_id, "element": element, "origin": "generated"}
 
     @server.tool(description='Style « effets » de la direction artistique de l’univers : description (ex. « magie glacée et cristalline », « sombre et fumeuse »), rendu auto/default/crystalline/smoky (auto : déduit de la description) et couleur par thème (#rrggbb). expected_revision : absent la première fois, sinon la révision lue. Écriture codex:write.', annotations=UPDATE)

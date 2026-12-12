@@ -920,9 +920,9 @@ def set_visual_effect(slug: Slug, value: EffectOverride, who: Actor, service: Ac
 
 @router.delete('/universes/{slug}/visual-effects/associations', status_code=204)
 def reset_visual_effect(slug: Slug, who: Actor, service: Access, element: Annotated[str, Query(min_length=1, max_length=320)],
-                        campaign_ref: Campaign = None):
+                        expected_revision: Annotated[int | None, Query(ge=1)] = None, campaign_ref: Campaign = None):
     """Revenir à l'effet généré."""
-    service.reset_visual_effect(who, uid(slug), element, campaign_ref=campaign_ref)
+    service.reset_visual_effect(who, uid(slug), element, expected_revision=expected_revision, campaign_ref=campaign_ref)
     return Response(status_code=204)
 
 

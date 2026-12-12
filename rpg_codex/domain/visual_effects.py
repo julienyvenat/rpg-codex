@@ -17,13 +17,13 @@ import re
 import unicodedata
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from sqlmodel import select
 
 from .models import ArtDirection, Entity, VisualEffectAssociation, utc_now
 from .repository import DomainError
-from .schemas import Localized, StrictModel
+from .schemas import SLUG, Localized, StrictModel
 from .versions import routed
 
 MAX_ELEMENTS = 50
@@ -52,6 +52,9 @@ Theme = Literal["fire", "cold", "lightning", "thunder", "acid", "poison", "necro
                 "physical", "slashing", "piercing", "bludgeoning", "healing", "arcane"]
 Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
 Render = Literal["auto", "default", "crystalline", "smoky"]
+# Références d'éléments, telles que les événements de rpg-rules et la table les nomment (docs/visual-effects.md).
+REFS = {"spell": rf"spell/{SLUG}", "condition": rf"condition/{SLUG}", "monster_action": rf"monster/{SLUG}/{SLUG}",
+        "item": rf"codex:item/{SLUG}", "ability": rf"codex:ability/{SLUG}", "action": rf"codex:item/{SLUG}"}
 
 
 class EffectOverride(StrictModel):
@@ -63,6 +66,14 @@ class EffectOverride(StrictModel):
     size: Literal["small", "medium", "large"]
     color: Color | None = None
     expected_revision: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def matches_the_events(self):
+        """La clé doit être celle que rpg-rules et la table envoient, sinon la modification ne servirait jamais."""
+        ref, kind = self.element.ref, self.element.kind
+        if ref is None and not self.element.label or ref is not None and not re.fullmatch(REFS[kind], ref):
+            raise ValueError(f"ref of a {kind} must match {REFS[kind]}, or give a label")
+        return self
 
 
 class EffectsStyle(StrictModel):
@@ -237,8 +248,9 @@ class VisualEffectsMixin:
             associations = []
             for element in elements:
                 text = self._element_text(session, universe_id, element, mode, campaign_ref)
-                # Un élément caché à l'appelant garde l'effet générique : sa modification trahirait son existence.
-                row = rows.get(key(element)) if text is not None else None
+                # Un élément caché à l'appelant garde l'effet générique : sa modification trahirait son existence. De même,
+                # un joueur ne sonde pas les libellés modifiés par le MJ (une arme préparée, pas encore révélée).
+                row = rows.get(key(element)) if text is not None and (mode == "full" or element.ref) else None
                 associations.append({"element": key(element), **styled(generate(element, text or ""), row,
                                                                        direction.effects if direction else None)})
         return {"universe_id": universe_id, "associations": associations}
@@ -293,8 +305,8 @@ class VisualEffectsMixin:
             direction = session.get(ArtDirection, universe_id)
             return self._effect_item(element, element.label, row, direction.effects if direction else None, "")
 
-    def reset_visual_effect(self, actor, universe_id, element, *, campaign_ref=None):
-        """Revient à l'effet généré."""
+    def reset_visual_effect(self, actor, universe_id, element, *, expected_revision=None, campaign_ref=None):
+        """Revient à l'effet généré ; `expected_revision` protège une modification faite entre-temps."""
         self._actor(actor, "write")
         if not isinstance(element, str) or not 1 <= len(element) <= 320:
             raise DomainError("validation_error")
@@ -303,6 +315,8 @@ class VisualEffectsMixin:
             row = session.get(VisualEffectAssociation, (universe_id, element))
             if row is None:
                 raise DomainError("not_found")
+            if expected_revision is not None and row.revision != expected_revision:
+                raise DomainError("conflict")
             session.delete(row)
 
     def set_visual_effects_style(self, actor, universe_id, value: EffectsStyle, *, campaign_ref=None):

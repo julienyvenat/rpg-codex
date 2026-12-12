@@ -83,7 +83,10 @@ Corps d'une modification :
  "color": null, "expected_revision": 1}
 ```
 
-`expected_revision` est absent pour une première modification, puis vaut la révision lue (sinon `conflict`).
+`expected_revision` est absent pour une première modification, puis vaut la révision lue (sinon `conflict`). `DELETE` accepte
+aussi `expected_revision`. La référence doit avoir la forme que les événements emploient (`spell/<slug>`,
+`condition/<slug>`, `monster/<slug>/<action>`, `codex:item/<slug>`, `codex:ability/<slug>`), sinon c'est le libellé
+d'une arme ou d'une action : une clé que la table n'envoie jamais est refusée (422).
 
 ## Style de l'univers (lot 4, EV-10)
 
@@ -125,7 +128,9 @@ L'archive d'univers (export ZIP) ne les contient pas encore.
 - Studio : la liste est en vue MJ (un joueur reçoit `forbidden`). Modifier : propriétaire, co-créateur, MJ délégué
   `can_edit` ou service autorisé en écriture.
 - Une modification sur un élément inventé caché au joueur ne lui parvient pas : il reçoit l'effet générique (`impact`,
-  `arcane`, `origin: generated`), qui ne trahit pas l'existence de l'élément. Le style, lui, n'est pas un secret : il
+  `arcane`, `origin: generated`), qui ne trahit pas l'existence de l'élément. En vue joueur, une modification attachée à un **libellé**
+  (`label:…`) n'est pas appliquée non plus : un joueur ne peut pas sonder le nom d'une arme préparée par le MJ. La table,
+  avec son jeton de service, reçoit l'effet modifié. Le style, lui, n'est pas un secret : il
   s'applique à tous.
 
 ## Suite
