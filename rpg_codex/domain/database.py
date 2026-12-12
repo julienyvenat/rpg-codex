@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, Provenance, Relation,
+from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -32,6 +32,7 @@ MIGRATION_TABLES = {
     14: ("codex_npc_identity",),
     15: (),
     16: ("codex_visual_effect", "codex_art_direction"),  # effets visuels de combat, lot 4 (EV-9, EV-10)
+    17: (),  # butin préparé et improvisé, lot 2 (BU-8, BU-9) : type d'élément préparé « loot »
 }
 
 
@@ -444,6 +445,22 @@ def _map_walls_v15(connection):
     connection.exec_driver_sql("DROP TABLE _backup_codex_map_place")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
+# ---------------------------------------------------------------------------------------------------------------------
+def _prepared_loot_v17(connection):
+    table = PreparedElement.__table__
+    if connection.dialect.name == "postgresql":
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_prepared_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_prepared_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_prepared_kind CHECK ({check.sqltext})")
+    else:
+        before = _count(connection, table.name)
+        _sqlite_rebuild(connection, table)
+        if _count(connection, table.name) != before:
+            raise ValueError("Prepared element migration did not preserve the data")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -480,6 +497,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _npc_identity_v14(connection)
             elif version == 15:
                 _map_walls_v15(connection)
+            elif version == 17:
+                _prepared_loot_v17(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

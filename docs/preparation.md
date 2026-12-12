@@ -22,9 +22,10 @@ ignore ces tables, et les outils de préparation comme un import qui en contient
 ## Éléments préparés
 
 - **Rattachement** : une scène (`scene/<slug>`) ou l'univers lui-même (stock de textes d'attente, PS-7).
-- **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`. Une scène peut tout porter ; l'univers
-  ne porte que des `waiting_text`.
-- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente), `<npc>#<n>` (réplique d'un PNJ présent),
+- **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`, `loot` (butin, voir plus bas). Une scène
+  peut tout porter ; l'univers ne porte que des `waiting_text`.
+- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente, cachette d'un butin), `<npc>#<n>`
+  (réplique d'un PNJ présent), `encounter/<slug>` ou `location/<slug>` (butin d'une rencontre ou du lieu de la scène),
   `live-<hex>` (élément improvisé). L'id `prepared/…` est dérivé de (rattachement, type, clé) : il est le même d'une
   préparation à l'autre et d'un export à l'import.
 - **Statuts** : `in_progress`, `ready`, `error` (avec `error_code`). « Corrigé par le créateur » est le drapeau `corrected`.
@@ -81,6 +82,37 @@ d'usage pour une campagne pourvue de sa version. La table, qui improvise depuis 
 filtre « Seulement ce qui a été improvisé en partie » ; la fiche indique l'auteur (MJ humain ou MJ IA) et la session
 d'origine. Le créateur trie ensuite : remonter dans la base (écran Versions) ou retirer la marque. Test :
 `tests/test_improvised_studio_browser.py`.
+
+## Butin préparé et improvisé (CDC Butin, lot 2 : BU-8, BU-9)
+
+Migration **17** (`rpg-codex migrate`) : le type `loot` entre dans la contrainte des éléments préparés. Avant elle, tout
+butin répond `schema_not_initialized`.
+
+- **Rattachement** (BU-8) : un butin appartient à une scène, jamais au stock de l'univers. Sa clé dit d'où il vient :
+  `encounter/<slug>` (une rencontre **de cette scène**), `location/<slug>` (le lieu de la scène) ou `<n>` (une cachette :
+  coffre, cache…). Toute autre ancre répond `validation_error`. `preparation_material` donne les rencontres de la scène
+  (`encounters`) ; modifier ou supprimer une rencontre remet sa scène en file (`dependency`).
+- **Contenu** (`data`, validé et rangé sous sa forme canonique) : `title` et `discovery` (comment le trouver) localisés,
+  `items` (au plus 100 : `name`/`description` localisés, `quantity`, `weight_lb`, `price` par monnaie, `ref`
+  `rules:equipment|magic_item/<slug>`, `identified`, `properties`) et `coins` par monnaie (≥ 0). C'est la forme de
+  l'inventaire du groupe de rpg-characters (`prepare_loot`) : un objet inconnu porte le nom montré aux joueurs, ses
+  `properties` restent côté serveur. Poids et prix d'un objet du SRD viennent du moteur de règles par sa `ref` ; rien
+  n'est recopié ici.
+- **Proposé par l'IA, modifiable** : l'agent de préparation propose le butin des rencontres et du lieu ; le créateur le
+  corrige (`PATCH …/prepared/{id}` avec `data`, écran Préparation du Studio en JSON). Corrigé, il n'est plus jamais
+  réécrit (PS-6).
+- **MJ seul** : comme tout élément préparé, un butin n'est lu qu'en vue MJ complète (créateur, MJ autorisé, service
+  délégué) ; un joueur reçoit `forbidden`, une projection joueur n'en sert jamais. Il ne parvient aux joueurs que quand
+  le MJ (ou le MJ IA) le pose dans l'inventaire du groupe de rpg-characters comme trouvé.
+- **Improvisé en partie** (BU-9) : `add_improvised_element` avec `kind: loot`, dans une scène, écrit le butin dans la
+  **version de la campagne** (session et auteur `human_gm` / `ai_gm`), avec les mêmes contrôles de contenu. La table
+  l'écrit avec sa délégation `write` ; le MJ IA, en lecture seule sur le codex, passe par elle. Une campagne encore
+  sans version propre (rattachée avant le schéma 9) l'écrit dans l'univers de base, comme toute improvisation.
+- **À revoir** : un butin en erreur (`status: error`, sortie manquante ou échec du modèle) peut rester vide ; seul un
+  butin prêt est validé. Il ne bloque jamais l'enregistrement du reste de la scène.
+- **Sans doublon** : `add_improvised_element` accepte une clé `key` (`live-<12 hex>`) dérivée de l'opération de
+  l'appelant. Le même renvoi (après une coupure) rend le même élément ; un contenu différent sous la même clé répond
+  `conflict`. Sans clé, une clé aléatoire est tirée comme avant.
 
 ## Agent de préparation : scope `codex:prepare`
 

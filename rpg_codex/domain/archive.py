@@ -19,7 +19,7 @@ import yaml
 from .database import current_version
 from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, Improvisation, IndexJob, NpcIdentity,
                      PreparedElement, Relation, ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
-from .preparation import KINDS, STATUSES, ElementLicense, bounded, check_key, element_id
+from .preparation import KINDS, STATUSES, ElementLicense, bounded, check_key, element_id, loot_data
 from .repository import DomainError, PARENTS, current_version_in_session
 from .schemas import (EntityCreate, EntityPatch, LocalId, RelationCreate, RelationPatch, SLUG,
                       UniverseCreate, UniversePatch)
@@ -232,7 +232,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -364,6 +364,8 @@ class ArchiveService:
             if resource["license"] is not None:
                 ElementLicense.model_validate(resource["license"], strict=True)
             bounded({"text": resource["text"], "data": resource["data"], "media": resource["media"]})
+            if not (resource["status"] == "error" and not resource["data"]):  # butin « à revoir » vide : admis
+                loot_data(resource["kind"], resource["data"])
         except (KeyError, ValueError, ValidationError):
             raise DomainError("validation_error") from None
 

@@ -273,7 +273,7 @@ class PreparedElement(Versioned, table=True):
     __tablename__ = "codex_prepared_element"
     __table_args__ = (
         UniqueConstraint("universe_id", "owner_id", "kind", "key"),
-        CheckConstraint("kind IN ('narration','image','music','npc_line','waiting_text')", name="codex_prepared_kind"),
+        CheckConstraint("kind IN ('narration','image','music','npc_line','waiting_text','loot')", name="codex_prepared_kind"),
         CheckConstraint("status IN ('in_progress','ready','error')", name="codex_prepared_status"),
         CheckConstraint("origin IN ('generated','sound_bank','creator','improvised')", name="codex_prepared_origin"),
         CheckConstraint("revision >= 1"),

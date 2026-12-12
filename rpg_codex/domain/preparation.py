@@ -35,15 +35,15 @@ from .repository import DomainError, current_version_in_session, snapshot
 from .schemas import SENSITIVE_THEMES, SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
 from .versions import routed
 
-KINDS = ("narration", "image", "music", "npc_line", "waiting_text")
+KINDS = ("narration", "image", "music", "npc_line", "waiting_text", "loot")
 STATUSES = ("in_progress", "ready", "error")
 SCENE_KINDS = KINDS
 UNIVERSE_KINDS = ("waiting_text",)
 MAX_ELEMENT_BYTES = 32 * 1024
 MAX_ELEMENTS = 200
 MAX_POSITION = 1000
-KEY = rf"main|[0-9]{{1,3}}|{SLUG}/{SLUG}#[0-9]{{1,3}}|live-[0-9a-f]{{12}}"
-ElementKind = Literal["narration", "image", "music", "npc_line", "waiting_text"]
+KEY = rf"main|[0-9]{{1,3}}|{SLUG}/{SLUG}#[0-9]{{1,3}}|(?:encounter|location)/{SLUG}|live-[0-9a-f]{{12}}"
+ElementKind = Literal["narration", "image", "music", "npc_line", "waiting_text", "loot"]
 ElementKey = Annotated[str, StringConstraints(pattern=rf"^(?:{KEY})$", max_length=200)]
 PreparedId = Annotated[str, StringConstraints(pattern=rf"^prepared/{SLUG}$", max_length=200)]
 SourceHash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -55,6 +55,49 @@ SPOKEN_KINDS = ("narration", "npc_line")
 # Fichier que le créateur peut mettre à la place du média préparé (lot 3) : type d'asset rpg-media et formats acceptés.
 REPLACEABLE = {"image": ("scene", ("image/png", "image/jpeg")), "music": ("music", ("audio/wav", "audio/mpeg")),
                "narration": ("voice", ("audio/wav", "audio/mpeg")), "npc_line": ("voice", ("audio/wav", "audio/mpeg"))}
+
+
+Currency = Annotated[str, StringConstraints(pattern=r"^[a-z]{2,8}$")]
+RulesItem = Annotated[str, StringConstraints(pattern=rf"^rules:(?:equipment|magic_item)/{SLUG}$", max_length=200)]
+
+
+class LootItem(StrictModel):
+    """Objet d'un butin, de la forme qu'attend l'inventaire du groupe de rpg-characters (BU-12 : un objet inconnu porte
+    le nom montré aux joueurs ; ses `properties` restent côté serveur). Poids et prix d'un objet du SRD viennent du moteur
+    de règles par sa `ref` ; ceux d'un objet hors SRD sont donnés ici."""
+    name: Localized | None = None
+    description: Localized | None = None
+    quantity: int = Field(default=1, ge=1, le=10_000)
+    weight_lb: float | None = Field(default=None, ge=0, le=100_000)
+    price: dict[Currency, Annotated[int, Field(ge=0)]] = Field(default_factory=dict, max_length=10)
+    ref: RulesItem | None = None
+    identified: bool = True
+    properties: dict = Field(default_factory=dict, max_length=50)
+
+    @model_validator(mode="after")
+    def named(self):
+        if self.name is None and (self.ref is None or not self.identified):
+            raise ValueError("An item needs a name or a rules reference; an unknown item needs a shown name")
+        return self
+
+
+class LootData(StrictModel):
+    """Butin d'une rencontre (clé `encounter/<slug>`), du lieu de la scène (`location/<slug>`) ou d'une cachette
+    (`<n>` : coffre, cache…) ; `discovery` dit au MJ comment on le trouve. MJ seul jusqu'à ce qu'il soit trouvé (BU-8)."""
+    title: Localized
+    discovery: Localized | None = None
+    items: list[LootItem] = Field(default_factory=list, max_length=100)
+    coins: dict[Currency, Annotated[int, Field(ge=0, le=10_000_000)]] = Field(default_factory=dict, max_length=10)
+
+
+def loot_data(kind, data):
+    """Données d'un élément : un butin est validé et rangé sous sa forme canonique ; les autres types passent tels quels."""
+    if kind != "loot":
+        return data
+    try:
+        return LootData.model_validate(data).model_dump(exclude_none=True)
+    except ValueError:
+        raise DomainError("validation_error") from None
 
 
 class ElementLicense(StrictModel):
@@ -148,6 +191,8 @@ class ImprovisedElementCreate(StrictModel):
     media: dict | None = None
     session_ref: SessionRef
     author_kind: AuthorKind
+    # Clé choisie par l'appelant (dérivée de son operation_id) : un renvoi après une coupure rend le même élément.
+    key: Annotated[str, StringConstraints(pattern=r"^live-[0-9a-f]{12}$")] | None = None
 
     @model_validator(mode="after")
     def has_content(self):
@@ -177,6 +222,8 @@ def check_key(kind, key, npc_id, *, improvised):
         ok = key == "main"
     elif kind == "waiting_text":
         ok = key.isdigit()
+    elif kind == "loot":
+        ok = key.isdigit() or key.startswith(("encounter/", "location/"))
     else:
         ok = "#" in key and npc_id is not None and key.split("#", 1)[0] == npc_id
     if not ok or (kind == "npc_line") != (npc_id is not None) and not improvised:
@@ -234,6 +281,12 @@ def prepared_schema(session):
         raise DomainError("schema_not_initialized")
 
 
+def loot_schema(session):
+    """Le type « loot » n'est admis qu'à partir du schéma 17 (`rpg-codex migrate`)."""
+    if current_version_in_session(session) < 17:
+        raise DomainError("schema_not_initialized")
+
+
 def enqueue(session, universe_id, owner_id, reason="saved"):
     """Place une scène ou l'univers dans la file de préparation (sans effet avant le schéma 11).
 
@@ -266,6 +319,13 @@ def scenes_using(session, universe_id, entity):
     return found
 
 
+def encounters_of(session, scene):
+    """Rencontres d'une scène, dans leur ordre : leur butin se prépare avec la scène (BU-8)."""
+    rows = session.exec(select(Entity).where(Entity.universe_id == scene.universe_id, Entity.type == "encounter"))
+    return sorted((row for row in rows if (row.data or {}).get("scene_id") == scene.id),
+                  key=lambda row: ((row.data or {}).get("position", 0), row.id))
+
+
 class PreparationMixin:
     """Méthodes de l'AccessService pour la préparation du scénario (mêmes contrôles d'acteur que les entités)."""
 
@@ -276,6 +336,8 @@ class PreparationMixin:
         elif entity.type in ("npc", "location", "act", "scenario"):
             for scene_id in scenes_using(session, entity.universe_id, entity):
                 enqueue(session, entity.universe_id, scene_id, "dependency")
+        elif entity.type == "encounter" and (entity.data or {}).get("scene_id"):
+            enqueue(session, entity.universe_id, entity.data["scene_id"], "dependency")  # son butin se prépare avec la scène
 
     def _prepare_after_universe(self, session, universe_id):
         """L'univers (nom, description) entre dans toutes les préparations : son stock et toutes ses scènes repassent en
@@ -295,6 +357,8 @@ class PreparationMixin:
             request = session.get(PreparationRequest, (universe_id, entity.id))
             if request is not None:
                 session.delete(request)
+        if entity.type == "encounter" and (entity.data or {}).get("scene_id"):
+            enqueue(session, universe_id, entity.data["scene_id"], "dependency")  # l'agent retire son butin
         mark = session.get(Improvisation, (universe_id, entity.id))
         if mark is not None:
             session.delete(mark)
@@ -318,6 +382,19 @@ class PreparationMixin:
         if entity is None or entity.type != "scene":
             raise DomainError("not_found")
         return entity
+
+    def _loot_anchor(self, session, universe_id, scene, key):
+        """Butin préparé d'une scène (BU-8) : une de ses rencontres, son lieu, ou une cachette numérotée."""
+        loot_schema(session)
+        if key.startswith("encounter/"):
+            encounter = session.get(Entity, {"id": key, "universe_id": universe_id})
+            ok = encounter is not None and encounter.type == "encounter" and (encounter.data or {}).get("scene_id") == scene.id
+        elif key.startswith("location/"):
+            ok = (scene.data or {}).get("location_id") == key
+        else:
+            ok = key.isdigit()
+        if not ok:
+            raise DomainError("validation_error")
 
     def preparation_queue(self, actor, *, limit=20, offset=0):
         """Scènes et univers à (re)préparer, du plus ancien au plus récent."""
@@ -344,7 +421,7 @@ class PreparationMixin:
             result = {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
                                    "description": universe.description},
                       "owner_id": owner_id, "request_revision": request.requested_revision if request else 0,
-                      "scene": None, "location": None, "npcs": [], "act": None, "scenario": None,
+                      "scene": None, "location": None, "npcs": [], "encounters": [], "act": None, "scenario": None,
                       "elements": [view(element) for element in elements]}
             if scene is not None:
                 get = lambda entity_id: session.get(Entity, {"id": entity_id, "universe_id": universe_id}) if entity_id else None
@@ -352,6 +429,7 @@ class PreparationMixin:
                 result.update(scene=entity_material(scene), location=entity_material(get(scene.data.get("location_id"))),
                               npcs=[entity_material(get(npc_id)) for npc_id in scene.data.get("npc_ids", []) if get(npc_id)],
                               act=entity_material(act),
+                              encounters=[entity_material(row) for row in encounters_of(session, scene)],
                               scenario=entity_material(get(act.data.get("scenario_id")) if act is not None else None))
                 # Voix confirmées des PNJ présents (identité des PNJ) : leurs répliques s'enregistrent avec elles.
                 result["identities"] = {npc_id: self._identity_material(session, universe_id, npc_id)
@@ -406,6 +484,8 @@ class PreparationMixin:
             for value in submit.elements:
                 if value.kind not in allowed:
                     raise DomainError("validation_error")
+                if value.kind == "loot":
+                    self._loot_anchor(session, universe_id, scene, value.key)
                 ident = element_id(owner_id, value.kind, value.key)
                 row = session.get(PreparedElement, (ident, universe_id))
                 if row is not None and row.corrected:
@@ -414,7 +494,9 @@ class PreparationMixin:
                 if row is not None and row.improvised_session is not None:
                     raise DomainError("conflict")  # un élément improvisé n'appartient pas au plan de préparation
                 fields = {"position": value.position, "npc_id": value.npc_id,
-                          "text": value.text.model_dump(exclude_none=True) if value.text else None, "data": value.data,
+                          "text": value.text.model_dump(exclude_none=True) if value.text else None,
+                          # Un butin « à revoir » sans contenu antérieur (sortie manquante, échec du modèle) reste vide.
+                          "data": value.data if value.status == "error" and not value.data else loot_data(value.kind, value.data),
                           "media": value.media, "origin": value.origin,
                           "license": value.license.model_dump(exclude_none=True) if value.license else None,
                           "status": value.status, "error_code": value.error_code, "source_hash": value.source_hash}
@@ -529,7 +611,7 @@ class PreparationMixin:
                     row.media = None  # la voix enregistrée ne dit plus ce texte : la table le lira en direct
                 row.text = text
             if patch.data is not None:
-                row.data = patch.data
+                row.data = loot_data(row.kind, patch.data)
             if patch.media is not None:
                 row.media = patch.media
             if row.improvised_session is None:
@@ -637,14 +719,25 @@ class PreparationMixin:
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")
-            self._owner_entity(session, universe_id, value.owner_id)
-            key = "live-" + uuid.uuid4().hex[:12]
+            scene = self._owner_entity(session, universe_id, value.owner_id)
+            if value.kind == "loot" and scene is None:
+                raise DomainError("validation_error")  # un butin appartient à une scène, jamais au stock de l'univers
+            if value.kind == "loot":
+                loot_schema(session)
+            key = value.key or "live-" + uuid.uuid4().hex[:12]
+            data = loot_data(value.kind, value.data)
+            text = value.text.model_dump(exclude_none=True) if value.text else None
+            existing = session.get(PreparedElement, (element_id(value.owner_id, value.kind, key), universe_id))
+            if existing is not None:
+                if (existing.improvised_session, existing.npc_id, existing.text, existing.data, existing.media) != (
+                        value.session_ref, value.npc_id, text, data, value.media):
+                    raise DomainError("conflict")
+                return view(existing)
             position = len(session.exec(select(PreparedElement.id).where(PreparedElement.universe_id == universe_id,
                 PreparedElement.owner_id == value.owner_id, PreparedElement.kind == value.kind)).all())
             row = PreparedElement(id=element_id(value.owner_id, value.kind, key), universe_id=universe_id,
                                   owner_id=value.owner_id, kind=value.kind, key=key, position=min(position, MAX_POSITION),
-                                  npc_id=value.npc_id, text=value.text.model_dump(exclude_none=True) if value.text else None,
-                                  data=value.data, media=value.media, origin="improvised", status="ready",
+                                  npc_id=value.npc_id, text=text, data=data, media=value.media, origin="improvised", status="ready",
                                   author_sub=actor.sub, improvised_session=value.session_ref, improvised_by=value.author_kind)
             session.add(row)
             session.flush()
