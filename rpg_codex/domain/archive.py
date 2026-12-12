@@ -364,7 +364,8 @@ class ArchiveService:
             if resource["license"] is not None:
                 ElementLicense.model_validate(resource["license"], strict=True)
             bounded({"text": resource["text"], "data": resource["data"], "media": resource["media"]})
-            loot_data(resource["kind"], resource["data"])
+            if not (resource["status"] == "error" and not resource["data"]):  # butin « à revoir » vide : admis
+                loot_data(resource["kind"], resource["data"])
         except (KeyError, ValueError, ValidationError):
             raise DomainError("validation_error") from None
 

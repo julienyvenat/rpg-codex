@@ -215,7 +215,8 @@ def test_rest_and_mcp_filter_loot(http):
 def test_prepared_loot_follows_the_universe_archive(setup, actors, tmp_path):
     access, _, owner = setup
     with_encounters(access, owner)
-    access.store_prepared_elements(preparer(actors), U, "scene/dock", submit(0, loot("encounter/ambush", "ambush")))
+    review = element("loot", "location/port", None, "port", data={}, status="error", error_code="missing_output")
+    access.store_prepared_elements(preparer(actors), U, "scene/dock", submit(0, loot("encounter/ambush", "ambush"), review))
     exported = access.export_archive(owner, U)
     target = make_engine(Settings(development=True, database_url=f"sqlite:///{tmp_path / 'restore.db'}"))
     migrate(target)
@@ -223,6 +224,7 @@ def test_prepared_loot_follows_the_universe_archive(setup, actors, tmp_path):
     restored.import_archive(owner, U, exported, dry_run=False)
     kept = restored.get_prepared_element(owner, U, element_id("scene/dock", "loot", "encounter/ambush"))
     assert kept["data"] == access.get_prepared_element(owner, U, kept["id"])["data"]
+    assert restored.get_prepared_element(owner, U, element_id("scene/dock", "loot", "location/port"))["status"] == "error"
     target.dispose()
 
 
