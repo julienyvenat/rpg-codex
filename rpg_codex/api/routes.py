@@ -12,6 +12,7 @@ from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.visual_effects import EffectsRequest
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
@@ -896,3 +897,10 @@ def detect_map_walls(slug: Slug, map_slug: Slug, who: Actor, service: Access, ca
 def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
     service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)
     return Response(status_code=204)
+
+
+# ---------- Effets visuels de combat (CDC Effets visuels de combat, lot 1 ; docs/visual-effects.md) ----------
+@router.post('/universes/{slug}/visual-effects/resolve')
+def resolve_visual_effects(slug: Slug, value: EffectsRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Effet associé à chaque élément (EV-8) ; lecture seule, droits de lecture de l'univers."""
+    return service.resolve_visual_effects(who, uid(slug), value.elements, campaign_ref=campaign_ref)

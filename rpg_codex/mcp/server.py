@@ -27,6 +27,7 @@ from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.visual_effects import MAX_ELEMENTS, EffectElement
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
@@ -733,5 +734,11 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                             campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.set_identity_lines(who, universe_id, owner_id, submit,
                                                                                  campaign_ref=campaign_ref))
+
+    @server.tool(description='Effet visuel associé à chaque élément d’une action de combat (sort, action de monstre, état, arme, objet ou capacité inventés : `codex:item/…`, `codex:ability/…`), tel que rpg-rules le décrit dans `events[].element` : famille (projectile, impact, zone_burst, ray, aura, healing, condition) et paramètres (thème, couleur, taille), origine generated. Lecture seule.', annotations=READ)
+    async def resolve_visual_effects(universe_id: LocalId, elements: Annotated[list[EffectElement], Field(min_length=1, max_length=MAX_ELEMENTS)],
+                                     ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.resolve_visual_effects(who, universe_id, elements,
+                                                                                     campaign_ref=campaign_ref))
 
     return server
