@@ -22,12 +22,13 @@ Corps : `{"elements": [element, …]}`, de 1 à 50 éléments. Un élément repr
 inventés dans l'univers, `ref` vaut `codex:item/<slug>` ou `codex:ability/<slug>`. La table, qui sait quelle arme elle a
 envoyée, peut aussi renseigner cette référence pour une action `action` de rpg-rules.
 
-Réponse : une association par élément, dans le même ordre.
+Réponse : une association par élément, dans le même ordre (avec le lot 4, `params` porte aussi `style`).
 
 ```json
 {"universe_id": "universe/coast",
  "associations": [{"element": "spell/fireball", "effect": "zone_burst",
-                   "params": {"theme": "fire", "color": "#ff6a1a", "size": "large"}, "origin": "generated"}]}
+                   "params": {"theme": "fire", "color": "#ff6a1a", "size": "large", "style": "default"},
+                   "origin": "generated"}]}
 ```
 
 `element` est la clé de l'élément : `ref`, sinon `label:<libellé>`, sinon `kind`.
@@ -57,14 +58,78 @@ La génération est déterministe : sans IA ni hasard, les mêmes entrées donne
     réponse ne trahit pas son existence.
   - Un élément inconnu ne bloque jamais le tour (CDC §7, robustesse).
 
+## Modifier une association dans le Studio (lot 4, EV-9)
+
+Le créateur ou le MJ remplace l'effet d'un élément pour tout l'univers : sort du SRD (`spell/fireball`), état, action de
+créature, arme décrite par son libellé (`label:Épée longue`), objet ou capacité inventés (`codex:item/…`,
+`codex:ability/…`). L'écran « Effets visuels » du Studio liste les objets et capacités inventés de l'univers, avec leur
+effet généré, puis chaque élément modifié ; un formulaire ouvre n'importe quel autre élément par sa référence.
+
+Une modification porte la famille, le thème, la taille et, au choix, une couleur. Sans couleur choisie, c'est celle du
+thème, dans le style de l'univers. L'association répond alors avec `origin: modified`. « Revenir à l'effet généré »
+efface la modification : l'élément reprend l'effet du lot 1, `origin: generated`.
+
+| REST | MCP |
+| --- | --- |
+| `GET /api/v1/universes/{slug}/visual-effects` | `list_visual_effects` |
+| `PUT /api/v1/universes/{slug}/visual-effects/associations` | `set_visual_effect` |
+| `DELETE /api/v1/universes/{slug}/visual-effects/associations?element=<clé>` | `reset_visual_effect` |
+| `PUT /api/v1/universes/{slug}/visual-effects/style` | `set_visual_effects_style` |
+
+Corps d'une modification :
+
+```json
+{"element": {"kind": "ability", "ref": "codex:ability/ice-lance"}, "effect": "ray", "theme": "cold", "size": "large",
+ "color": null, "expected_revision": 1}
+```
+
+`expected_revision` est absent pour une première modification, puis vaut la révision lue (sinon `conflict`).
+
+## Style de l'univers (lot 4, EV-10)
+
+La partie « effets » de la fiche de direction artistique de l'univers (CDC « Direction artistique par univers », DAU-2)
+ajuste couleurs et rendu de **tous** les effets de l'univers :
+
+```json
+{"description": {"fr": "Magie glacée et cristalline"}, "render": "auto", "colors": {"fire": "#aa2200"}, "expected_revision": 1}
+```
+
+- `render` : `crystalline` (glacé et cristallin), `smoky` (sombre et fumeux) ou `default`. Avec `auto`, la valeur par
+  défaut, le rendu vient des mots de la description (cristal, glace, givre, éclat… ; fumée, brume, cendre…, FR et EN),
+  sinon `default`. La réponse donne le rendu appliqué dans `applied`.
+- Couleurs : `crystalline` tire chaque couleur de thème vers un bleu-blanc glacé, `smoky` vers un gris-violet de fumée.
+  `colors` impose la couleur d'un thème. Une couleur choisie pour un élément dans le Studio l'emporte sur tout.
+- Chaque association porte le rendu dans `params.style`. La table le transmet tel quel à la battlemap, qui l'applique
+  aux particules (docs/visual-effects.md de rpg-table).
+
+```json
+{"element": "spell/fireball", "effect": "zone_burst",
+ "params": {"theme": "fire", "color": "#f4ab81", "size": "large", "style": "crystalline"}, "origin": "generated"}
+```
+
+La fiche de direction artistique complète (images, son, voix, interface, proposition par l'IA) relève du CDC
+« Direction artistique par univers » (lot 0, YVE-250). Elle est stockée dans `codex_art_direction`, dont seule la
+colonne `effects` existe pour l'instant : ce lot pourra y ajouter ses autres parties.
+
+## Stockage et versions de campagne
+
+Schéma **v16** (`rpg-codex migrate`) : tables `codex_visual_effect` (une ligne par élément modifié : univers, clé, type,
+libellé, effet, paramètres, révision, auteur) et `codex_art_direction` (une ligne par univers). Les deux sont propres à
+l'univers de base : une campagne qui joue sur sa propre version de l'univers garde les effets et le style de la base.
+L'archive d'univers (export ZIP) ne les contient pas encore.
+
 ## Droits
 
-Il faut le droit de lecture de l'univers : propriétaire, MJ délégué, service autorisé, ou joueur de la campagne avec
-`campaign_ref`. Un inconnu reçoit `not_found`. Rien n'est écrit.
+- Résolution : droit de lecture de l'univers (propriétaire, MJ délégué, service autorisé, ou joueur de la campagne avec
+  `campaign_ref`). Un inconnu reçoit `not_found`. Rien n'est écrit.
+- Studio : la liste est en vue MJ (un joueur reçoit `forbidden`). Modifier : propriétaire, co-créateur, MJ délégué
+  `can_edit` ou service autorisé en écriture.
+- Une modification sur un élément inventé caché au joueur ne lui parvient pas : il reçoit l'effet générique (`impact`,
+  `arcane`, `origin: generated`), qui ne trahit pas l'existence de l'élément. Le style, lui, n'est pas un secret : il
+  s'applique à tous.
 
-## Ce qui viendra ensuite
+## Suite
 
-- Lot 4 : modifier une association dans le Studio (`origin: modified`, stockée par univers) et appliquer la partie
-  « effets » de la direction artistique de l'univers (EV-9, EV-10). D'ici là, toute association est `generated`.
 - Lot 2 (rpg-table) : rendu des familles, coup critique, échec et mort (portés par les événements : `critical`, `hit`,
   `dropped_to_zero`).
+- Les clips JB2A ne sont pas recolorés par le style (sauf l'aura, teintée), seules les particules le sont.

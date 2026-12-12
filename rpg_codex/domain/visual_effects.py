@@ -269,7 +269,8 @@ class VisualEffectsMixin:
     @staticmethod
     def _effect_item(element, label, row, effects, text):
         return {"element": key(element), "kind": element.kind, "label": label,
-                **styled(generate(element, text or ""), row, effects), "revision": row.revision if row else None}
+                **styled(generate(element, text or ""), row, effects), "color_chosen": bool(row and row.params.get("color")),
+                "revision": row.revision if row else None}
 
     def set_visual_effect(self, actor, universe_id, value: EffectOverride, *, campaign_ref=None):
         self._actor(actor, "write")
