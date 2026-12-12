@@ -13,6 +13,7 @@ du membre. Une génération répétée à l'identique retrouve le même job côt
 """
 from __future__ import annotations
 
+import base64
 import re
 import time
 from urllib.parse import urlsplit
@@ -131,10 +132,13 @@ class UnavailableMedia:
     def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en"):
         raise DomainError("service_unavailable")
 
+    def detect_walls(self, owner_sub, universe_id, image):
+        raise DomainError("service_unavailable")
+
 
 class MediaMaps:
     def __init__(self, origin, token, *, development=False, transport=None, timeout=10, wait_seconds=25.0,
-                 sleep=time.sleep, clock=time.monotonic):
+                 sleep=time.sleep, clock=time.monotonic, detect_timeout=180):
         url = urlsplit(origin)
         try:
             url.port
@@ -145,8 +149,10 @@ class MediaMaps:
             raise ValueError("Invalid media origin")
         self.origin, self.token, self.transport = origin.rstrip("/"), token, transport
         self.timeout, self.wait_seconds, self.sleep, self.clock = timeout, wait_seconds, sleep, clock
+        self.detect_timeout = detect_timeout
 
-    def _call(self, client, path, body, *, binary=False):
+    def _call(self, client, path, body, *, binary=False, unavailable=None):
+        """``unavailable`` : codes du codex pour les raisons d'un 503 de rpg-media (sinon ``service_unavailable``)."""
         try:
             token = self.token()
         except Exception:
@@ -160,6 +166,13 @@ class MediaMaps:
                     raise DomainError("service_unavailable")
                 if response.status_code == 422:
                     raise DomainError("validation_error")
+                if response.status_code == 503 and unavailable:
+                    response.read()
+                    try:
+                        reason = response.json()["error"]["details"][0]["code"]
+                    except Exception:
+                        reason = None
+                    raise DomainError(unavailable.get(reason, "service_unavailable"))
                 response.raise_for_status()
                 content = bytearray()
                 for chunk in response.iter_bytes():
@@ -202,3 +215,13 @@ class MediaMaps:
                                        identity, binary=True)
         return {"content": content, "mime": mime, "asset_ref": "media:asset/" + asset, "job_ref": "media:" + ident,
                 "provider": job.get("provider"), "model": job.get("model")}
+
+    def detect_walls(self, owner_sub, universe_id, image):
+        """Murs et portes proposés par le PC de calcul de rpg-media (CDC Murs, lot 2) ; rien n'est enregistré nulle part."""
+        body = {"owner_sub": owner_sub, "universe_ref": "codex:" + universe_id,
+                "image_base64": base64.b64encode(image).decode()}
+        with httpx.Client(timeout=self.detect_timeout, trust_env=False, follow_redirects=False,
+                          transport=self.transport) as client:
+            return self._call(client, "/api/v1/universe-maps/walls", body, unavailable={
+                "provider_unavailable": "wall_detection_unavailable", "provider_outdated": "wall_detection_unavailable",
+                "provider_busy": "wall_detection_busy"})

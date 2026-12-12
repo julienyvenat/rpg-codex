@@ -886,6 +886,12 @@ async def set_map_walls(slug: Slug, map_slug: Slug, request: Request, who: Actor
                                    lang=lang)
 
 
+@router.post('/universes/{slug}/maps/{map_slug}/walls/detect')
+def detect_map_walls(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Murs et portes proposés par l'IA (CDC Murs, lot 2) ; rien n'est enregistré avant « Enregistrer les murs »."""
+    return service.detect_map_walls(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref)
+
+
 @router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)
 def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
     service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)

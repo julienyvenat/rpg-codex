@@ -1,9 +1,9 @@
-# Murs, portes, fenêtres et lumières des cartes (lots 0 et 1)
+# Murs, portes, fenêtres et lumières des cartes (lots 0 à 2)
 
-CDC « Murs, portes, vision et éclairage » (v1.0), lot 0 (modèle, import, MV-1 et MV-4) et lot 1 (outil de dessin du
-Studio, MV-3). Le codex enregistre les murs et les lumières avec chaque carte ([cartes](universe-maps.md)) ; la table
+CDC « Murs, portes, vision et éclairage » (v1.0), lot 0 (modèle, import, MV-1 et MV-4), lot 1 (outil de dessin du
+Studio, MV-3) et lot 2 (détection par l'IA, MV-2). Le codex enregistre les murs et les lumières avec chaque carte ([cartes](universe-maps.md)) ; la table
 (lot 3) calculera ce que voit chaque personnage. Code : `rpg_codex/domain/maps.py`, vue « Cartes » du Studio. Tests :
-`tests/test_walls.py`, `tests/test_walls_browser.py`.
+`tests/test_walls.py`, `tests/test_walls_detection.py`, `tests/test_walls_browser.py`.
 
 ## Migration 15
 
@@ -88,6 +88,26 @@ Vue « Cartes », section « Murs, portes et lumières » d'une carte. Outils : 
 - Propriétés de l'élément choisi : type, état de la porte, secret, difficulté (MJ seul), rayons, couleur, allumée.
 - « Enregistrer les murs » écrit tout d'un bloc (`PUT …/walls`) ; quitter avec des changements non enregistrés demande
   confirmation.
+
+## Détection par l'IA (lot 2, MV-2)
+
+« Détecter les murs » (Studio) ou `POST /universes/{slug}/maps/{map_slug}/walls/detect` : le codex envoie l'image de la
+carte à rpg-media (`POST /api/v1/universe-maps/walls`, jeton de service `media:generate` déjà requis par la génération
+de cartes), pour le membre qui demande. rpg-media la fait lire par le PC de calcul local (M-LSD sur la GTX 1080, coût
+nul, à la demande seulement ; méthode et limites dans `rpg-media/docs/local-gpu.md`). Réponse :
+`{map_id, walls, detected: {walls, doors}, provider, model}`, murs au format ci-dessus (portes `closed`).
+
+**Rien n'est enregistré** : ni la carte, ni sa révision ne changent. Le Studio ajoute la proposition au dessin en
+surbrillance (rose, mention « proposé »), le créateur la corrige avec les outils de dessin ou l'écarte (« Écarter la
+proposition »), puis valide avec « Enregistrer les murs » (`PUT …/walls`, ci-dessus). Une nouvelle détection remplace
+la proposition non enregistrée ; les murs déjà dessinés restent, et une proposition posée sur l'un d'eux (extrémités à 1 %
+près) est écartée. Le bouton est inactif pendant la détection ; au-delà de 5 000 murs, le reste n'est pas affiché.
+
+Droits : ceux de l'écriture des murs (créateur, co-créateur), jeton utilisateur seulement (un service ou un MJ sans
+droit d'édition reçoit `forbidden`, un joueur aussi). Repli : PC de calcul absent, éteint ou à mettre à jour
+`wall_detection_unavailable` (503), occupé par une voix, une image ou une autre détection `wall_detection_busy` (503), rpg-media non
+configuré ou réponse invalide `service_unavailable` ; le dessin en cours est conservé. Délai d'attente du codex :
+180 s. Pas d'outil MCP en v1 (le CDC demande le bouton du Studio).
 
 Une carte importée de Foundry VTT ou d'un fichier Universal VTT affiche son rapport d'import (éléments repris, éléments
 ignorés et leurs raisons).

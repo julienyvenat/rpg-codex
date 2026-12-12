@@ -130,6 +130,7 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
 | `POST /universes/{slug}/maps/uvtt` | Fichier Universal VTT (`uvtt`, image incluse ou `image_base64`) avec murs, portes et lumières. 201. |
 | `PUT /universes/{slug}/maps/{map_slug}/walls` | `{expected_revision, walls?, lights?}` : remplace les murs et/ou les lumières (outil de dessin du Studio). |
+| `POST /universes/{slug}/maps/{map_slug}/walls/detect` | Murs et portes proposés par l'IA (lot 2) ; rien n'est enregistré. 503 `wall_detection_unavailable` / `wall_detection_busy` sans le PC de calcul. |
 
 Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md).
 
