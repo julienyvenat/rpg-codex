@@ -676,7 +676,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Lister les éléments préparés d’un univers (filtres scène, type, statut in_progress/ready/error/corrected, improvisé). Contenu MJ seul : jamais en vue joueur ; aucune écriture.', annotations=READ)
     async def list_prepared_elements(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
                                      owner_id: LocalId | None = None,
-                                     kind: Literal['narration', 'image', 'music', 'npc_line', 'waiting_text'] | None = None,
+                                     kind: Literal['narration', 'image', 'music', 'npc_line', 'waiting_text', 'loot'] | None = None,
                                      status: Literal['in_progress', 'ready', 'error', 'corrected'] | None = None,
                                      improvised: bool | None = None, limit: Limit = 50, offset: Offset = 0) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.list_prepared_elements(who, universe_id, campaign_ref=campaign_ref,
