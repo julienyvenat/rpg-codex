@@ -149,8 +149,16 @@ def test_improvised_loot_goes_into_the_campaign_version(setup, actors):
         campaign_ref="campaign/b")
     assert improvised["kind"] == "loot" and improvised["improvised"] and improvised["improvised_by"] == "ai_gm"
     assert improvised["improvised_session"] == "session/s1" and improvised["origin"] == "improvised"
+    # Renvoi de la même opération (clé fournie par la table) : le même élément, jamais un doublon ; autre contenu : conflit.
+    again = dict(owner_id="scene/dock", kind="loot", data=chest("Bourse du noyé"), session_ref="session/s1",
+                 author_kind="ai_gm", key="live-0123456789ab")
+    first = access.add_improvised_element(table, U, ImprovisedElementCreate(**again), campaign_ref="campaign/b")
+    assert access.add_improvised_element(table, U, ImprovisedElementCreate(**again), campaign_ref="campaign/b") == first
+    with failure("conflict"):
+        access.add_improvised_element(table, U, ImprovisedElementCreate(**again | {"data": chest("Autre")}),
+                                      campaign_ref="campaign/b")
     mine = access.list_prepared_elements(table, U, campaign_ref="campaign/b", kind="loot", improvised=True)["items"]
-    assert [row["id"] for row in mine] == [improvised["id"]]
+    assert sorted(row["id"] for row in mine) == sorted([improvised["id"], first["id"]])
     assert mine[0]["data"]["title"]["fr"] == "Bourse du noyé"
     # Ni l'univers de base ni une autre campagne ne le voient.
     assert access.list_prepared_elements(owner, U, kind="loot")["total"] == 0

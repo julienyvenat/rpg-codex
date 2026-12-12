@@ -107,6 +107,9 @@ butin répond `schema_not_initialized`.
 - **Improvisé en partie** (BU-9) : `add_improvised_element` avec `kind: loot`, dans une scène, écrit le butin dans la
   **version de la campagne** (session et auteur `human_gm` / `ai_gm`), avec les mêmes contrôles de contenu. La table
   l'écrit avec sa délégation `write` ; le MJ IA, en lecture seule sur le codex, passe par elle.
+- **Sans doublon** : `add_improvised_element` accepte une clé `key` (`live-<12 hex>`) dérivée de l'opération de
+  l'appelant. Le même renvoi (après une coupure) rend le même élément ; un contenu différent sous la même clé répond
+  `conflict`. Sans clé, une clé aléatoire est tirée comme avant.
 
 ## Agent de préparation : scope `codex:prepare`
 

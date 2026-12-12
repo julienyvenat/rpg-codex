@@ -191,6 +191,8 @@ class ImprovisedElementCreate(StrictModel):
     media: dict | None = None
     session_ref: SessionRef
     author_kind: AuthorKind
+    # Clé choisie par l'appelant (dérivée de son operation_id) : un renvoi après une coupure rend le même élément.
+    key: Annotated[str, StringConstraints(pattern=r"^live-[0-9a-f]{12}$")] | None = None
 
     @model_validator(mode="after")
     def has_content(self):
@@ -720,13 +722,20 @@ class PreparationMixin:
                 raise DomainError("validation_error")  # un butin appartient à une scène, jamais au stock de l'univers
             if value.kind == "loot":
                 loot_schema(session)
-            key = "live-" + uuid.uuid4().hex[:12]
+            key = value.key or "live-" + uuid.uuid4().hex[:12]
+            data = loot_data(value.kind, value.data)
+            text = value.text.model_dump(exclude_none=True) if value.text else None
+            existing = session.get(PreparedElement, (element_id(value.owner_id, value.kind, key), universe_id))
+            if existing is not None:
+                if (existing.improvised_session, existing.npc_id, existing.text, existing.data, existing.media) != (
+                        value.session_ref, value.npc_id, text, data, value.media):
+                    raise DomainError("conflict")
+                return view(existing)
             position = len(session.exec(select(PreparedElement.id).where(PreparedElement.universe_id == universe_id,
                 PreparedElement.owner_id == value.owner_id, PreparedElement.kind == value.kind)).all())
             row = PreparedElement(id=element_id(value.owner_id, value.kind, key), universe_id=universe_id,
                                   owner_id=value.owner_id, kind=value.kind, key=key, position=min(position, MAX_POSITION),
-                                  npc_id=value.npc_id, text=value.text.model_dump(exclude_none=True) if value.text else None,
-                                  data=loot_data(value.kind, value.data), media=value.media, origin="improvised", status="ready",
+                                  npc_id=value.npc_id, text=text, data=data, media=value.media, origin="improvised", status="ready",
                                   author_sub=actor.sub, improvised_session=value.session_ref, improvised_by=value.author_kind)
             session.add(row)
             session.flush()
