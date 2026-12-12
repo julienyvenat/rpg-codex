@@ -12,7 +12,7 @@ from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
-from rpg_codex.domain.visual_effects import EffectsRequest
+from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
@@ -904,3 +904,29 @@ def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Act
 def resolve_visual_effects(slug: Slug, value: EffectsRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     """Effet associé à chaque élément (EV-8) ; lecture seule, droits de lecture de l'univers."""
     return service.resolve_visual_effects(who, uid(slug), value.elements, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/visual-effects')
+def visual_effects(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    """Studio (lot 4) : objets et capacités inventés et éléments modifiés, avec leur effet, et style de l'univers ; vue MJ."""
+    return service.list_visual_effects(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/visual-effects/associations')
+def set_visual_effect(slug: Slug, value: EffectOverride, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Modifier l'effet d'un élément (EV-9), origine `modified`."""
+    return service.set_visual_effect(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/visual-effects/associations', status_code=204)
+def reset_visual_effect(slug: Slug, who: Actor, service: Access, element: Annotated[str, Query(min_length=1, max_length=320)],
+                        campaign_ref: Campaign = None):
+    """Revenir à l'effet généré."""
+    service.reset_visual_effect(who, uid(slug), element, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.put('/universes/{slug}/visual-effects/style')
+def set_visual_effects_style(slug: Slug, value: EffectsStyle, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Partie « effets » de la direction artistique de l'univers (EV-10)."""
+    return service.set_visual_effects_style(who, uid(slug), value, campaign_ref=campaign_ref)

@@ -270,7 +270,7 @@ def test_migration_15_adds_walls_and_lights_to_existing_maps(engine):
                                    "'{\"en\": \"Old\"}', 'png', 'gm', false, 'image/png', 10, 10, 'x', X'00', '{}', 1, "
                                    "'2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_map_place VALUES ('universe/old', 'map/old', 'location/inn', 0.5, 0.5)")
-    assert migrate(engine) == 15 and current_version(engine) == 15 and migrate(engine) == 15
+    assert migrate(engine, target_version=15) == 15 and current_version(engine) == 15 and migrate(engine, target_version=15) == 15
     assert {'walls', 'lights'} <= {column['name'] for column in inspect(engine).get_columns('codex_map')}
     assert any("'uvtt'" in value['sqltext'] for value in inspect(engine).get_check_constraints('codex_map'))
     with engine.connect() as connection:

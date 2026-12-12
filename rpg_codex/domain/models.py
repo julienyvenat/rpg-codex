@@ -438,6 +438,33 @@ class NpcIdentity(Versioned, table=True):
     lines: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
+
+class VisualEffectAssociation(Versioned, table=True):
+    """Association élément → effet visuel modifiée dans le Studio (CDC « Effets visuels de combat », lot 4, EV-9).
+
+    `element` est la clé de l'élément (`ref`, sinon `label:<libellé>`, sinon `kind`) ; sans ligne, l'association reste
+    générée (lot 1). Règles dans domain/visual_effects.py."""
+    __tablename__ = "codex_visual_effect"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    element: str = Field(primary_key=True, max_length=320)
+    kind: str = Field(max_length=40)
+    label: str | None = Field(default=None, max_length=200)
+    effect: str = Field(max_length=40)
+    params: dict = Field(sa_column=Column(JSON, nullable=False))
+    updated_by: str = Field(max_length=200)
+
+
+class ArtDirection(Versioned, table=True):
+    """Fiche « direction artistique » d'un univers (CDC « Direction artistique par univers », DAU-2). Seule la partie
+    « effets visuels de combat » existe pour l'instant (CDC « Effets visuels de combat », lot 4, EV-10) ; les parties
+    images, son, voix et interface viendront avec le lot 0 de ce CDC."""
+    __tablename__ = "codex_art_direction"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    effects: dict | None = Field(default=None, sa_column=Column(JSON))
+    updated_by: str = Field(max_length=200)
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 
