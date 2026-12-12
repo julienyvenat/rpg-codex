@@ -495,7 +495,9 @@ class PreparationMixin:
                     raise DomainError("conflict")  # un élément improvisé n'appartient pas au plan de préparation
                 fields = {"position": value.position, "npc_id": value.npc_id,
                           "text": value.text.model_dump(exclude_none=True) if value.text else None,
-                          "data": loot_data(value.kind, value.data), "media": value.media, "origin": value.origin,
+                          # Un butin « à revoir » sans contenu antérieur (sortie manquante, échec du modèle) reste vide.
+                          "data": value.data if value.status == "error" and not value.data else loot_data(value.kind, value.data),
+                          "media": value.media, "origin": value.origin,
                           "license": value.license.model_dump(exclude_none=True) if value.license else None,
                           "status": value.status, "error_code": value.error_code, "source_hash": value.source_hash}
                 if row is not None and all(getattr(row, name) == child for name, child in fields.items()):

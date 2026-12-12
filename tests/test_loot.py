@@ -224,3 +224,16 @@ def test_prepared_loot_follows_the_universe_archive(setup, actors, tmp_path):
     kept = restored.get_prepared_element(owner, U, element_id("scene/dock", "loot", "encounter/ambush"))
     assert kept["data"] == access.get_prepared_element(owner, U, kept["id"])["data"]
     target.dispose()
+
+
+def test_a_loot_to_review_without_content_never_blocks_the_scene_preparation(setup, actors):
+    """Sortie manquante ou échec du modèle : le butin passe « à revoir », vide ; le reste de la scène est enregistré."""
+    access, _, owner = setup
+    with_encounters(access, owner)
+    failed = element("loot", "location/port", None, "port", data={}, status="error", error_code="missing_output")
+    report = access.store_prepared_elements(preparer(actors), U, "scene/dock", submit(0, *five(), failed))
+    assert len(report["written"]) == 6
+    row = access.get_prepared_element(owner, U, element_id("scene/dock", "loot", "location/port"))
+    assert row["status"] == "error" and row["data"] == {}
+    with failure("validation_error"):  # un butin prêt garde la forme d'un butin
+        access.store_prepared_elements(preparer(actors), U, "scene/dock", submit(0, loot("location/port", "p", {"coins": {}})))

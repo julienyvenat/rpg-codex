@@ -106,7 +106,10 @@ butin répond `schema_not_initialized`.
   le MJ (ou le MJ IA) le pose dans l'inventaire du groupe de rpg-characters comme trouvé.
 - **Improvisé en partie** (BU-9) : `add_improvised_element` avec `kind: loot`, dans une scène, écrit le butin dans la
   **version de la campagne** (session et auteur `human_gm` / `ai_gm`), avec les mêmes contrôles de contenu. La table
-  l'écrit avec sa délégation `write` ; le MJ IA, en lecture seule sur le codex, passe par elle.
+  l'écrit avec sa délégation `write` ; le MJ IA, en lecture seule sur le codex, passe par elle. Une campagne encore
+  sans version propre (rattachée avant le schéma 9) l'écrit dans l'univers de base, comme toute improvisation.
+- **À revoir** : un butin en erreur (`status: error`, sortie manquante ou échec du modèle) peut rester vide ; seul un
+  butin prêt est validé. Il ne bloque jamais l'enregistrement du reste de la scène.
 - **Sans doublon** : `add_improvised_element` accepte une clé `key` (`live-<12 hex>`) dérivée de l'opération de
   l'appelant. Le même renvoi (après une coupure) rend le même élément ; un contenu différent sous la même clé répond
   `conflict`. Sans clé, une clé aléatoire est tirée comme avant.
