@@ -116,11 +116,16 @@ class MerchantData(StrictModel):
 
 
 ELEMENT_DATA = {"loot": LootData, "merchant": MerchantData}
+# Ton d'une scène (Pupitre d'ambiance, lot 2 : PA-1, PA-2), dans le vocabulaire de la bibliothèque libre de rpg-media ;
+# les modes (narration, exploration, combat) suivent la partie, une scène ne les porte pas.
+SCENE_AMBIANCES = ("calme", "tension", "mystere", "victoire", "repos", "taverne")
 
 
 def loot_data(kind, data):
-    """Données d'un élément : un butin ou un marchand est validé et rangé sous sa forme canonique ; les autres types
-    passent tels quels."""
+    """Données d'un élément : un butin ou un marchand est validé et rangé sous sa forme canonique ; le ton d'une musique
+    (`ambiance`, facultatif) est contrôlé ; les autres types passent tels quels."""
+    if kind == "music" and isinstance(data, dict) and "ambiance" in data and data["ambiance"] not in SCENE_AMBIANCES:
+        raise DomainError("validation_error")
     if kind not in ELEMENT_DATA:
         return data
     try:
