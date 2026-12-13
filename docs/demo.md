@@ -37,8 +37,9 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 4 |
+| `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
 
-Passages désactivés, en attente de la livraison de leur CDC : `pupitre`, `vision`, `inventaire-de-groupe`, `xp`.
+Passages désactivés, en attente de la livraison de leur CDC : `pupitre`, `inventaire-de-groupe`, `xp`.
 
 ## Ajouter ou activer un passage (PRS-12, PRS-14)
 
