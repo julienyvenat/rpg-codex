@@ -131,6 +131,21 @@ marchand répond `schema_not_initialized`.
   caché ni difficulté. Improvisé en partie (`add_improvised_element`, `kind: merchant`), il va dans la version de la
   campagne, comme un butin.
 
+## Ambiance préparée d'une scène (CDC Pupitre d'ambiance, lot 2 : PA-1, PA-2)
+
+La musique préparée d'une scène (`music`, clé `main`) porte le **ton** de la scène dans `data.ambiance` : `calme`,
+`tension`, `mystere`, `victoire`, `repos` ou `taverne`, le vocabulaire de la bibliothèque libre de rpg-media. Les modes
+(`narration`, `exploration`, `combat`) suivent la partie et ne se préparent pas. Aucun ton : la scène garde l'ambiance du
+mode (préparations d'avant ce lot). Pas de migration : le champ est facultatif, contrôlé à chaque écriture
+(`store_prepared_elements`, correction, improvisation ; `validation_error` sinon).
+
+- **Proposé par l'IA** : l'agent de préparation choisit le ton avec l'humeur et la recherche de la musique.
+- **Modifiable par le MJ seulement** : le créateur le change au Studio (écran Préparation, « Ton de l'ambiance ») ; la
+  musique devient « corrigée à la main » et l'agent ne la réécrit plus (PS-6). Un joueur reçoit `forbidden`. Une musique de
+  banque garde sa source et sa licence : le Studio les renvoie avec la correction.
+- **En partie** : la table met ce ton au lancement de la scène, avec la musique préparée, sauf ambiance verrouillée par
+  le MJ (rpg-table, `docs/ambiance.md`).
+
 ## Agent de préparation : scope `codex:prepare`
 
 La préparation a lieu dans le Studio, avant toute campagne : la délégation par campagne (`codex_service_grant`) ne s'y
