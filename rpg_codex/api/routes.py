@@ -311,7 +311,7 @@ def decide_house_rule(slug: Slug, rule_slug: Slug, decision: HouseRuleDecision, 
 
 # ---------- Préparation du scénario en amont (lot 0) : voir docs/preparation.md ----------
 Owner = Annotated[LocalId, Query()]
-ElementKindQuery = Literal['narration', 'image', 'music', 'npc_line', 'waiting_text', 'loot']
+ElementKindQuery = Literal['narration', 'image', 'music', 'npc_line', 'waiting_text', 'loot', 'merchant']
 
 
 @router.get('/preparation/queue')

@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -33,6 +33,7 @@ MIGRATION_TABLES = {
     15: (),
     16: ("codex_visual_effect", "codex_art_direction"),  # effets visuels de combat, lot 4 (EV-9, EV-10)
     17: (),  # butin préparé et improvisé, lot 2 (BU-8, BU-9) : type d'élément préparé « loot »
+    18: (),  # marchand préparé, lot 4 (BU-15) : type d'élément préparé « merchant »
 }
 
 
@@ -447,6 +448,7 @@ def _map_walls_v15(connection):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
+# Migration 18 (lot 4) rejoue la même reconstruction pour le type « merchant » (BU-15).
 # ---------------------------------------------------------------------------------------------------------------------
 def _prepared_loot_v17(connection):
     table = PreparedElement.__table__
@@ -497,8 +499,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _npc_identity_v14(connection)
             elif version == 15:
                 _map_walls_v15(connection)
-            elif version == 17:
-                _prepared_loot_v17(connection)
+            elif version in (17, 18):
+                _prepared_loot_v17(connection)  # même reconstruction : la contrainte des types suit le modèle
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
