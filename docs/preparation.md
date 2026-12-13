@@ -22,9 +22,9 @@ ignore ces tables, et les outils de préparation comme un import qui en contient
 ## Éléments préparés
 
 - **Rattachement** : une scène (`scene/<slug>`) ou l'univers lui-même (stock de textes d'attente, PS-7).
-- **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`, `loot` (butin, voir plus bas). Une scène
-  peut tout porter ; l'univers ne porte que des `waiting_text`.
-- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente, cachette d'un butin), `<npc>#<n>`
+- **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`, `loot` (butin, voir plus bas),
+  `merchant` (marchand, voir plus bas). Une scène peut tout porter ; l'univers ne porte que des `waiting_text`.
+- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente, cachette d'un butin, marchand), `<npc>#<n>`
   (réplique d'un PNJ présent), `encounter/<slug>` ou `location/<slug>` (butin d'une rencontre ou du lieu de la scène),
   `live-<hex>` (élément improvisé). L'id `prepared/…` est dérivé de (rattachement, type, clé) : il est le même d'une
   préparation à l'autre et d'un export à l'import.
@@ -113,6 +113,23 @@ butin répond `schema_not_initialized`.
 - **Sans doublon** : `add_improvised_element` accepte une clé `key` (`live-<12 hex>`) dérivée de l'opération de
   l'appelant. Le même renvoi (après une coupure) rend le même élément ; un contenu différent sous la même clé répond
   `conflict`. Sans clé, une clé aléatoire est tirée comme avant.
+
+## Marchand préparé (CDC Butin, lot 4 : BU-15)
+
+Migration **18** (`rpg-codex migrate`) : le type `merchant` entre dans la contrainte des éléments préparés. Avant elle, tout
+marchand répond `schema_not_initialized`.
+
+- **Rattachement** : une scène, clé `<n>` (le marchand n de la scène) ; jamais le stock de l'univers.
+- **Contenu** (`data`, validé et rangé sous sa forme canonique) : `name` localisé, `npc_id` (`npc/<slug>`, facultatif),
+  `kind` (`blacksmith`, `general_store`, `stable`, `alchemist`, `magic_shop`) et `settlement` (`village`, `town`,
+  `city`) pour un stock généré, `stock` (au plus 100 marchandises, de la forme d'un objet de butin, plus `hidden` : stock
+  caché), `haggle_dc` (difficulté de marchandage, 1 à 40) et `buys` (rachète-t-il aux joueurs, oui par défaut). Il faut
+  un stock, ou `kind` et `settlement` pour que la table le génère à partir des règles (action `merchant_stock` de
+  rpg-rules, avec une graine). Prix d'un objet du SRD et prix de rachat (moitié, BU-18) viennent du moteur de règles ;
+  un `price` donné ici est le prix du MJ.
+- **MJ seul** : comme tout élément préparé ; un joueur ne voit le marchand qu'à travers l'étal de la table, sans stock
+  caché ni difficulté. Improvisé en partie (`add_improvised_element`, `kind: merchant`), il va dans la version de la
+  campagne, comme un butin.
 
 ## Agent de préparation : scope `codex:prepare`
 

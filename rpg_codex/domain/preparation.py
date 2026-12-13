@@ -35,7 +35,7 @@ from .repository import DomainError, current_version_in_session, snapshot
 from .schemas import SENSITIVE_THEMES, SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
 from .versions import routed
 
-KINDS = ("narration", "image", "music", "npc_line", "waiting_text", "loot")
+KINDS = ("narration", "image", "music", "npc_line", "waiting_text", "loot", "merchant")
 STATUSES = ("in_progress", "ready", "error")
 SCENE_KINDS = KINDS
 UNIVERSE_KINDS = ("waiting_text",)
@@ -43,7 +43,7 @@ MAX_ELEMENT_BYTES = 32 * 1024
 MAX_ELEMENTS = 200
 MAX_POSITION = 1000
 KEY = rf"main|[0-9]{{1,3}}|{SLUG}/{SLUG}#[0-9]{{1,3}}|(?:encounter|location)/{SLUG}|live-[0-9a-f]{{12}}"
-ElementKind = Literal["narration", "image", "music", "npc_line", "waiting_text", "loot"]
+ElementKind = Literal["narration", "image", "music", "npc_line", "waiting_text", "loot", "merchant"]
 ElementKey = Annotated[str, StringConstraints(pattern=rf"^(?:{KEY})$", max_length=200)]
 PreparedId = Annotated[str, StringConstraints(pattern=rf"^prepared/{SLUG}$", max_length=200)]
 SourceHash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -90,12 +90,41 @@ class LootData(StrictModel):
     coins: dict[Currency, Annotated[int, Field(ge=0, le=10_000_000)]] = Field(default_factory=dict, max_length=10)
 
 
+class MerchantItem(LootItem):
+    """Marchandise : objet du SRD (prix du moteur de règles) ou préparé (prix donné ici). `hidden` : stock caché,
+    que le MJ ne montre qu'à la demande ; jamais envoyé aux joueurs avant."""
+    hidden: bool = False
+
+
+class MerchantData(StrictModel):
+    """Marchand d'une scène (clé `<n>`, BU-15) : lieu, stock et prix préparés, difficulté de marchandage (MJ seul).
+    Sans stock préparé, la table le génère à partir des règles (`kind`, `settlement`) et d'une graine."""
+    name: Localized
+    npc_id: Annotated[str, StringConstraints(pattern=rf"^npc/{SLUG}$", max_length=200)] | None = None
+    kind: Literal["blacksmith", "general_store", "stable", "alchemist", "magic_shop"] | None = None
+    settlement: Literal["village", "town", "city"] | None = None
+    stock: list[MerchantItem] = Field(default_factory=list, max_length=100)
+    haggle_dc: int | None = Field(default=None, ge=1, le=40)
+    # Rachète-t-il ce que les joueurs vendent ? (prix de rachat : moitié du prix, BU-18, calculé par le moteur)
+    buys: bool = True
+
+    @model_validator(mode="after")
+    def stocked(self):
+        if not self.stock and (self.kind is None or self.settlement is None):
+            raise ValueError("A merchant needs a stock, or a kind and a settlement to generate one")
+        return self
+
+
+ELEMENT_DATA = {"loot": LootData, "merchant": MerchantData}
+
+
 def loot_data(kind, data):
-    """Données d'un élément : un butin est validé et rangé sous sa forme canonique ; les autres types passent tels quels."""
-    if kind != "loot":
+    """Données d'un élément : un butin ou un marchand est validé et rangé sous sa forme canonique ; les autres types
+    passent tels quels."""
+    if kind not in ELEMENT_DATA:
         return data
     try:
-        return LootData.model_validate(data).model_dump(exclude_none=True)
+        return ELEMENT_DATA[kind].model_validate(data).model_dump(exclude_none=True)
     except ValueError:
         raise DomainError("validation_error") from None
 
@@ -224,6 +253,8 @@ def check_key(kind, key, npc_id, *, improvised):
         ok = key.isdigit()
     elif kind == "loot":
         ok = key.isdigit() or key.startswith(("encounter/", "location/"))
+    elif kind == "merchant":
+        ok = key.isdigit()
     else:
         ok = "#" in key and npc_id is not None and key.split("#", 1)[0] == npc_id
     if not ok or (kind == "npc_line") != (npc_id is not None) and not improvised:
@@ -281,9 +312,9 @@ def prepared_schema(session):
         raise DomainError("schema_not_initialized")
 
 
-def loot_schema(session):
-    """Le type « loot » n'est admis qu'à partir du schéma 17 (`rpg-codex migrate`)."""
-    if current_version_in_session(session) < 17:
+def loot_schema(session, kind="loot"):
+    """Le type « loot » n'est admis qu'à partir du schéma 17, « merchant » du schéma 18 (`rpg-codex migrate`)."""
+    if current_version_in_session(session) < {"loot": 17, "merchant": 18}[kind]:
         raise DomainError("schema_not_initialized")
 
 
@@ -486,6 +517,8 @@ class PreparationMixin:
                     raise DomainError("validation_error")
                 if value.kind == "loot":
                     self._loot_anchor(session, universe_id, scene, value.key)
+                elif value.kind == "merchant":
+                    loot_schema(session, "merchant")
                 ident = element_id(owner_id, value.kind, value.key)
                 row = session.get(PreparedElement, (ident, universe_id))
                 if row is not None and row.corrected:
@@ -720,10 +753,10 @@ class PreparationMixin:
             prepared_schema(session)
             self._in_campaign(session, actor, universe_id, campaign_ref, "write")
             scene = self._owner_entity(session, universe_id, value.owner_id)
-            if value.kind == "loot" and scene is None:
-                raise DomainError("validation_error")  # un butin appartient à une scène, jamais au stock de l'univers
-            if value.kind == "loot":
-                loot_schema(session)
+            if value.kind in ELEMENT_DATA and scene is None:
+                raise DomainError("validation_error")  # butin et marchand appartiennent à une scène, pas au stock de l'univers
+            if value.kind in ELEMENT_DATA:
+                loot_schema(session, value.kind)
             key = value.key or "live-" + uuid.uuid4().hex[:12]
             data = loot_data(value.kind, value.data)
             text = value.text.model_dump(exclude_none=True) if value.text else None

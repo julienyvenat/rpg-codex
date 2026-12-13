@@ -181,7 +181,7 @@ def test_migration_17_accepts_loot_and_keeps_prepared_elements(tmp_path, actors)
     access.link_campaign(owner, U, "campaign/a")
     with_encounters(access, owner)
     access.store_prepared_elements(agent, U, "scene/dock", submit(0, *five()))
-    assert migrate(engine) == 17
+    assert migrate(engine, target_version=17) == 17
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     access.store_prepared_elements(agent, U, "scene/dock", submit(0, loot("1", "x")))
     assert access.list_prepared_elements(owner, U, owner_id="scene/dock")["total"] == 6
