@@ -170,7 +170,7 @@
      "title": {"fr": "Le pupitre d'ambiance", "en": "The ambiance desk"},
      "feature": {"fr": "L'hôte change la musique et lance un bruitage", "en": "The host changes the music and plays a sound effect"},
      "cdc": ["JDR 4.0 - CDC Pupitre d'ambiance"]},
-    {"id": "vision", "scene_id": "scene/la-porte", "enabled": false, "minutes": 2,
+    {"id": "vision", "scene_id": "scene/la-porte", "enabled": true, "minutes": 2,
      "title": {"fr": "Murs et lumière", "en": "Walls and light"},
      "feature": {"fr": "La porte bloque la vue, la lanterne n'éclaire qu'autour d'elle", "en": "The door blocks sight, the lantern only lights its surroundings"},
      "cdc": ["JDR 4.0 - CDC Murs, portes, vision et éclairage"]},
