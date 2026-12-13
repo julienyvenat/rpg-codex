@@ -141,7 +141,9 @@ mode (préparations d'avant ce lot). Pas de migration : le champ est facultatif,
 
 - **Proposé par l'IA** : l'agent de préparation choisit le ton avec l'humeur et la recherche de la musique.
 - **Modifiable par le MJ seulement** : le créateur le change au Studio (écran Préparation, « Ton de l'ambiance ») ; la
-  musique devient « corrigée à la main » et l'agent ne la réécrit plus (PS-6). Un joueur reçoit `forbidden`. Une musique de
+  musique devient « corrigée à la main » et l'agent ne la réécrit plus (PS-6). Le Studio ne le propose qu'une fois la
+  musique prête ou en erreur : corrigée pendant sa préparation, elle ne recevrait jamais son fichier. Un joueur reçoit
+  `forbidden`. Une musique de
   banque garde sa source et sa licence : le Studio les renvoie avec la correction.
 - **En partie** : la table met ce ton au lancement de la scène, avec la musique préparée, sauf ambiance verrouillée par
   le MJ (rpg-table, `docs/ambiance.md`).

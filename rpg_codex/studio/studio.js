@@ -215,7 +215,8 @@ function prepLoot(row,card,name,owner){const data=row.data||{},text=value=>value
 // Ton de la scène (Pupitre d'ambiance, lot 2 : PA-2) : proposé par l'IA, la table le met au lancement de la scène.
 // Une musique de banque garde sa source et sa licence (CC BY) : la correction les renvoie telles quelles.
 const prepTones={calme:'Calme',tension:'Tension',mystere:'Mystère',victoire:'Victoire',repos:'Repos',taverne:'Taverne'};
-function prepTone(row,card,name,owner){const data=row.data||{};if(!S.context.can_edit){card.append(el('p','Ton : '+(prepTones[data.ambiance]||'selon le mode'),'muted'));return;}
+// Musique encore en préparation : une correction la sortirait de la préparation et son fichier ne viendrait jamais.
+function prepTone(row,card,name,owner){const data=row.data||{};if(!S.context.can_edit||row.status==='in_progress'){card.append(el('p','Ton : '+(prepTones[data.ambiance]||'selon le mode')+(S.context.can_edit?' · modifiable quand la musique est prête':''),'muted'));return;}
  const tone=select(Object.entries(prepTones),data.ambiance||'');tone.firstChild.textContent='Selon le mode (aucun ton)';field('Ton de l’ambiance',tone,card);
  card.append(named(button('Enregistrer le ton',async()=>{const value={...data};if(tone.value)value.ambiance=tone.value;else delete value.ambiance;const bank=row.origin==='sound_bank'&&row.license?{origin:'sound_bank',license:row.license}:{};await api(prepPath(row)+query(),{method:'PATCH',json:{expected_revision:row.revision,data:value,...bank}});status('Ton enregistré : il ne sera jamais écrasé par l’IA.');await showPreparedScene(owner);}),'Enregistrer le ton · '+name));}
 async function showPreparedScene(owner){const node=content('Préparation · '+prepName(owner)),generation=screen;const items=(await api(base()+'/prepared'+query({owner_id:owner,limit:200}))).items;if(generation!==screen)return;
