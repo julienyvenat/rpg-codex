@@ -24,20 +24,21 @@ utilisateur connecté : c'est assumé pour une démo fictive, les écrans de jeu
 Tous les textes sont en français et en anglais. Chaque fiche est validée par les schémas du codex, chaque référence
 pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à la dernière par leurs issues.
 
-## Déroulé (passages activés, 30 minutes)
+## Déroulé (passages activés, 32 minutes)
 
 | Passage | Scène | Fonctionnalité | Minutes |
 |---|---|---|---|
 | `arrivee` | Le quai | Narration du MJ IA, scène préparée, ambiance sonore | 4 |
+| `garde-fous` | Le quai | Limites privées, avertissement anonyme, « Corriger » et « Annuler le dernier tour » | 1 |
 | `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 5 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 4 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 8 |
+| `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 4 |
 
-Passages désactivés, en attente de la livraison de leur CDC : `garde-fous`, `pupitre`, `vision`, `effets-de-combat`,
-`inventaire-de-groupe`, `xp`.
+Passages désactivés, en attente de la livraison de leur CDC : `pupitre`, `vision`, `inventaire-de-groupe`, `xp`.
 
 ## Ajouter ou activer un passage (PRS-12, PRS-14)
 
