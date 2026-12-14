@@ -31,6 +31,30 @@ Les refs sont validées ici par forme/type/édition ; leur résolution distante
 et validation statistique appartiennent au ticket 05. Les indices portent
 texte, mode de découverte et liste de cibles existantes du même univers.
 
+## Personnages prêts à jouer (`data.pregens`, YVE-120 R-5)
+
+Un scénario peut proposer jusqu'à 6 personnages prêts à jouer dans
+`data.pregens` (liste, vide par défaut ; aucun nouveau type ni migration).
+Chaque entrée porte un `id` slug unique dans le scénario, un `name` et un
+`summary` bilingues (accroche montrée dans « Rejoindre »), puis :
+
+- soit les trois références de création rules `class_ref` (`class/<slug>`),
+  `species_ref` (`species/<slug>`) et `background_ref` (`background/<slug>`),
+  ensemble ou pas du tout ;
+- soit une `text_sheet` bilingue (fiche en texte seul, univers sans système
+  de règles, ≤ 20000 caractères par langue) ; les deux sont permis ;
+- `portrait_prompt` (≤ 600 caractères) et `portrait_asset`
+  (`media:asset/<uuid>`, portrait produit par l'architecte), facultatifs.
+
+Les références nouvelles (absentes de la version précédente du scénario)
+sont confirmées par rpg-rules dans l'édition de l'univers
+(`GET /api/v1/editions/{edition}/entities/{type}/{slug}`) : 404 →
+`validation_error`, rules injoignable → `service_unavailable`. Un
+changement d'édition est refusé tant qu'un prêt-à-jouer porte des
+références rules. Les chemins `data.pregens`, `data.pregens.name`, etc.
+s'utilisent dans `field_visibility` comme les autres listes ; la recherche
+indexe noms, accroches et fiches texte, pas les références ni l'asset.
+
 `AccessService.list_children` vérifie l'accès au parent demandé, filtre les
 enfants puis calcule total/pagination. Ordre : position, id. Reorder demande
 la liste complète des enfants du parent/type avec nouvelles positions et

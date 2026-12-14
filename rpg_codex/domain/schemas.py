@@ -153,6 +153,36 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
+PREGEN_REFS = {"class_ref": "class", "species_ref": "species", "background_ref": "background"}
+UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+class Pregen(StrictModel):
+    """Personnage prêt à jouer d'un scénario (« Rejoindre ») : références rules (les trois) ou fiche en texte seul, ou les deux."""
+    id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+    name: Localized
+    summary: Localized | None = None
+    class_ref: Annotated[str, StringConstraints(pattern=rf"^class/{SLUG}$", max_length=128)] | None = None
+    species_ref: Annotated[str, StringConstraints(pattern=rf"^species/{SLUG}$", max_length=128)] | None = None
+    background_ref: Annotated[str, StringConstraints(pattern=rf"^background/{SLUG}$", max_length=128)] | None = None
+    text_sheet: Localized | None = None
+    portrait_prompt: str | None = Field(default=None, min_length=1, max_length=600)
+    portrait_asset: Annotated[str, StringConstraints(pattern=rf"^media:asset/{UUID_RE}$", max_length=60)] | None = None
+
+    @model_validator(mode="after")
+    def sheet(self):
+        refs = [getattr(self, key) is not None for key in PREGEN_REFS]
+        if any(refs) and not all(refs):
+            raise ValueError("A pregen needs its class, species and background references together")
+        if not all(refs) and self.text_sheet is None:
+            raise ValueError("A pregen needs rules references or a text sheet")
+        # bornes compatibles avec rpg-characters (nom ≤ 200, description ≤ 16000) : un siège ne doit jamais échouer
+        for value, limit in ((self.name, 120), (self.summary, 2000), (self.text_sheet, 20000)):
+            if value is not None and any(len(text or "") > limit for text in (value.en, value.fr)):
+                raise ValueError("Pregen text too long")
+        return self
+
+
 # Garde-fous de table (GF-5) : même liste de thèmes que « Mes limites » de rpg-hub (`rpg_hub/core/limits.py`, THEMES) ;
 # les identifiants doivent rester identiques dans les deux dépôts.
 SENSITIVE_THEMES = ("sexual-content", "sexual-violence", "torture", "gore", "harm-to-children", "animal-cruelty",
@@ -182,6 +212,7 @@ class ScenarioData(StrictModel):
     premise: Localized | None = None
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
+    pregens: list[Pregen] = Field(default_factory=list, max_length=6)
     # Déclaration du créateur (Studio, REST, MCP) : fait foi dès qu'elle existe, même vide ; jamais écrite par l'IA.
     # Absente (None) tant que rien n'est déclaré : les scénarios existants gardent leurs données à l'identique.
     sensitive_themes: list[SensitiveTheme] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
@@ -190,6 +221,12 @@ class ScenarioData(StrictModel):
     proposed_sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
     # Absent (None) tant que le scénario n'en prévoit pas : les scénarios existants gardent leurs données à l'identique.
     milestones: list[Milestone] | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_pregens(self):
+        if len({pregen.id for pregen in self.pregens}) != len(self.pregens):
+            raise ValueError("Duplicate pregen id")
+        return self
 
     @model_validator(mode="after")
     def unique_themes(self):
@@ -410,6 +447,8 @@ class EntityCreate(StrictModel):
             raise ValueError("Id type mismatch: universe_id must start with 'universe/'")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
         self.data = clean_data(validated.model_dump())
+        if self.type == "scenario" and not self.data.get("pregens"):
+            self.data.pop("pregens", None)  # liste vide non stockée : données et archives antérieures inchangées
         allowed = {"name", "body", "tags", "sources", "data"}
         allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:

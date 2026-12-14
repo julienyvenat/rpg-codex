@@ -23,7 +23,7 @@ from .identities import IdentitiesMixin
 from .visual_effects import VisualEffectsMixin
 from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
-from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
+from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
@@ -527,7 +527,18 @@ class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin,
         key = {"npc": "stat_block", "item": "rules_ref", "encounter": "creatures"}.get(entity_type)
         return deepcopy(data.get(key)) if key else None
 
+    def _check_pregens(self, session, value, current):
+        """Options de personnage des prêts-à-jouer confirmées par rpg-rules dans l'édition de l'univers (seulement les nouvelles)."""
+        pregens = lambda entity: entity.data.get("pregens", []) if entity is not None and entity.type == "scenario" else []  # noqa: E731
+        known = {pregen.get(key) for pregen in pregens(current) for key in PREGEN_REFS}
+        wanted = sorted({pregen[key] for pregen in pregens(value) for key in PREGEN_REFS if pregen.get(key)} - known)
+        if wanted:
+            edition_id = self.repository._universe(session, value.universe_id).edition_id
+            for ref in wanted:
+                self.rules.check_ref(edition_id, ref)
+
     def _prepare_rules(self, session, value, current=None):
+        self._check_pregens(session, value, current)
         bindings = self._rules_bindings(value.type, value.data)
         old_bindings = self._rules_bindings(current.type, current.data) if current is not None else []
         if not bindings and not old_bindings:

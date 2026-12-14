@@ -40,8 +40,9 @@ def segments(value):
             else:
                 for key, content in child.items():
                     # Thèmes sensibles (garde-fous) : identifiants de réglage, jamais du contenu à chercher.
-                    if key not in {"id", "ref", "edition_id", "mode", "sources", "sensitive_themes", "proposed_sensitive_themes"} \
-                            and not key.endswith("_id") and not key.endswith("_ids"):
+                    if key not in {"id", "ref", "edition_id", "mode", "sources", "portrait_asset", "sensitive_themes",
+                                   "proposed_sensitive_themes"} \
+                            and not key.endswith("_id") and not key.endswith("_ids") and not key.endswith("_ref"):
                         visit(content, path + "." + key, lang)
         elif isinstance(child, list):
             for content in child:
