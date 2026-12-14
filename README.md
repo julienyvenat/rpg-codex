@@ -1,5 +1,7 @@
 # rpg-codex
 
+[![tests](https://github.com/julienyvenat/rpg-codex/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-codex/actions/workflows/tests.yml)
+
 Service FastAPI/SQLModel de la plateforme JDR : univers et lore bilingue,
 scénarios structurés, PNJ/objets référencés dans rules, projections MJ/joueurs,
 recherche textuelle/sémantique, archives Obsidian, API REST et MCP HTTP/stdio.
