@@ -29,6 +29,15 @@ class Membership:
         self.unavailable = False
         self.calls = []
 
+    co_creators = frozenset()  # (subject, universe_id) : co-créateurs courants selon le hub
+
+    def co_creator(self, subject, universe_id):
+        self.calls.append((subject, universe_id))
+        if self.unavailable:
+            raise RuntimeError("private upstream message")
+        active = (subject, universe_id) in self.co_creators
+        return {"subject": subject, "universe_id": universe_id, "active": active, "role": "co_creator" if active else None}
+
     def check(self, subject, campaign_ref=None):
         self.calls.append((subject, campaign_ref))
         if self.unavailable:
@@ -46,14 +55,14 @@ def actors(tmp_path):
     path.write_text(json.dumps({"keys": [public]}))
     verifier = IdentityVerifier(Settings(development=True, jwks_file=path, issuer="urn:rpg:dev:local"))
 
-    def actor(sub="user/owner", campaigns=None, scopes=None, roles=None):
+    def actor(sub="user/owner", campaigns=None, scopes=None, roles=None, **extra):
         service = sub.startswith("service/")
         now = int(time.time())
         claims = dict(iss="urn:rpg:dev:local", aud="rpg-codex", sub=sub, iat=now, nbf=now,
                       exp=now+120, jti=str(uuid4()), token_use="service" if service else "user",
                       scope=scopes if scopes is not None else ["codex:read", "codex:write", "codex:reveal"],
                       campaigns=campaigns if campaigns is not None else {"campaign/a": "gm", "campaign/b": "gm"},
-                      roles=roles if roles is not None else ["service"] if service else ["user"])
+                      roles=roles if roles is not None else ["service"] if service else ["user"], **extra)
         token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "access-key", "typ": "at+jwt"})
         return verifier.actor(token)
     return actor
@@ -130,8 +139,8 @@ def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, 
         AccessService(repo)
     with failure("schema_not_initialized"):  # new code refuses to write a pre-7 schema
         repo.create_entity(visible("other", universe="legacy"))
-    assert migrate(engine) == 9 and migrate(engine) == 9
-    assert current_version(engine) == 9
+    assert migrate(engine) == 18 and migrate(engine) == 18
+    assert current_version(engine) == 18
     membership = Membership()
     access = AccessService(Repository(engine), membership, RulesFixture())
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"

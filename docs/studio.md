@@ -84,3 +84,24 @@ la session SSO réelle propriétaire/joueur, la projection et les révélations,
 les formulaires, règles/archives, conflits, indisponibilité et expiration.
 
 Importer un univers extérieur : le bouton **Importer un univers** prépare des fichiers, pages web, API JSON et ressources MCP, avec aperçu modifiable puis création privée. Voir [le guide](external-import.md) pour les formats, la correspondance JSON et les limites.
+
+## Préparation
+
+L'onglet **Préparation** suit la préparation automatique des scènes (CDC Préparation du scénario, lot 3) : état de
+chaque scène (à faire, en cours, prête, à revoir), puis, par scène, écoute des voix et de l'ambiance, aperçu de
+l'image, licence des sons de banque, correction des textes, remplacement d'un fichier et regénération. Une correction
+n'est jamais écrasée par l'IA. Détails et routes : [préparation](preparation.md#studio--avancement-écoute-et-corrections-lot-3).
+
+## Univers par chat
+
+- **Tableau de bord** : le bilan de l'univers (durée estimée, complexité, niveau conseillé), ses manques, les règles de
+  calcul et la liste de tâches (portraits, voix, images de lieux, scènes). « Lancer la liste de tâches » remet en file
+  ce qui manque. C'est le même calcul que dans le chat de l'IA.
+- **À confirmer** : chaque modification de l'IA sur un élément corrigé à la main, avec l'avant et l'après. Choisir
+  « Garder ma version » ou « Confirmer la nouvelle version ». En dessous, « Annuler le dernier appel » ou « Tout annuler »
+  défait les écritures d'une conversation de l'IA.
+- **Assistant IA** : discuter avec sa propre IA (clé OpenRouter ou OpenAI du membre, jamais celle de la plateforme),
+  qui suit le guide de création et écrit directement dans l'univers. Créateur et co-créateurs seulement. « Annuler les
+  écritures de cette conversation » les défait toutes.
+
+Voir [univers par chat](universe-chat.md).

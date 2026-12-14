@@ -6,7 +6,7 @@ import pytest
 
 from rpg_codex.config import Settings
 from rpg_codex.core.rules import RulesProvider, apply_overrides
-from rpg_codex.core.observability import REQUEST_ID
+from rpg_codex.core.observability import CONTEXT, begin
 from rpg_codex.domain.schemas import EntityCreate, EntityPatch
 from tests.rules_fixture import RulesFixture
 from tests.test_access import actors, engine, failure, player, setup, visible
@@ -49,11 +49,11 @@ def mock_provider(change=None, max_bytes=1048576):
 def test_actual_http_envelope_schema_overrides_and_legal_text():
     provider, seen = mock_provider()
     request_id = "11111111-1111-4111-8111-111111111111"
-    context_token = REQUEST_ID.set(request_id)
+    context_token = begin(request_id)
     try:
         loaded = provider.load(BASE)
     finally:
-        REQUEST_ID.reset(context_token)
+        CONTEXT.reset(context_token)
     assert all(request.headers["X-Request-ID"] == request_id for request in seen)
     result = apply_overrides(loaded, {"hit_points": 30, "resistances": ["fire"],
                                     "actions": {"en": [{"name": "Howl", "text_md": "Custom howl."}]}}, lang="fr")

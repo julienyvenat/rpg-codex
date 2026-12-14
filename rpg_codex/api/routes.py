@@ -3,15 +3,26 @@ import json
 from urllib.parse import urlencode
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
+from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
+from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
+from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
+                                         PreparedRegenerate, UsageRecord)
+from rpg_codex.domain.pending import PendingDecision, UndoRequest
 from rpg_codex.domain.repository import DomainError
-from rpg_codex.domain.schemas import (EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
-                                     RelationKind, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch)
+from rpg_codex.domain.tasks import TaskLaunch, TaskReport
+from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
+                                     RelationKind, RelationPatch, ReorderRequest, StrictModel, UniverseCreate, UniversePatch)
+from rpg_codex.core.assistant import AssistantChat
+from rpg_codex.core.auth import member_token
 from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
@@ -71,8 +82,14 @@ def entity_input(value):
     """Convert the discriminated transport shape through domain validators."""
     try:
         return EntityCreate.model_validate(value.model_dump(exclude_unset=True))
-    except ValidationError:
-        raise DomainError('validation_error') from None
+    except ValidationError as error:
+        raise DomainError('validation_error', validation_details(error, prefix='entity')) from None
+
+
+@router.get('/demo')
+def demo(who: Actor) -> dict:
+    """Paquet de la démo de recette, lisible par tout utilisateur connecté (contenu synthétique, docs/demo.md)."""
+    return package()
 
 
 @router.get('/universes', **PAGE)
@@ -113,8 +130,9 @@ def patch_universe(slug: Slug, value: UniversePatch, who: Actor, service: Access
 
 @router.get('/universes/{slug}/entities', **PAGE)
 def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
-             types: Types = None, tags: Tags = None, limit: Limit = 50, offset: Offset = 0):
-    return service.list_entities(who, uid(slug), campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset)
+             types: Types = None, tags: Tags = None, limit: Limit = 50, offset: Offset = 0, improvised: bool | None = None):
+    return service.list_entities(who, uid(slug), campaign_ref=campaign_ref, lang=lang, types=types, tags=tags, limit=limit, offset=offset,
+                                 improvised=improvised)
 
 
 @router.post('/universes/{slug}/entities', status_code=201, **VIEW)
@@ -291,6 +309,331 @@ def decide_house_rule(slug: Slug, rule_slug: Slug, decision: HouseRuleDecision, 
     return service.decide_house_rule(who, uid(slug), 'house-rule/' + rule_slug, decision)
 
 
+# ---------- Préparation du scénario en amont (lot 0) : voir docs/preparation.md ----------
+Owner = Annotated[LocalId, Query()]
+ElementKindQuery = Literal['narration', 'image', 'music', 'npc_line', 'waiting_text', 'loot', 'merchant']
+
+
+@router.get('/preparation/queue')
+def preparation_queue(who: Actor, service: Access, limit: Limit = 20, offset: Offset = 0) -> dict:
+    """File des scènes et univers à préparer ; agent de préparation seulement (service, scope codex:prepare)."""
+    return service.preparation_queue(who, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/preparation/material')
+def preparation_material(slug: Slug, owner_id: Owner, who: Actor, service: Access) -> dict:
+    return service.preparation_material(who, uid(slug), owner_id)
+
+
+@router.post('/universes/{slug}/preparation/elements')
+def store_prepared_elements(slug: Slug, owner_id: Owner, submit: PreparationSubmit, who: Actor, service: Access) -> dict:
+    return service.store_prepared_elements(who, uid(slug), owner_id, submit)
+
+
+@router.get('/universes/{slug}/preparation/progress')
+def preparation_progress(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                         scenario_id: Annotated[LocalId | None, Query()] = None) -> dict:
+    return service.preparation_progress(who, uid(slug), scenario_id=scenario_id, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/prepared')
+def prepared_elements(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                      owner_id: Annotated[LocalId | None, Query()] = None, kind: ElementKindQuery | None = None,
+                      status: Literal['in_progress', 'ready', 'error', 'corrected'] | None = None,
+                      improvised: bool | None = None, limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_prepared_elements(who, uid(slug), campaign_ref=campaign_ref, owner_id=owner_id, kind=kind, status=status,
+                                          improvised=improvised, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/prepared', status_code=201)
+def add_improvised_element(slug: Slug, value: ImprovisedElementCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Élément inventé en partie (MJ humain ou IA), réintégré dans l'univers et marqué « improvisé »."""
+    return service.add_improvised_element(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/prepared/{element_slug}')
+def prepared_element(slug: Slug, element_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.get_prepared_element(who, uid(slug), 'prepared/' + element_slug, campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/prepared/{element_slug}')
+def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorrection, who: Actor, service: Access,
+                             campaign_ref: Campaign = None) -> dict:
+    """Correction à la main : l'élément ne sera plus jamais regénéré automatiquement."""
+    return service.correct_prepared_element(who, uid(slug), 'prepared/' + element_slug, patch, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/prepared/{element_slug}/regenerate')
+def regenerate_prepared_element(slug: Slug, element_slug: Slug, request: PreparedRegenerate, who: Actor, service: Access,
+                                campaign_ref: Campaign = None) -> dict:
+    return service.regenerate_prepared_element(who, uid(slug), 'prepared/' + element_slug, request, campaign_ref=campaign_ref)
+
+
+# ---------- Studio : écoute et remplacement des médias préparés (lot 3, voir docs/preparation.md) ----------
+MAX_REPLACEMENT_BYTES = 8 * 1024 * 1024  # borne des imports de rpg-media
+MIME_ALIASES = {'audio/x-wav': 'audio/wav', 'audio/wave': 'audio/wav', 'audio/vnd.wave': 'audio/wav', 'audio/mp3': 'audio/mpeg',
+                'image/jpg': 'image/jpeg'}
+MEDIA_BODY = {'requestBody': {'required': True, 'content': {mime: {'schema': {'type': 'string', 'format': 'binary'}}
+                                                            for mime in ('image/png', 'image/jpeg', 'audio/wav', 'audio/mpeg')}}}
+
+
+def prepared_media(request):
+    media = getattr(request.app.state, 'prepared_media', None)
+    if media is None:
+        raise DomainError('service_unavailable')  # CODEX_MEDIA_ORIGIN non configuré : le Studio montre les textes seuls
+    return media
+
+
+@router.get('/universes/{slug}/prepared/{element_slug}/media/{index}')
+def prepared_media_file(slug: Slug, element_slug: Slug, index: Annotated[int, Path(ge=0, le=63)], request: Request,
+                        who: Actor, service: Access, campaign_ref: Campaign = None):
+    """Fichier d'un élément préparé (voix, image, ambiance), relayé depuis rpg-media après contrôle de la vue MJ complète."""
+    element = service.get_prepared_element(who, uid(slug), 'prepared/' + element_slug, campaign_ref=campaign_ref)
+    assets = (element.get('media') or {}).get('assets') or []
+    if not isinstance(assets, list) or index >= len(assets):
+        raise DomainError('not_found')
+    content, mime = prepared_media(request).file(assets[index], uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+@router.post('/universes/{slug}/prepared/{element_slug}/media', openapi_extra=MEDIA_BODY)
+async def replace_prepared_media(slug: Slug, element_slug: Slug, expected_revision: Revision, request: Request, who: Actor,
+                                 service: Access, campaign_ref: Campaign = None) -> dict:
+    """Le créateur remplace le fichier d'un élément (PS-5) : l'élément devient « corrigé à la main » (PS-6)."""
+    import hashlib
+    from uuid import NAMESPACE_URL, uuid5
+    media = prepared_media(request)
+    mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    mime = MIME_ALIASES.get(mime, mime)  # noms donnés par certains navigateurs
+    ident = 'prepared/' + element_slug
+    element, kind = await run_in_threadpool(service.prepared_media_target, who, uid(slug), ident, expected_revision, mime,
+                                            campaign_ref=campaign_ref)
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_REPLACEMENT_BYTES:
+            raise DomainError('validation_error')
+    if not payload:
+        raise DomainError('validation_error')
+    # Même fichier, même révision : même asset dans media (un envoi rejoué ne crée pas de doublon).
+    operation = uuid5(NAMESPACE_URL, f'codex-prepared/{uid(slug)}/{ident}/{expected_revision}/'
+                                     + hashlib.sha256(payload).hexdigest())
+    ref = await run_in_threadpool(media.upload, uid(slug), kind, bytes(payload), mime,
+                                  f"{element['kind']} · {element['key']}", str(operation))
+    patch = PreparedCorrection(expected_revision=expected_revision, media={'assets': [ref], 'replaced': True}, origin='creator')
+    return await run_in_threadpool(service.correct_prepared_element, who, uid(slug), ident, patch, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/improvisations')
+def improvisations(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   session_ref: Annotated[str | None, Query(max_length=200)] = None, limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_improvisations(who, uid(slug), campaign_ref=campaign_ref, session_ref=session_ref, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/improvisations', status_code=201)
+def mark_improvised(slug: Slug, mark: ImprovisationMark, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.mark_improvised(who, uid(slug), mark, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/improvisations/{entity_type}/{entity_slug}', status_code=204)
+def unmark_improvised(slug: Slug, entity_type: EntityType, entity_slug: Slug, who: Actor, service: Access,
+                      campaign_ref: Campaign = None):
+    service.unmark_improvised(who, uid(slug), entity_type + '/' + entity_slug, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/scenario-usage')
+def scenario_usage(slug: Slug, scenario_id: Owner, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access,
+                   lang: Lang = 'en') -> dict:
+    return service.scenario_usage(who, uid(slug), scenario_id, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/scenario-usage')
+def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access) -> dict:
+    return service.record_usage(who, uid(slug), record, campaign_ref=campaign_ref)
+
+
+# ---------- Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5) ----------
+# Voir docs/universe-chat.md.
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
+
+
+@router.get('/universes/{slug}/dashboard')
+def universe_dashboard(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.universe_dashboard(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/tasks')
+def universe_tasks(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
+                                 'scene_preparation'] | None = None,
+                   state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None) -> dict:
+    return service.universe_tasks(who, uid(slug), kind=kind, state=state, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/tasks/launch')
+def launch_universe_tasks(slug: Slug, who: Actor, service: Access, launch: TaskLaunch | None = None,
+                          campaign_ref: Campaign = None) -> dict:
+    return service.launch_universe_tasks(who, uid(slug), launch, campaign_ref=campaign_ref)
+
+
+@router.get('/tasks/queue')
+def task_queue(who: Actor, service: Access, kind: TaskKind | None = None, limit: Limit = 20, offset: Offset = 0) -> dict:
+    return service.task_queue(who, kind=kind, limit=limit, offset=offset)
+
+
+@router.get('/universes/{slug}/tasks/material')
+def task_material(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Owner, who: Actor, service: Access) -> dict:
+    return service.task_material(who, uid(slug), kind, target_id)
+
+
+@router.post('/universes/{slug}/tasks/report')
+def report_universe_task(slug: Slug, kind: Annotated[TaskKind, Query()], target_id: Owner, report: TaskReport, who: Actor,
+                         service: Access) -> dict:
+    return service.report_universe_task(who, uid(slug), kind, target_id, report)
+
+
+# ---------- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4 ; docs/npc-identity.md) ----------
+OwnerKind = Literal['npc', 'monster']
+IdentityFacet = Literal['portrait', 'voice', 'cry']
+UPLOAD_KINDS = {'portrait': ('scene', ('image/png', 'image/jpeg')), 'voice': ('voice', ('audio/wav', 'audio/mpeg')),
+                'cry': ('music', ('audio/wav', 'audio/mpeg'))}
+
+
+@router.get('/universes/{slug}/identities')
+def list_identities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.list_identities(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/identities/{kind}/{name}')
+def get_identity(slug: Slug, kind: OwnerKind, name: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Vue MJ complète, ou pour un joueur la seule présence d'un portrait confirmé d'un PNJ révélé (ID-2)."""
+    return service.get_identity(who, uid(slug), f'{kind}/{name}', campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/identities/{kind}/{name}')
+def update_identity(slug: Slug, kind: OwnerKind, name: Slug, patch: IdentityPatch, who: Actor, service: Access,
+                    campaign_ref: Campaign = None) -> dict:
+    return service.update_identity(who, uid(slug), f'{kind}/{name}', patch, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/proposals')
+def propose_identity(slug: Slug, kind: OwnerKind, name: Slug, proposal: IdentityProposal, who: Actor, service: Access,
+                     campaign_ref: Campaign = None) -> dict:
+    return service.propose_identity(who, uid(slug), f'{kind}/{name}', proposal, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/confirm')
+def confirm_identity(slug: Slug, kind: OwnerKind, name: Slug, confirm: IdentityConfirm, who: Actor, service: Access,
+                     campaign_ref: Campaign = None) -> dict:
+    """Le créateur humain retient un candidat dans le Studio (ID-3) ; il n'existe aucun outil MCP équivalent."""
+    return service.confirm_identity(who, uid(slug), f'{kind}/{name}', confirm, campaign_ref=campaign_ref)
+
+
+@router.put('/universes/{slug}/identities/{kind}/{name}/lines')
+def set_identity_lines(slug: Slug, kind: OwnerKind, name: Slug, submit: LinesSubmit, who: Actor, service: Access,
+                       campaign_ref: Campaign = None) -> dict:
+    return service.set_identity_lines(who, uid(slug), f'{kind}/{name}', submit, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/identities/{kind}/{name}/media/{facet}/{item}')
+def identity_media_file(slug: Slug, kind: OwnerKind, name: Slug, facet: Literal['portrait', 'voice', 'cry', 'line'],
+                        item: Annotated[str, Path(pattern=r'^(?:confirmed|[0-9]{1,6}|[a-z0-9]+(?:[_-][a-z0-9]+)*)$', max_length=60)],
+                        request: Request, who: Actor, service: Access, campaign_ref: Campaign = None):
+    """Fichier d'un candidat, du choix confirmé ou d'une réplique, relayé depuis rpg-media après contrôle d'accès."""
+    ref = service.identity_media(who, uid(slug), f'{kind}/{name}', facet, item, campaign_ref=campaign_ref)
+    content, mime = prepared_media(request).file(ref, uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/upload', openapi_extra=MEDIA_BODY)
+async def upload_identity_candidate(slug: Slug, kind: OwnerKind, name: Slug, facet: Annotated[IdentityFacet, Query()],
+                                    request: Request, who: Actor, service: Access,
+                                    title: Annotated[str, Query(min_length=1, max_length=200)] = 'Import du créateur',
+                                    transcript: Annotated[str | None, Query(min_length=1, max_length=2000)] = None,
+                                    source: Annotated[str, Query(min_length=1, max_length=300)] = 'Import du créateur',
+                                    license: Annotated[str, Query(min_length=1, max_length=200)] = 'User-provided',
+                                    attribution: Annotated[str | None, Query(min_length=1, max_length=500)] = None,
+                                    url: Annotated[str | None, Query(max_length=500, pattern=r'^https://')] = None,
+                                    campaign_ref: Campaign = None) -> dict:
+    """Le créateur importe son propre fichier (portrait, voix de référence, cri MP3 avec sa source et sa licence) : il
+    devient un candidat, à confirmer comme les autres."""
+    import hashlib
+    from uuid import NAMESPACE_URL, uuid5
+    media = prepared_media(request)
+    mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    mime = MIME_ALIASES.get(mime, mime)
+    media_kind, mimes = UPLOAD_KINDS[facet]
+    if mime not in mimes:
+        raise DomainError('validation_error')
+    candidate = {'asset_ref': 'media:asset/00000000-0000-4000-8000-000000000000', 'title': title}
+    if facet == 'voice':
+        candidate['transcript'] = transcript
+    if facet == 'cry':
+        candidate['license'] = {'source': source, 'license': license, 'attribution': attribution or who.sub,
+                                **({'url': url} if url else {})}
+    try:
+        IdentityProposal.model_validate({'facet': facet, 'candidates': [candidate]})
+    except ValidationError:
+        raise DomainError('validation_error') from None
+    # Droit d'écriture vérifié avant l'envoi à rpg-media.
+    await run_in_threadpool(service.identity_upload_target, who, uid(slug), f'{kind}/{name}', campaign_ref=campaign_ref)
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_REPLACEMENT_BYTES:
+            raise DomainError('validation_error')
+    if not payload:
+        raise DomainError('validation_error')
+    operation = uuid5(NAMESPACE_URL, f'codex-identity/{uid(slug)}/{kind}/{name}/{facet}/' + hashlib.sha256(payload).hexdigest())
+    candidate['asset_ref'] = await run_in_threadpool(media.upload, uid(slug), media_kind, bytes(payload), mime,
+                                                     f'{kind}/{name} · {facet}', str(operation))
+    proposal = IdentityProposal.model_validate({'facet': facet, 'candidates': [candidate]})
+    return await run_in_threadpool(service.propose_identity, who, uid(slug), f'{kind}/{name}', proposal,
+                                   campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/pending-changes')
+def pending_changes(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                    status: Literal['pending', 'accepted', 'rejected', 'superseded'] = 'pending',
+                    limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_pending_changes(who, uid(slug), status=status, campaign_ref=campaign_ref, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/pending-changes/{change_slug}/decision')
+def decide_pending_change(slug: Slug, change_slug: Slug, decision: PendingDecision, who: Actor, service: Access,
+                          campaign_ref: Campaign = None) -> dict:
+    """Le créateur garde sa version (`reject`) ou confirme celle de l'IA (`accept`)."""
+    return service.decide_pending_change(who, uid(slug), 'pending/' + change_slug, decision, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/conversations')
+def conversation_writes(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                        conversation_id: Annotated[str | None, Query(max_length=200)] = None) -> dict:
+    return service.list_conversation_writes(who, uid(slug), conversation_id=conversation_id, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/conversations/undo')
+def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.undo_conversation(who, uid(slug), request, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/assistant')
+def studio_assistant(slug: Slug, chat: AssistantChat, request: Request, who: Actor, service: Access) -> dict:
+    """IA intégrée au Studio avec la clé du membre (lot 7) : créateur et co-créateurs de l'univers de base seulement."""
+    assistant = request.app.state.studio_assistant
+    if assistant is None:
+        raise DomainError('assistant_unavailable')
+    if who.token_use != 'user':
+        raise DomainError('forbidden')
+    context = service.studio_context(who, uid(slug))
+    if context['campaign_version'] or not (context['owner'] or context['co_creator']):
+        raise DomainError('forbidden')
+    return assistant.ask(member_token(request), uid(slug), chat)
+
+
 @router.get('/universes/{slug}/revelations', response_model=PolicyPage[RevelationView])
 def revelations(slug: Slug, who: Actor, service: Access, campaign_ref: Annotated[CampaignRef, Query()], lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0):
     return service.list_revelations(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
@@ -441,3 +784,149 @@ def reorder(slug: Slug, scene_slug: Slug, value: ReorderRequest, who: Actor, ser
 @router.post('/universes/{slug}/reorder', response_model=list[ResourceView], response_model_exclude_unset=True)
 def reorder_any(slug: Slug, value: ReorderRequest, who: Actor, service: Access, campaign_ref: Campaign = None):
     return service.reorder(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+# ---- Cartes d'univers (CDC « Créer un univers par chat », lot 6) et rattachement tardif du système (lot 8) ----
+MAP_BODY_BYTES = 24 * 1024 * 1024
+
+
+async def bounded(request, schema):
+    """Corps JSON borné (image en base64 comprise), validé avec le schéma du domaine."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAP_BODY_BYTES:
+            raise DomainError('map_too_large')
+    try:
+        return schema.model_validate_json(bytes(content))
+    except ValidationError:
+        raise DomainError('validation_error') from None
+
+
+def map_id(map_slug):
+    return 'map/' + map_slug
+
+
+class AttachRules(StrictModel):
+    edition_id: EditionId
+    expected_revision: int = Field(ge=1)
+
+
+@router.get('/rule-editions')
+def rule_editions(who: Actor, service: Access, lang: Lang = 'fr') -> dict:
+    """Éditions de règles disponibles, dont « texte seul » pour un système absent de la plateforme (UC-22, UC-23)."""
+    return service.rule_editions(who, lang=lang)
+
+
+@router.post('/universes/{slug}/attach-rules')
+def attach_rules(slug: Slug, value: AttachRules, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Rattache un système de règles ajouté depuis à un univers en texte seul (UC-24)."""
+    return service.attach_rules_system(who, uid(slug), value.edition_id, value.expected_revision, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/maps')
+def list_maps(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
+              limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_maps(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/maps/import', status_code=201)
+async def import_map(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = await bounded(request, MapImport)
+    return await run_in_threadpool(service.import_map, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/maps/foundry', status_code=201)
+async def import_foundry(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = await bounded(request, FoundryImport)
+    return await run_in_threadpool(service.import_foundry_scene, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/maps/uvtt', status_code=201)
+async def import_uvtt(slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    """Fichier Universal VTT (Dungeondraft, Dungeon Alchemist) : image, murs, portes et lumières (CDC Murs, lot 0)."""
+    value = await bounded(request, UvttImport)
+    return await run_in_threadpool(service.import_uvtt, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/maps/generate', status_code=201)
+def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.get('/universes/{slug}/maps/{map_slug}')
+def get_map(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    return service.get_map(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.get('/universes/{slug}/maps/{map_slug}/image', response_class=Response)
+def map_image(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None):
+    content, mime, digest = service.map_image(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref)
+    return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store', 'ETag': '"' + digest + '"',
+                                                      'X-Content-Type-Options': 'nosniff', 'Vary': 'Authorization, Cookie'})
+
+
+@router.patch('/universes/{slug}/maps/{map_slug}')
+def update_map(slug: Slug, map_slug: Slug, value: MapPatch, who: Actor, service: Access, campaign_ref: Campaign = None,
+               lang: Lang = 'en') -> dict:
+    return service.update_map(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/maps/{map_slug}/places')
+def set_map_places(slug: Slug, map_slug: Slug, value: PlacesUpdate, who: Actor, service: Access, campaign_ref: Campaign = None,
+                   lang: Lang = 'en') -> dict:
+    return service.set_map_places(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/maps/{map_slug}/walls')
+async def set_map_walls(slug: Slug, map_slug: Slug, request: Request, who: Actor, service: Access, campaign_ref: Campaign = None,
+                        lang: Lang = 'en') -> dict:
+    """Murs, portes, fenêtres et lumières de la carte, remplacés d'un bloc (outil de dessin du Studio, CDC Murs, lot 1)."""
+    value = await bounded(request, WallsUpdate)
+    return await run_in_threadpool(service.set_map_walls, who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref,
+                                   lang=lang)
+
+
+@router.post('/universes/{slug}/maps/{map_slug}/walls/detect')
+def detect_map_walls(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Murs et portes proposés par l'IA (CDC Murs, lot 2) ; rien n'est enregistré avant « Enregistrer les murs »."""
+    return service.detect_map_walls(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)
+def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
+    service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+# ---------- Effets visuels de combat (CDC Effets visuels de combat, lot 1 ; docs/visual-effects.md) ----------
+@router.post('/universes/{slug}/visual-effects/resolve')
+def resolve_visual_effects(slug: Slug, value: EffectsRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Effet associé à chaque élément (EV-8) ; lecture seule, droits de lecture de l'univers."""
+    return service.resolve_visual_effects(who, uid(slug), value.elements, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/visual-effects')
+def visual_effects(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    """Studio (lot 4) : objets et capacités inventés et éléments modifiés, avec leur effet, et style de l'univers ; vue MJ."""
+    return service.list_visual_effects(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/visual-effects/associations')
+def set_visual_effect(slug: Slug, value: EffectOverride, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Modifier l'effet d'un élément (EV-9), origine `modified`."""
+    return service.set_visual_effect(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/visual-effects/associations', status_code=204)
+def reset_visual_effect(slug: Slug, who: Actor, service: Access, element: Annotated[str, Query(min_length=1, max_length=320)],
+                        expected_revision: Annotated[int | None, Query(ge=1)] = None, campaign_ref: Campaign = None):
+    """Revenir à l'effet généré."""
+    service.reset_visual_effect(who, uid(slug), element, expected_revision=expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)
+
+
+@router.put('/universes/{slug}/visual-effects/style')
+def set_visual_effects_style(slug: Slug, value: EffectsStyle, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Partie « effets » de la direction artistique de l'univers (EV-10)."""
+    return service.set_visual_effects_style(who, uid(slug), value, campaign_ref=campaign_ref)

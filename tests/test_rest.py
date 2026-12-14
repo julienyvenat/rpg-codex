@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -26,13 +27,13 @@ def http(setup, tmp_path):
     jwks = tmp_path / 'rest-jwks.json'
     jwks.write_text(json.dumps({'keys': [public]}))
     app = create_app(Settings(data_dir=tmp_path, development=True, issuer='urn:rpg:dev:local', jwks_file=jwks), access_service=access)
-    def token(subject='user/owner', scopes=None, campaigns=None, lifetime=300):
+    def token(subject='user/owner', scopes=None, campaigns=None, lifetime=300, **extra):
         now = int(time.time())
         claims = dict(iss='urn:rpg:dev:local', aud='rpg-codex', sub=subject, iat=now, nbf=now, exp=now+lifetime,
                       jti=str(uuid4()), token_use='service' if subject.startswith('service/') else 'user',
                       scope=scopes if scopes is not None else ['codex:read', 'codex:write', 'codex:reveal'],
                       roles=['service'] if subject.startswith('service/') else ['user'],
-                      campaigns=campaigns if campaigns is not None else {'campaign/a': 'gm', 'campaign/b': 'gm'})
+                      campaigns=campaigns if campaigns is not None else {'campaign/a': 'gm', 'campaign/b': 'gm'}, **extra)
         return jwt.encode(claims, key, algorithm='RS256', headers={'kid': 'rest-key', 'typ': 'at+jwt'})
     with TestClient(app, base_url='http://localhost') as client:
         client.headers['Authorization'] = 'Bearer ' + token()
@@ -135,9 +136,12 @@ def test_rest_scenarios_relations_search_archive_and_openapi(http):
 def test_optional_database_no_startup_migration_or_dependency(tmp_path):
     settings = Settings(data_dir=tmp_path, development=True, database_url=f"sqlite:///{tmp_path / 'unmigrated.db'}")
     with TestClient(create_app(settings)) as client:
-        assert client.get('/healthz').status_code == 200
         assert client.get('/api/v1/universes').status_code == 401
-    assert not (tmp_path / 'unmigrated.db').exists()
+        assert not (tmp_path / 'unmigrated.db').exists()
+        # /healthz contrôle la base (SELECT 1) sans la migrer.
+        assert client.get('/healthz').json()['dependencies']['database']['status'] == 'ok'
+    with sqlite3.connect(tmp_path / 'unmigrated.db') as connection:
+        assert connection.execute("SELECT count(*) FROM sqlite_master").fetchone() == (0,)
 
 
 def test_rest_gm_service_grants_nested_create_reorder_and_import_apply(http):

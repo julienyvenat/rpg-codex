@@ -11,10 +11,11 @@ from rpg_codex.domain.schemas import EntityPatch
 from rpg_codex.mcp.server import create_mcp
 
 
-def error(result,code,secret='PRIVATE_INPUT_SECRET'):
+def error(result,code,secret='PRIVATE_INPUT_SECRET',details=False):
     assert result['isError']
     value=result['structuredContent']
-    assert value['error']['code']==code and value['error']['details']==[]
+    # Write tools of the creator (lot 0) explain a refused write; the secret check below still covers those details.
+    assert value['error']['code']==code and (bool(value['error']['details']) if details else value['error']['details']==[])
     assert str(UUID(value['request_id']))==value['request_id']
     assert secret not in json.dumps(result)
     assert json.loads(result['content'][0]['text'])==value
@@ -46,14 +47,15 @@ def test_sdk_validation_unknown_tool_and_history_are_sanitized(http):
     error(call(client,'reveal',{**args,'_restoring_history':'PRIVATE_INPUT_SECRET'}),'validation_error')
     error(call(client,'PRIVATE_INPUT_SECRET',{}),'not_found')
     error(call(client,'search_lore',{'universe_id':'universe/coast','q':'PRIVATE_INPUT_SECRET','limit':False}),'validation_error')
-    error(call(client,'create_entity',{'universe_id':'universe/coast','entity':{**visible('new').model_dump(),'id':'npc/wrong','body':{'en':'PRIVATE_INPUT_SECRET'}}}),'validation_error')
+    error(call(client,'create_entity',{'universe_id':'universe/coast','entity':{**visible('new').model_dump(),'id':'npc/wrong','body':{'en':'PRIVATE_INPUT_SECRET'}}}),'validation_error',details=True)
     assert access.list_revelations(owner,'universe/coast',campaign_ref='campaign/a')['total']==0
     assert access.list_entities(owner,'universe/coast')['total']==1
 
 
 def test_mcp_current_hub_and_service_delegation_revoked_without_mutation(http):
     client,token,access,membership,owner=http
-    access.create_entity(owner,visible())
+    # Écrit par l'IA : une écriture de l'IA sur un élément corrigé à la main serait mise en attente (univers par chat, lot 5).
+    access.as_author('ai','seed').create_entity(owner,visible())
     args={'universe_id':'universe/coast','entity_id':'location/port','patch':{'expected_revision':1,'body':{'en':'PRIVATE_INPUT_SECRET'}}}
     membership.unavailable=True
     error(call(client,'update_entity',args),'service_unavailable')

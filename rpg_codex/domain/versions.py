@@ -22,8 +22,9 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, IndexJob, Relation, ReservedId, Revelation,
-                     ScenarioPosition, Universe, UniverseVersion, VersionBaseline)
+from .models import (CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
+                     PreparedElement, Provenance, Relation, ReservedId, Revelation, ScenarioPosition, ScenarioUsage, Universe,
+                     UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, EntityCreate, EntityPatch, RelationCreate, RelationPatch
 
@@ -128,7 +129,7 @@ class VersionsMixin:
         target = version_id(base.id)
         if session.get(Universe, target) is not None:
             raise DomainError("conflict")
-        session.add(Universe(id=target, owner_sub=base.owner_sub, edition_id=origin.edition_id,
+        session.add(Universe(id=target, owner_sub=base.owner_sub, edition_id=origin.edition_id, rules_system=origin.rules_system,
                              name=dict(origin.name), description=dict(origin.description) if origin.description else None))
         session.flush()
         session.add(ReservedId(id=target, universe_id=target))
@@ -147,6 +148,11 @@ class VersionsMixin:
             session.add(ScenarioPosition(**{**row.model_dump(), "universe_id": target}))
         for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
             session.add(Relation(**{**row.model_dump(), "universe_id": target}))
+        if current_version_in_session(session) >= 10:
+            # La version garde la provenance de ce qu'elle copie (UC-9) ; l'univers lui-même change d'id.
+            for row in session.exec(select(Provenance).where(Provenance.universe_id == origin.id)):
+                resource_id = target if row.resource_id == origin.id else row.resource_id
+                session.add(Provenance(**{**row.model_dump(), "universe_id": target, "resource_id": resource_id}))
         session.flush()
         self._copy_index(session, origin.id, target, entities)
         if source is not None:
@@ -204,7 +210,12 @@ class VersionsMixin:
     def _delete_version(session, version):
         """Supprime la version d'une campagne dissociée : contenu, index, révélations et références internes."""
         target = version.universe_id
-        for model in (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent):
+        models = (Revelation, VersionBaseline, DocumentSegment, IndexJob, ScenarioPosition, Relation, EmbeddingConsent)
+        if current_version_in_session(session) >= 10:
+            models += (Provenance,)
+        if current_version_in_session(session) >= 11:
+            models += (PreparedElement, PreparationRequest, Improvisation, ScenarioUsage)
+        for model in models:
             for row in session.exec(select(model).where(model.universe_id == target)):
                 session.delete(row)
         session.flush()
@@ -294,11 +305,15 @@ class VersionsMixin:
                     self._delete_revelation(session, revelation)
                 if kind == "entity":
                     self.repository.delete_entity(target_id, resource_id, existing.revision)
+                    self._forget_entity(session, target_id, existing)
+                    self._forget_tasks(session, target_id, resource_id)
                 else:
                     self.repository.delete_relation(target_id, resource_id, existing.revision)
             elif existing is None:
                 if kind == "entity":
-                    self.repository.create_entity(EntityCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
+                    created = self.repository.create_entity(EntityCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
+                    self._prepare_after_entity(session, created)  # remontée vers la base : préparée comme au Studio
+                    self._tasks_after_create(session, created)  # et sa liste de tâches (jamais pour une version)
                 else:
                     self.repository.create_relation(RelationCreate.model_validate({**wanted, "id": resource_id, "universe_id": target_id}))
             elif not same(content(existing), wanted):
@@ -306,8 +321,9 @@ class VersionsMixin:
                     if wanted["type"] != existing.type:
                         raise DomainError("conflict")
                     patch = {key: value for key, value in wanted.items() if key != "type"}
-                    self.repository.update_entity(target_id, resource_id, EntityPatch.model_validate(
+                    updated = self.repository.update_entity(target_id, resource_id, EntityPatch.model_validate(
                         {**patch, "expected_revision": existing.revision}))
+                    self._prepare_after_entity(session, updated)
                 else:
                     self.repository.update_relation(target_id, resource_id, RelationPatch.model_validate(
                         {**wanted, "expected_revision": existing.revision}))

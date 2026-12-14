@@ -15,6 +15,15 @@ Actes/scènes ont des objectifs ; scène peut référencer un lieu, des PNJ et
 des issues. Une issue a un id stable, un texte et une next_scene_id éventuelle.
 Les boucles entre issues sont permises ; aucun lien pendant n'est accepté.
 
+Jalons (CDC XP et montée de niveau, XP-3) : un scénario peut prévoir des
+`milestones`, chacun avec un id stable (slug unique dans le scénario), un
+titre localisé et un `kind` (`chapter_end` pour une fin de chapitre,
+`objective` par défaut pour un objectif atteint). Ils restent des données du
+MJ, lues par `get_entity`. Un jalon atteint est désigné ailleurs par
+`codex:scenario/<slug>#<id>` ; le MJ (ou le MJ IA, qui le propose) le valide
+dans rpg-characters, qui en tient le journal. Le MJ peut aussi déclarer un
+jalon non prévu.
+
 Une rencontre contient une ou plusieurs entrées créature : référence
 rules:monster/<slug> avec edition_id de l'univers et count entier strict
 1..200. Une entrée peut relier un npc_id du codex pour une créature nommée.

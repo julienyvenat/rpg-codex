@@ -179,7 +179,7 @@ def test_real_type_check_upgrade_two_to_three_preserves_graph_and_revelations(en
         with Session(engine) as session:
             session.add(Entity(**story_entity("scenario", "blocked").model_dump()))
             session.commit()
-    assert migrate(engine) == 9 and migrate(engine) == 9
+    assert migrate(engine) == 18 and migrate(engine) == 18
     access = AccessService(Repository(engine), Membership())
     assert same_instants(access.get_entity(owner, "universe/coast", "location/child", bilingual=True)) == same_instants(before)
     assert same_instants(access.list_revelations(owner, "universe/coast", campaign_ref="campaign/a")["items"]) == same_instants(revelations_before)
@@ -230,3 +230,34 @@ def test_partial_nested_revelations_traverse_only_admissible_ancestors(setup, ac
     encounter_result = access.get_entity(p, "universe/coast", "encounter/partial", campaign_ref="campaign/a")
     assert encounter_result["data"] == {"creatures": [{"count": 2}]}
     assert "99" not in str(encounter_result) and "rules_ref" not in str(encounter_result)
+
+
+def test_scenario_declares_sensitive_themes_from_the_shared_list(setup, actors):
+    """Garde-fous GF-5 : thèmes sensibles du scénario (même liste que « Mes limites » du hub) et traitement choisi."""
+    access, _, owner = setup
+    hierarchy(access, owner)
+    scenario = access.get_entity(owner, "universe/coast", "scenario/light")
+    assert "sensitive_themes" not in scenario["data"]  # absent tant que rien n'est déclaré : données existantes inchangées
+    themes = [{"theme": "torture", "treatment": "veil"}, {"theme": "gore"}]
+    updated = access.update_entity(owner, "universe/coast", "scenario/light", EntityPatch(
+        expected_revision=scenario["revision"], data={"premise": {"en": "A lighthouse goes dark"}, "sensitive_themes": themes}))
+    assert updated["data"]["sensitive_themes"] == [{"theme": "torture", "treatment": "veil"},
+                                                   {"theme": "gore", "treatment": "normal"}]
+    for bad in ([{"theme": "torture"}, {"theme": "torture", "treatment": "removed"}], [{"theme": "unknown"}],
+                [{"theme": "gore", "treatment": "hidden"}]):
+        with pytest.raises(ValidationError):
+            story_entity("scenario", "other", {"sensitive_themes": bad})
+
+
+def test_scenario_milestones_are_planned_with_unique_ids(setup, actors):
+    """XP et montée de niveau, XP-3 : jalons prévus dans le scénario (fin de chapitre, objectif)."""
+    access, _, owner = setup
+    milestones = [{"id": "fin-chapitre-1", "title": {"fr": "Le Phare des Brumes"}, "kind": "chapter_end"},
+                  {"id": "lanterne", "title": {"en": "Find the lantern"}}]
+    access.create_entity(owner, story_entity("scenario", "light", {"milestones": milestones}))
+    data = access.get_entity(owner, "universe/coast", "scenario/light")["data"]
+    assert [(m["id"], m["kind"]) for m in data["milestones"]] == [("fin-chapitre-1", "chapter_end"), ("lanterne", "objective")]
+    for wrong in (milestones + milestones[:1], [{"id": "Bad Id", "title": {"en": "x"}}],
+                  [{"id": "x", "title": {"en": "x"}, "kind": "roleplay"}]):
+        with pytest.raises(ValidationError):
+            story_entity("scenario", "wrong", {"milestones": wrong})

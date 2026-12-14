@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110",
+    "opentelemetry-api<1.46",
     "uvicorn>=0.29",
     "sqlmodel>=0.0.16",
     "psycopg[binary]>=3.1,<4",
@@ -21,6 +22,8 @@ dependencies = [
     # rpg-kit (vendor/) is never declared here: installed by exact path, see README.
     "jsonschema>=4.20,<5",
     "pypdf>=6,<7",
+    # Cartes d'univers (lot 6) : décodage, bornes et réencodage des images importées ou générées.
+    "Pillow>=10.4,<13",
 ]
 
 [project.optional-dependencies]
@@ -33,7 +36,7 @@ rpg-codex = "rpg_codex.cli:main"
 include = ["rpg_codex*"]
 
 [tool.setuptools.package-data]
-rpg_codex = ["studio/*.html", "studio/*.css", "studio/*.js"]
+rpg_codex = ["studio/*.html", "studio/*.css", "studio/*.js", "demo/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

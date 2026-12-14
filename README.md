@@ -103,7 +103,8 @@ fournisseur externe exige la configuration serveur et le consentement explicite
 de chaque univers. Voir [recherche](docs/search.md).
 
 MCP propose service_info, search_lore, get_location/get_npc/get_scene, list_scenes,
-reveal, create_entity et update_entity. HTTP utilise uniquement Bearer, sans cookie ;
+reveal, create_entity et update_entity, les règles maison et les outils d'écriture
+de l'IA du créateur (univers, éléments, liens, ordre, provenance). HTTP utilise uniquement Bearer, sans cookie ;
 stdio relit RPG_TOKEN_FILE privé avant chaque appel protégé, stdout étant réservé
 au protocole. Voir [MCP](docs/mcp.md).
 
@@ -121,6 +122,20 @@ validées sont publiées pour `context.house_rules` de rpg-rules. Voir [docs/hou
 Chaque campagne joue sur sa version de l'univers, copiée de la base ou de la version d'une campagne précédente. Ce qui
 s'y passe ne touche pas la base ; le créateur remonte explicitement ce qu'il veut garder, et les modifications de la
 base sont proposées aux campagnes, jamais imposées. Voir [docs/campaign-versions.md](docs/campaign-versions.md).
+
+Univers par chat : le tableau de bord de l'univers (durée, complexité, niveau, manques) est calculé sans IA et partagé
+par le chat et le Studio ; la liste de tâches lance portraits, voix, images de lieux et préparation des scènes ; une
+modification de l'IA sur un élément corrigé à la main attend le créateur (avant / après) et les écritures d'une
+conversation s'annulent. Voir [docs/universe-chat.md](docs/universe-chat.md).
+
+Identité des PNJ : portrait, voix et cri d'un PNJ ou d'un type de créature, proposés par l'architecte d'univers et
+confirmés ou relancés par le créateur dans le Studio ; répliques fétiches ; rien de tout cela n'atteint un joueur, hormis
+la présence d'un portrait confirmé. Voir [docs/npc-identity.md](docs/npc-identity.md).
+
+Effets visuels de combat : chaque élément d'une action de combat (sort, arme, état, objet ou capacité inventés) reçoit un
+effet visuel généré d'après l'école de magie, le type de dégâts et la forme de zone. Le créateur ou le MJ le modifie
+dans le Studio (écran « Effets visuels »), et le style « effets » de l'univers ajuste couleurs et rendu. Voir
+[docs/visual-effects.md](docs/visual-effects.md).
 
 ## Validation
 

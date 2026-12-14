@@ -64,6 +64,12 @@ Les erreurs connues, validation et routes absentes emploient la même enveloppe
 valeurs rejetées, texte upstream ou traces. Cache-Control: no-store est systématique ;
 WWW-Authenticate et Retry-After des erreurs sont conservés.
 
+Chaque réponse 5xx laisse dans les journaux un événement `service_error` (WARNING)
+avec le `request_id`, `status`, `code`, `origin` (module:fonction du codex qui a
+levé l'erreur, ex. `rpg_codex.api.routes:prepared_media` quand CODEX_MEDIA_ORIGIN
+manque) et `cause` (type de l'exception d'origine, ex. `ConnectError`). Jamais
+son message ni une valeur reçue.
+
 ## Capacités d'univers (`ability`)
 
 `GET /api/v1/universes/{slug}/entities/ability/{slug}?campaign_ref=campaign/a`
@@ -91,3 +97,67 @@ Un seul parcours, quatre points de départ, une vérification commune.
 | `POST /universes/{slug}/review/remove` | `{items: [{id, expected_revision}]}` : retire les fiches, l'arborescence de scénario rattachée (actes, scènes, rencontres, indices), leurs relations et révélations, et nettoie les références des fiches gardées (lieu ou PNJ d'une scène, cible d'indice, scène suivante). Tout ou rien ; 409 sur révision périmée. |
 
 Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que les fiches.
+
+## Univers par chat : tableau de bord, tâches, avant / après (lots 3 à 5)
+
+| Route | Rôle |
+|---|---|
+| `GET /universes/{slug}/dashboard` | Bilan (durée, complexité, niveau) et manques, calculés sans IA ; même résultat que MCP `get_universe_dashboard`. Vue complète. |
+| `GET /universes/{slug}/tasks` | Liste de tâches (portraits, voix, images de lieux, scènes) et avancement ; filtres `kind`, `state`. |
+| `POST /universes/{slug}/tasks/launch` | Corps facultatif `{kinds, target_ids, redo_ready}` : remet en file ce qui est à faire ou en erreur. `codex:write`. |
+| `GET /tasks/queue`, `GET /universes/{slug}/tasks/material`, `POST /universes/{slug}/tasks/report` | File de l'agent de génération, scope service `codex:prepare`. |
+| `GET /universes/{slug}/pending-changes` | Modifications de l'IA en attente (avant / après), filtre `status`. |
+| `POST /universes/{slug}/pending-changes/{slug}/decision` | `{decision: accept\|reject}` ; jeton utilisateur éditeur ; 409 si déjà décidée ou obsolète. |
+| `GET /universes/{slug}/conversations` | Écritures de l'IA par conversation. |
+| `POST /universes/{slug}/conversations/undo` | `{conversation_id, count}` : annule les derniers appels ; 409 `changed_since` si un élément a changé depuis. |
+| `POST /universes/{slug}/assistant` | IA intégrée au Studio (lot 7) : `{conversation_id, lang, provider, model, api_key, messages}` relayé à rpg-gm-agents avec le jeton du membre ; créateur et co-créateurs ; 422 `member_key_rejected`, 503 `assistant_unavailable`. |
+
+Règles et contrats : [univers par chat](universe-chat.md).
+
+## Univers par chat : cartes et texte seul (lots 6 et 8)
+
+| Route | Rôle |
+|---|---|
+| `GET /rule-editions` | Éditions de rpg-rules ; `text_only` marque l'édition `text-only` (système absent). |
+| `POST /universes/{slug}/attach-rules` | `{edition_id, expected_revision}` : rattache un système à un univers en texte seul ; rend `to_link`. |
+| `GET /universes/{slug}/maps` | Cartes de l'univers et lieux placés (vue joueur : cartes `players`, lieux révélés). |
+| `POST /universes/{slug}/maps/import` | Carte PNG, JPEG ou WebP (`image_base64`) et lieux placés. 201. |
+| `POST /universes/{slug}/maps/foundry` | Scène Foundry VTT (`scene`) et son image de fond (`image_base64`). 201. |
+| `POST /universes/{slug}/maps/generate` | Carte générée par rpg-media (`prompt`, `width`, `height`) ; 503 `map_generation_pending` : rappeler à l'identique. 201. |
+| `GET /universes/{slug}/maps/{map_slug}`, `GET …/image` | Carte et son image. |
+| `PATCH /universes/{slug}/maps/{map_slug}` | `{expected_revision, name?, visibility?, world?}`. |
+| `PUT /universes/{slug}/maps/{map_slug}/places` | `{expected_revision, places, remove}` : place, déplace ou retire des lieux. |
+| `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
+| `POST /universes/{slug}/maps/uvtt` | Fichier Universal VTT (`uvtt`, image incluse ou `image_base64`) avec murs, portes et lumières. 201. |
+| `PUT /universes/{slug}/maps/{map_slug}/walls` | `{expected_revision, walls?, lights?}` : remplace les murs et/ou les lumières (outil de dessin du Studio). |
+| `POST /universes/{slug}/maps/{map_slug}/walls/detect` | Murs et portes proposés par l'IA (lot 2) ; rien n'est enregistré. 503 `wall_detection_unavailable` / `wall_detection_busy` sans le PC de calcul. |
+
+Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md).
+
+## Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4)
+
+`/universes/{slug}/identities…` : portrait, voix et cri d'un PNJ (`npc/<slug>`) ou d'un type de créature
+(`monster/<slug>`), proposés par l'architecte, confirmés par le seul créateur humain, relancés avec une description plus
+précise ; répliques fétiches ; relais des fichiers. Les joueurs ne reçoivent que `has_portrait`. Les tâches `npc_lines`
+et `creature_cry` rejoignent la liste de tâches. Règles et routes : [identité des PNJ](npc-identity.md).
+
+## Démo de recette (CDC Parcours jusqu'à la première séance, lot 0)
+
+`GET /demo` : paquet de la démo de recette « Le Phare des Brumes » (univers, fiches, passages par fonctionnalité,
+profils des personnages prêts), identique pour tout utilisateur connecté, sans paramètre. Contenu et règles de mise à
+jour : [démo de recette](demo.md).
+
+## Effets visuels de combat (CDC Effets visuels de combat, lot 1)
+
+`POST /universes/{slug}/visual-effects/resolve` : effet associé à chaque élément d'une action de combat (sort, action de
+monstre, état, arme, objet ou capacité inventés), généré d'après l'école de magie, le type de dégâts et la forme de zone.
+Lecture seule. Voir [effets visuels](visual-effects.md).
+
+Studio (lot 4), vue MJ ; écriture par le créateur, un co-créateur ou un MJ délégué `can_edit` :
+
+- `GET /universes/{slug}/visual-effects` : objets et capacités inventés et éléments modifiés, avec leur effet et leur
+  origine, et le style « effets » de l'univers ;
+- `PUT /universes/{slug}/visual-effects/associations` : modifier l'effet d'un élément (`expected_revision` dès la deuxième
+  modification) ;
+- `DELETE /universes/{slug}/visual-effects/associations?element=<clé>` : revenir à l'effet généré ;
+- `PUT /universes/{slug}/visual-effects/style` : description, rendu et couleurs par thème.

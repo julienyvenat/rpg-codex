@@ -17,6 +17,12 @@ class RulesFixture:
             raise DomainError("validation_error")
         return True
 
+    def editions(self, lang="fr"):
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        return {"items": [{"id": "dnd5e-srd-5.2.1", "name": "SRD 5.2.1", "text_only": False},
+                          {"id": "text-only", "name": "Texte seul", "text_only": True}]}
+
     def load(self, reference):
         self.calls.append(deepcopy(reference))
         if self.unavailable:

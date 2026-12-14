@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 
@@ -39,13 +39,15 @@ class Universe(Versioned, table=True):
     edition_id: str = Field(max_length=100)
     name: dict = Field(sa_column=Column(JSON, nullable=False))
     description: dict | None = Field(default=None, sa_column=Column(JSON))
+    # Système de règles absent de la plateforme, nommé par le créateur (édition « text-only » seulement, migration 13).
+    rules_system: str | None = Field(default=None, max_length=100)
 
 
 class Entity(Versioned, table=True):
     __tablename__ = "codex_entity"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue')", name="codex_entity_type_allowed"),
+        CheckConstraint("type IN ('location','npc','faction','item','ability','lore','scenario','act','scene','encounter','clue','race','calendar')", name="codex_entity_type_allowed"),
         CheckConstraint("visibility IN ('gm','players')"),
         CheckConstraint("revision >= 1"),
     )
@@ -145,6 +147,74 @@ class ScenarioPosition(SQLModel, table=True):
     position: int
 
 
+class Provenance(SQLModel, table=True):
+    """Provenance of a universe, entity or relation (CDC « Créer un univers par chat », UC-9).
+
+    ``created_*`` never changes after creation; ``updated_*`` describes the latest write. ``origin`` is ``ai`` for a write
+    made through the MCP tools (an AI acting for the member) and ``manual`` for the Studio/REST forms."""
+    __tablename__ = "codex_provenance"
+    __table_args__ = (
+        CheckConstraint("created_origin IN ('ai','manual')", name="codex_provenance_created_origin"),
+        CheckConstraint("updated_origin IN ('ai','manual')", name="codex_provenance_updated_origin"),
+    )
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    created_origin: str
+    created_by: str = Field(max_length=200)
+    created_conversation: str | None = Field(default=None, max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    updated_origin: str
+    updated_by: str = Field(max_length=200)
+    updated_conversation: str | None = Field(default=None, max_length=200)
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class UniverseMap(Versioned, table=True):
+    """Carte d'un univers (CDC « Créer un univers par chat », lot 6) : image générée par rpg-media, PNG importé ou scène
+    Foundry VTT. L'image est conservée ici, réencodée ; une carte au plus est la carte du monde (``world``), lue par la table (UC-21)."""
+    __tablename__ = "codex_map"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "id"),
+        CheckConstraint("source IN ('generated','png','foundry','uvtt')", name="codex_map_source"),
+        CheckConstraint("visibility IN ('gm','players')", name="codex_map_visibility"),
+        CheckConstraint("mime IN ('image/png','image/jpeg','image/webp')", name="codex_map_mime"),
+        CheckConstraint("width > 0 AND height > 0", name="codex_map_size"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True, max_length=200)
+    name: dict = Field(sa_column=Column(JSON, nullable=False))
+    source: str
+    visibility: str = "gm"
+    world: bool = False
+    mime: str = Field(max_length=20)
+    width: int
+    height: int
+    sha256: str = Field(max_length=64)
+    image: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    # Origine : {"asset_ref", "prompt", "provider"} (générée), {"filename"} (PNG), {"scene", "grid", "notes"} (Foundry).
+    origin: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    # Murs, portes, fenêtres et lumières (CDC « Murs, portes, vision et éclairage », lot 0) : listes validées par
+    # ``maps.Wall`` et ``maps.Light``, coordonnées en fractions de l'image ; secrets et difficultés réservés au MJ.
+    walls: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    lights: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
+class MapPlace(SQLModel, table=True):
+    """Position d'un lieu sur une carte, en fraction de la largeur et de la hauteur (0 à 1) ; un lieu par carte au plus."""
+    __tablename__ = "codex_map_place"
+    __table_args__ = (
+        ForeignKeyConstraint(["universe_id", "map_id"], ["codex_map.universe_id", "codex_map.id"]),
+        ForeignKeyConstraint(["universe_id", "location_id"], ["codex_entity.universe_id", "codex_entity.id"]),
+        CheckConstraint("x >= 0 AND x <= 1 AND y >= 0 AND y <= 1", name="codex_map_place_bounds"),
+    )
+    universe_id: str = Field(primary_key=True, max_length=200)
+    map_id: str = Field(primary_key=True, max_length=200)
+    location_id: str = Field(primary_key=True, max_length=200, index=True)
+    x: float
+    y: float
+
+
 class HouseRule(Versioned, table=True):
     """Règle maison d'un univers (moteur de règles, lot 8) ; cycle de vie dans domain/house_rules.py."""
     __tablename__ = "codex_house_rule"
@@ -194,6 +264,206 @@ class VersionBaseline(SQLModel, table=True):
     kind: str
     content: dict = Field(sa_column=Column(JSON, nullable=False))
 
+
+class PreparedElement(Versioned, table=True):
+    """Élément préparé avant la partie (CDC Préparation du scénario, lot 0) ; règles dans domain/preparation.py.
+
+    Rattaché à une scène (`scene/<slug>`) ou à l'univers (stock de textes d'attente). `corrected` : corrigé à la main,
+    jamais regénéré automatiquement (PS-6). Toujours « MJ seul » : jamais servi dans une vue joueur."""
+    __tablename__ = "codex_prepared_element"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "owner_id", "kind", "key"),
+        CheckConstraint("kind IN ('narration','image','music','npc_line','waiting_text','loot','merchant')", name="codex_prepared_kind"),
+        CheckConstraint("status IN ('in_progress','ready','error')", name="codex_prepared_status"),
+        CheckConstraint("origin IN ('generated','sound_bank','creator','improvised')", name="codex_prepared_origin"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    owner_id: str = Field(max_length=200, index=True)
+    kind: str
+    key: str = Field(max_length=200)
+    position: int = 0
+    npc_id: str | None = Field(default=None, max_length=200)
+    text: dict | None = Field(default=None, sa_column=Column(JSON))
+    data: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    media: dict | None = Field(default=None, sa_column=Column(JSON))
+    origin: str = "generated"
+    license: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = "in_progress"
+    error_code: str | None = Field(default=None, max_length=100)
+    corrected: bool = False
+    source_hash: str | None = Field(default=None, max_length=64)
+    generator: dict | None = Field(default=None, sa_column=Column(JSON))
+    author_sub: str = Field(max_length=200)
+    improvised_session: str | None = Field(default=None, max_length=200)
+    improvised_by: str | None = None
+
+
+class PreparationRequest(SQLModel, table=True):
+    """File de préparation : une ligne par scène ou univers à (re)préparer ; traitée quand processed < requested."""
+    __tablename__ = "codex_preparation_request"
+    __table_args__ = (CheckConstraint("requested_revision >= processed_revision"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    owner_id: str = Field(primary_key=True, max_length=200)
+    requested_revision: int = 1
+    processed_revision: int = 0
+    reason: str = Field(default="saved", max_length=40)
+    requested_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    processed_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class Improvisation(SQLModel, table=True):
+    """Marque « improvisé en partie » d'une entité de l'univers (PS-13), avec la session d'origine et l'auteur."""
+    __tablename__ = "codex_improvisation"
+    __table_args__ = (CheckConstraint("author_kind IN ('human_gm','ai_gm')", name="codex_improvisation_author"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    resource_id: str = Field(primary_key=True, max_length=200)
+    campaign_ref: str = Field(max_length=200)
+    session_ref: str = Field(max_length=200)
+    author_kind: str
+    author_sub: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class ScenarioUsage(SQLModel, table=True):
+    """Suivi d'usage : élément de l'univers joué dans un scénario d'une campagne (suggestions hors scénario, PS-15)."""
+    __tablename__ = "codex_scenario_usage"
+    __table_args__ = (CheckConstraint("uses >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    scenario_id: str = Field(primary_key=True, max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    uses: int = 1
+    used_by: str = Field(max_length=200)
+    first_used_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    last_used_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class PendingChange(SQLModel, table=True):
+    """Modification de l'IA d'un élément corrigé à la main, en attente du choix du créateur (univers par chat, UC-8).
+
+    `before` et `after` sont les contenus éditables avant et après (`after` vide : suppression) ; `patch` est l'écriture
+    à rejouer, telle que validée à la proposition, sur la révision `base_revision`. Règles dans domain/pending.py."""
+    __tablename__ = "codex_pending_change"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_pending_kind"),
+        CheckConstraint("operation IN ('update','delete')", name="codex_pending_operation"),
+        CheckConstraint("status IN ('pending','accepted','rejected','superseded')", name="codex_pending_status"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    resource_id: str = Field(max_length=200, index=True)
+    resource_kind: str
+    operation: str
+    base_revision: int
+    before: dict = Field(sa_column=Column(JSON, nullable=False))
+    after: dict | None = Field(default=None, sa_column=Column(JSON))
+    patch: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = "pending"
+    proposed_by: str = Field(max_length=200)
+    conversation_id: str | None = Field(default=None, max_length=200)
+    proposed_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    decided_by: str | None = Field(default=None, max_length=200)
+    decided_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class WriteJournal(SQLModel, table=True):
+    """Journal des écritures de l'IA par conversation, pour les annuler (univers par chat, UC-10).
+
+    Une ligne par élément écrit ; `group_id` regroupe les lignes d'un même appel d'outil (unité d'annulation)."""
+    __tablename__ = "codex_write_journal"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_journal_kind"),
+        CheckConstraint("operation IN ('create','update','delete')", name="codex_journal_operation"),
+    )
+    seq: int | None = Field(default=None, primary_key=True)
+    universe_id: str = Field(foreign_key="codex_universe.id", index=True, max_length=200)
+    conversation_id: str = Field(index=True, max_length=200)
+    group_id: str = Field(max_length=64)
+    resource_id: str = Field(max_length=200)
+    resource_kind: str
+    operation: str
+    before: dict | None = Field(default=None, sa_column=Column(JSON))
+    before_provenance: dict | None = Field(default=None, sa_column=Column(JSON))
+    after_revision: int | None = None
+    actor_sub: str = Field(max_length=200)
+    at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    undone_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    undone_by: str | None = Field(default=None, max_length=200)
+    # Révision laissée par l'annulation (None : élément supprimé) ; une annulation plus ancienne repart de celle-ci.
+    undone_revision: int | None = None
+
+
+class UniverseTask(SQLModel, table=True):
+    """Tâche de la liste de l'univers (UC-17, UC-18) : portrait ou voix d'un PNJ, image d'un lieu.
+
+    Les scènes à préparer viennent de la file de préparation ; ces tâches-ci ont leur propre file, traitée par
+    l'agent de rpg-gm-agents (scope codex:prepare) quand processed_revision < requested_revision."""
+    __tablename__ = "codex_universe_task"
+    __table_args__ = (
+        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image','npc_lines','creature_cry')",
+                        name="codex_task_kind"),
+        CheckConstraint("status IN ('queued','in_progress','ready','error')", name="codex_task_status"),
+        CheckConstraint("requested_revision >= processed_revision"),
+    )
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    kind: str = Field(primary_key=True, max_length=40)
+    target_id: str = Field(primary_key=True, max_length=200)
+    status: str = "queued"
+    requested_revision: int = 1
+    processed_revision: int = 0
+    reason: str = Field(default="created", max_length=40)
+    error_code: str | None = Field(default=None, max_length=100)
+    result: dict | None = Field(default=None, sa_column=Column(JSON))
+    worker_sub: str | None = Field(default=None, max_length=200)
+    requested_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class NpcIdentity(Versioned, table=True):
+    """Identité audiovisuelle d'un PNJ (`npc/<slug>`) ou d'un type de créature (`monster/<slug>`, pour
+    `rules:monster/<slug>`) : CDC « Identité visuelle et sonore des PNJ », lots 2 et 4. Règles dans domain/identities.py.
+
+    `portrait`, `voice` et `cry` : propositions de l'architecte et choix confirmé du créateur ; `lines` : répliques
+    fétiches. Les fichiers restent dans rpg-media (références `media:asset/…`)."""
+    __tablename__ = "codex_npc_identity"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    owner_id: str = Field(primary_key=True, max_length=200)
+    speaks: bool | None = None
+    portrait: dict | None = Field(default=None, sa_column=Column(JSON))
+    voice: dict | None = Field(default=None, sa_column=Column(JSON))
+    cry: dict | None = Field(default=None, sa_column=Column(JSON))
+    lines: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+
+
+
+class VisualEffectAssociation(Versioned, table=True):
+    """Association élément → effet visuel modifiée dans le Studio (CDC « Effets visuels de combat », lot 4, EV-9).
+
+    `element` est la clé de l'élément (`ref`, sinon `label:<libellé>`, sinon `kind`) ; sans ligne, l'association reste
+    générée (lot 1). Règles dans domain/visual_effects.py."""
+    __tablename__ = "codex_visual_effect"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    element: str = Field(primary_key=True, max_length=320)
+    kind: str = Field(max_length=40)
+    label: str | None = Field(default=None, max_length=200)
+    effect: str = Field(max_length=40)
+    params: dict = Field(sa_column=Column(JSON, nullable=False))
+    updated_by: str = Field(max_length=200)
+
+
+class ArtDirection(Versioned, table=True):
+    """Fiche « direction artistique » d'un univers (CDC « Direction artistique par univers », DAU-2). Seule la partie
+    « effets visuels de combat » existe pour l'instant (CDC « Effets visuels de combat », lot 4, EV-10) ; les parties
+    images, son, voix et interface viendront avec le lot 0 de ce CDC."""
+    __tablename__ = "codex_art_direction"
+    __table_args__ = (CheckConstraint("revision >= 1"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    effects: dict | None = Field(default=None, sa_column=Column(JSON))
+    updated_by: str = Field(max_length=200)
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator

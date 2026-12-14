@@ -17,9 +17,10 @@ from sqlmodel import select
 import yaml
 
 from .database import current_version
-from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, IndexJob, Relation,
-                     ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
-from .repository import DomainError, PARENTS
+from .models import (ArchiveExtension, CampaignUniverse, EmbeddingConsent, Entity, Improvisation, IndexJob, NpcIdentity,
+                     PreparedElement, Relation, ReservedId, Revelation, Universe, UniverseGMGrant, UniverseServiceGrant)
+from .preparation import KINDS, STATUSES, ElementLicense, bounded, check_key, element_id, loot_data
+from .repository import DomainError, PARENTS, current_version_in_session
 from .schemas import (EntityCreate, EntityPatch, LocalId, RelationCreate, RelationPatch, SLUG,
                       UniverseCreate, UniversePatch)
 
@@ -29,7 +30,11 @@ BODY_START = "<!-- codex:body:start -->\n"
 BODY_END = "\n<!-- codex:body:end -->"
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "campaign": CampaignUniverse,
           "gm_grant": UniverseGMGrant, "service_grant": UniverseServiceGrant, "revelation": Revelation,
-          "embedding_consent": EmbeddingConsent}
+          "embedding_consent": EmbeddingConsent, "prepared": PreparedElement, "improvisation": Improvisation,
+          "identity": NpcIdentity}
+# Schéma 11 : préparation du scénario (docs/preparation.md) ; schéma 14 : identité des PNJ (docs/npc-identity.md).
+PREPARATION_KINDS = ("prepared", "improvisation", "identity")
+SCHEMA_OF = {"prepared": 11, "improvisation": 11, "identity": 14}
 
 
 class SafeUniqueLoader(yaml.SafeLoader):
@@ -95,6 +100,12 @@ def path_for(kind, value):
         return "grants/services/" + value["id"].split("/", 1)[1] + ".md"
     if kind == "revelation":
         return "revelations/" + value["id"].split("/", 1)[1] + ".md"
+    if kind == "prepared":
+        return "prepared/" + value["id"].split("/", 1)[1] + ".md"
+    if kind == "improvisation":
+        return "improvisations/" + value["resource_id"] + ".md"
+    if kind == "identity":
+        return "identities/" + value["owner_id"] + ".md"
     return "policies/embedding-consent.md"
 
 
@@ -195,7 +206,7 @@ def read_zip(payload):
                     raise ValueError()
                 if info.is_dir():
                     continue
-                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/"))
+                recognized = name == "universe.md" or name == "policies/embedding-consent.md" or name.endswith(".md") and name.startswith(("entities/", "relations/", "campaigns/", "grants/", "revelations/", "prepared/", "improvisations/", "identities/"))
                 if not recognized:
                     unknown.append(name)
                     continue
@@ -221,7 +232,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -229,7 +240,8 @@ class ArchiveService:
         universe, mode = self.access._context(session, actor, universe_id, campaign_ref, operation)
         if mode != "full":
             raise DomainError("forbidden")
-        if actor.sub != universe.owner_sub:
+        co_creator = campaign_ref is None and self.access._co_candidate(actor, universe_id)  # rôle courant vérifié par _context
+        if actor.sub != universe.owner_sub and not co_creator:
             grant = session.get(UniverseGMGrant, (universe_id, actor.sub)) if actor.token_use == "user" else None
             if actor.token_use == "user" and (grant is None or not grant.can_edit):
                 raise DomainError("forbidden")
@@ -243,9 +255,12 @@ class ArchiveService:
         self.access._actor(actor, "read")
         with self.access.repository.transaction() as session:
             universe = self._editor(session, actor, universe_id, campaign_ref, "read")
-            records = [("universe", universe.model_dump())]
+            values = universe.model_dump()
+            if values.get("rules_system") is None:
+                values.pop("rules_system")  # only text-only universes carry it: older archives stay identical
+            records = [("universe", values)]
             for kind, model in MODELS.items():
-                if kind == "universe":
+                if kind == "universe" or kind in SCHEMA_OF and current_version_in_session(session) < SCHEMA_OF[kind]:
                     continue
                 values = session.exec(select(model).where(model.universe_id == universe_id)).all()
                 records.extend((kind, value.model_dump()) for value in values)
@@ -270,6 +285,8 @@ class ArchiveService:
         seen = set()
         for record in records:
             kind, resource = record["kind"], record["resource"]
+            if kind == "universe":
+                resource.setdefault("rules_system", None)  # archives written before migration 13
             if set(resource) != set(MODELS[kind].model_fields):
                 raise DomainError("validation_error")
             if kind != "universe" and resource["universe_id"] != universe_id:
@@ -309,10 +326,154 @@ class ArchiveService:
                     raise DomainError("validation_error")
             if kind == "embedding_consent" and type(resource["external_allowed"]) is not bool:
                 raise DomainError("validation_error")
+            if kind == "prepared":
+                ArchiveService._validate_prepared(resource)
+            if kind == "identity":
+                ArchiveService._validate_identity(resource)
+            if kind == "improvisation":
+                TypeAdapter(LocalId).validate_python(resource["resource_id"], strict=True)
+                if (not re.fullmatch("campaign/" + SLUG, resource["campaign_ref"]) or resource["author_kind"] not in ("human_gm", "ai_gm")
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:/_.-]{0,199}", resource["session_ref"])
+                        or not re.fullmatch("(user|service)/" + SLUG, resource["author_sub"])):
+                    raise DomainError("validation_error")
             if record["path"] in seen:
                 raise DomainError("conflict")
             seen.add(record["path"])
         return universes[0]
+
+    @staticmethod
+    def _validate_prepared(resource):
+        try:
+            TypeAdapter(LocalId).validate_python(resource["owner_id"], strict=True)
+            improvised = resource["improvised_session"] is not None
+            if (resource["kind"] not in KINDS or resource["status"] not in STATUSES or type(resource["corrected"]) is not bool
+                    or resource["origin"] not in ("generated", "sound_bank", "creator", "improvised")
+                    or (resource["origin"] == "improvised") != improvised
+                    or resource["improvised_by"] not in ((None,) if not improvised else ("human_gm", "ai_gm"))
+                    or resource["npc_id"] is not None and not re.fullmatch(SLUG + "/" + SLUG, resource["npc_id"])
+                    or resource["source_hash"] is not None and not re.fullmatch(r"[0-9a-f]{64}", resource["source_hash"])
+                    or type(resource["position"]) is not int or not 0 <= resource["position"] <= 1000
+                    or not isinstance(resource["key"], str) or len(resource["key"]) > 200
+                    or resource["id"] != element_id(resource["owner_id"], resource["kind"], resource["key"])
+                    or not re.fullmatch("(user|service)/" + SLUG, resource["author_sub"])):
+                raise ValueError()
+            check_key(resource["kind"], resource["key"], resource["npc_id"], improvised=improvised)
+            for name in ("text", "media", "license", "generator"):
+                if resource[name] is not None and not isinstance(resource[name], dict):
+                    raise ValueError()
+            if resource["license"] is not None:
+                ElementLicense.model_validate(resource["license"], strict=True)
+            bounded({"text": resource["text"], "data": resource["data"], "media": resource["media"]})
+            if not (resource["status"] == "error" and not resource["data"]):  # butin « à revoir » vide : admis
+                loot_data(resource["kind"], resource["data"])
+        except (KeyError, ValueError, ValidationError):
+            raise DomainError("validation_error") from None
+
+    @staticmethod
+    def _validate_identity(resource):
+        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineIn
+        try:
+            if (not isinstance(resource["owner_id"], str) or not OWNER.fullmatch(resource["owner_id"])
+                    or resource["speaks"] not in (None, True, False) or not isinstance(resource["lines"], list)):
+                raise ValueError()
+            for name in FACETS:
+                facet = resource[name]
+                if facet is None:
+                    continue
+                if not isinstance(facet, dict) or not set(facet) <= {"description", "serial", "candidates", "confirmed",
+                                                                      "confirmed_by", "confirmed_at"}:
+                    raise ValueError()
+                candidates = facet.get("candidates", [])
+                if (type(facet.get("serial", 0)) is not int or not isinstance(candidates, list)
+                        or len(candidates) > MAX_CANDIDATES):
+                    raise ValueError()
+                if facet.get("description") is not None and not isinstance(facet["description"], str):
+                    raise ValueError()
+                if facet.get("confirmed_by") is not None and not re.fullmatch("user/" + SLUG, str(facet["confirmed_by"])):
+                    raise ValueError()
+                if facet.get("confirmed_at") is not None:
+                    timestamp(facet["confirmed_at"])
+                ids = []
+                for candidate in [*candidates, *([facet["confirmed"]] if facet.get("confirmed") else [])]:
+                    extra = {"id", "proposed_by", "proposed_at"}
+                    if (not isinstance(candidate, dict) or not isinstance(candidate.get("id"), str)
+                            or not re.fullmatch(r"[0-9]{1,6}", candidate["id"])
+                            or not re.fullmatch("(user|service)/" + SLUG, str(candidate.get("proposed_by")))):
+                        raise ValueError()
+                    Candidate.model_validate({key: child for key, child in candidate.items() if key not in extra})
+                    ids.append(int(candidate["id"]))
+                # Identifiants uniques parmi les candidats, jamais au-delà du compteur (une proposition suivante ne les
+                # réutilise pas).
+                if len(set(ids[:len(candidates)])) != len(candidates) or ids and max(ids) > facet.get("serial", 0):
+                    raise ValueError()
+            keys = set()
+            for line in resource["lines"]:
+                LineIn.model_validate(line)
+                keys.add(line["key"])
+            if len(keys) != len(resource["lines"]):
+                raise ValueError()
+            bounded({name: resource[name] for name in (*FACETS, "lines")}, 256 * 1024)
+        except (KeyError, TypeError, ValueError, ValidationError):
+            raise DomainError("validation_error") from None
+
+    def _preparation_records(self, session, universe_id, records, report, expected, dry_run, actor=None):
+        """Éléments préparés et marques d'improvisation : créés ou remplacés à l'identique de l'archive (PS-8).
+
+        Remplacer un élément préparé qui diffère exige sa révision, comme pour une entité : une correction du créateur
+        n'est jamais écrasée par une archive plus ancienne sans qu'il l'ait demandé (`required_revisions`)."""
+        report["preparation_changes"] = []
+        for record in sorted((record for record in records if record["kind"] in PREPARATION_KINDS), key=lambda item: item["path"]):
+            value = deepcopy(record["resource"])
+            if record["kind"] == "prepared":
+                try:
+                    self.access._owner_entity(session, universe_id, value["owner_id"])
+                except DomainError:
+                    raise DomainError("validation_error") from None
+                row = session.get(PreparedElement, (value["id"], universe_id))
+                clash = session.exec(select(PreparedElement).where(PreparedElement.universe_id == universe_id,
+                    PreparedElement.owner_id == value["owner_id"], PreparedElement.kind == value["kind"],
+                    PreparedElement.key == value["key"], PreparedElement.id != value["id"])).first()
+                if clash is not None:
+                    raise DomainError("conflict")
+            elif record["kind"] == "identity":
+                try:
+                    self.access._identity_owner(session, universe_id, value["owner_id"])
+                except DomainError:
+                    raise DomainError("validation_error") from None
+                row = session.get(NpcIdentity, (universe_id, value["owner_id"]))
+                from .identities import FACETS, human_creator
+                # Un choix confirmé n'entre que par un humain (ID-3) : ni un service délégué, ni la passerelle Claude.
+                if not human_creator(actor) and any(
+                        canonical((value[name] or {}).get("confirmed")) != canonical((getattr(row, name) or {}).get("confirmed")
+                                                                                       if row is not None else None)
+                        for name in FACETS):
+                    raise DomainError("forbidden")
+            else:
+                if session.get(Entity, {"id": value["resource_id"], "universe_id": universe_id}) is None:
+                    raise DomainError("validation_error")
+                row = session.get(Improvisation, (universe_id, value["resource_id"]))
+            mutable = {key: child for key, child in value.items() if key not in ("revision", "created_at", "updated_at")}
+            if row is None:
+                session.add(MODELS[record["kind"]](**value))
+                change = "created"
+            elif any(canonical(getattr(row, key)) != canonical(child) for key, child in mutable.items()):
+                if record["kind"] in ("prepared", "identity"):
+                    # Une identité n'a pas d'identifiant propre : sa révision est annoncée sous le chemin du fichier.
+                    key = value["id"] if record["kind"] == "prepared" else record["path"]
+                    report["required_revisions"][key] = row.revision
+                    if key in expected and expected[key] != row.revision or not dry_run and key not in expected:
+                        raise DomainError("conflict")
+                for key, child in mutable.items():
+                    setattr(row, key, child)
+                if record["kind"] in ("prepared", "identity"):
+                    row.revision += 1
+                    row.updated_at = datetime.now(timezone.utc)
+                session.add(row)
+                change = "updated"
+            else:
+                change = "unchanged"
+            report["preparation_changes"].append({"path": record["path"], "kind": record["kind"], "change": change})
+        session.flush()
 
     def _subject(self, subject, campaign_ref=None, role=None):
         try:
@@ -383,7 +544,8 @@ class ArchiveService:
                 if changed[universe_id][2]:
                     desired = universe_record["resource"]
                     self.access.update_universe(actor, universe_id, UniversePatch(expected_revision=current_universe.revision,
-                        name=desired["name"], description=desired["description"], edition_id=desired["edition_id"]), campaign_ref=campaign_ref)
+                        name=desired["name"], description=desired["description"], edition_id=desired["edition_id"],
+                        rules_system=desired["rules_system"]), campaign_ref=campaign_ref)
                 self._restore_metadata(session, current_universe, universe_record["resource"], fresh_universe)
                 entities = [record for record in records if record["kind"] == "entity"]
                 priority = {"location": 0, "npc": 0, "faction": 0, "item": 0, "ability": 0, "lore": 0, "scenario": 0,
@@ -409,6 +571,8 @@ class ArchiveService:
                         fields["data"] = {key: child for key, child in fields["data"].items() if key not in {"location_id", "npc_ids", "issues"}}
                     if value["type"] == "clue":
                         fields["data"] = {**fields["data"], "target_entity_ids": []}
+                    if value["type"] in ("npc", "race"):
+                        fields["data"] = {key: child for key, child in fields["data"].items() if key not in {"race_id", "homeland_id"}}
                     self.access.create_entity(actor, EntityCreate.model_validate(fields), campaign_ref=campaign_ref)
                 for record in entities:
                     value = record["resource"]
@@ -445,6 +609,11 @@ class ArchiveService:
                             **{key: child for key, child in fields.items() if key in RelationPatch.model_fields}), campaign_ref=campaign_ref)
                     self._restore_metadata(session, session.get(Relation, {"id": value["id"], "universe_id": universe_id}), value, fresh)
                 self._authority_records(session, actor, universe_id, records, report, restore_consent)
+                if any(record["kind"] in PREPARATION_KINDS for record in records):
+                    if any(current_version_in_session(session) < SCHEMA_OF[record["kind"]] for record in records
+                           if record["kind"] in SCHEMA_OF):
+                        raise DomainError("schema_not_initialized")
+                    self._preparation_records(session, universe_id, records, report, expected, dry_run, actor)
                 for record in records:
                     row = session.get(ArchiveExtension, (universe_id, record["path"]))
                     previous = row.payload if row is not None else {}

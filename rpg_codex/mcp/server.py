@@ -20,13 +20,22 @@ from rpg_codex.api.routes import entity_input
 from rpg_codex.api.schemas import CampaignRef, EntityInput, Lang, Page, ResourceView, RevelationView, SearchPage
 from rpg_codex.config import Settings
 from rpg_codex.core.auth import IdentityVerifier
-from rpg_codex.core.observability import LOGGER, REQUEST_ID
+from rpg_codex.core.observability import CONTEXT, LOGGER, begin, current_request_id
 from rpg_codex.core.runtime import DomainRuntime
 from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
+from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
-from rpg_codex.domain.repository import DomainError
-from rpg_codex.domain.schemas import EntityPatch, EntityType, LocalId
+from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
+from rpg_codex.domain.pending import UndoRequest
+from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
+from rpg_codex.domain.tasks import TaskLaunch, TaskReport
+from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapId, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
+from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
+from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
+                                      RelationCreate, RelationPatch, ReorderRequest, RulesSystemName, Source, UniverseCreate,
+                                      UniversePatch)
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=200)]
 Offset = Annotated[int, Field(strict=True, ge=0)]
@@ -37,6 +46,25 @@ READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_h
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 UPDATE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 REVEAL = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+DELETE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
+# Identifiant de la conversation de l'IA, enregistré dans la provenance des écritures (UC-9).
+ConversationId = Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$')]
+Revision = Annotated[int, Field(strict=True, ge=1)]
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
+IdentityOwner = Annotated[str, Field(pattern=r'^(npc|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)]
+# Outils d'écriture du créateur (lot 0) : leurs erreurs de validation et de conflit portent des détails exploitables par
+# une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
+AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_universe', 'get_universe', 'update_universe', 'list_entities',
+                       'get_entity', 'create_entity', 'update_entity', 'delete_entity', 'create_relation', 'update_relation',
+                       'delete_relation', 'reorder_children', 'get_provenance',
+                       # Tableau de bord, avant / après et annulation (lots 3 et 5)
+                       'get_universe_dashboard', 'list_pending_changes', 'list_conversation_writes', 'undo_conversation_writes',
+                       # Lots 6 et 8 : cartes, lieux placés, système de règles absent puis rattaché.
+                       'list_rule_editions', 'attach_rules_system', 'list_maps', 'get_map', 'generate_map', 'import_map',
+                       'import_foundry_scene', 'place_locations', 'update_map', 'delete_map',
+                       # CDC Murs, portes, vision et éclairage, lot 0 : murs et lumières des cartes, import Universal VTT.
+                       'set_map_walls', 'import_universal_vtt'})
+DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid')
 
 
 class ServiceInfo(BaseModel):
@@ -71,6 +99,105 @@ class HouseRulesContext(BaseModel):
     sha256: str
 
 
+class AuthoringSchema(BaseModel):
+    entity_types: dict[str, str]
+    relation_kinds: dict[str, dict[str, list[str]]]
+    schemas: dict[str, dict]
+    conventions: list[str]
+
+
+class MyUniverses(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    items: list[dict]
+    total: int
+    lang: str
+
+
+class DeleteResult(BaseModel):
+    deleted: str | None
+    # Suppression d'un élément corrigé à la main : en attente du choix du créateur (UC-8), rien n'est supprimé.
+    pending_change: dict | None = None
+
+
+class ReorderResult(BaseModel):
+    items: list[ResourceView]
+
+
+class EditionChoice(BaseModel):
+    id: str
+    name: str
+    text_only: bool
+
+
+class RuleEditions(BaseModel):
+    items: list[EditionChoice]
+    text_only_edition: str
+    lang: str
+
+
+class AttachResult(BaseModel):
+    universe: ResourceView
+    previous_rules_system: str | None
+    to_link: list[dict]
+    # Univers corrigé à la main : le rattachement attend le choix du créateur (UC-8), rien n'est changé.
+    pending_change: dict | None = None
+
+
+class MapView(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    universe_id: str
+    source: str
+    visibility: str
+    world: bool
+    width: int
+    height: int
+    revision: int
+    image_url: str
+    places: list[dict]
+
+
+class MapPage(BaseModel):
+    items: list[MapView]
+    total: int
+    limit: int
+    offset: int
+    lang: str
+
+
+class ProvenanceResult(BaseModel):
+    universe_id: str
+    resource_id: str
+    provenance: dict | None
+
+
+AUTHORING_CONVENTIONS = [
+    'Ids: `type/slug` (slug = lowercase letters, digits, hyphens), unique in the universe and never reused, even after a delete.',
+    'Texts are {"en": ..., "fr": ...}; give both languages when you can, null for a missing one.',
+    'Visibility is "gm" by default; set visibility "players" and field_visibility to let a campaign reveal an element.',
+    'Create referenced elements first (location before the race that lives there, race before its NPCs, scenario > act > scene).',
+    'Every update or delete needs expected_revision from your last read; on `conflict`, read again, merge, retry.',
+    'Each call writes one element atomically; a refused call changes nothing. Read error.details to fix and retry.',
+    'Pass the same conversation_id on every write of a chat: the creator can then undo the last writes of that conversation.',
+    'An element corrected by hand is never overwritten: your update or delete comes back with `pending_change` and waits '
+    'for the creator in the Studio (before / after). Do not retry it.',
+    'After each step, read get_universe_dashboard and tell the creator its summary and its important gaps.',
+    'Rules system: ask it first (list_rule_editions). If it is not on the platform, create the universe with edition_id '
+    '"text-only" and name the system in rules_system (e.g. "Starfinder"): the table then refers every action to the GM. '
+    'When the system is added later, attach it with attach_rules_system, then link NPCs and items to its rules.',
+    'Maps: generate_map (from the discussion), import_map (PNG/JPEG/WebP in base64) or import_foundry_scene (Foundry VTT '
+    'scene export + its background image). Place existing locations with fractions x, y in [0, 1] of the image '
+    '(0, 0 = top left) via place_locations; world=true marks the world map shown by the table.',
+    'Walls: import_foundry_scene and import_universal_vtt (Dungeondraft, Dungeon Alchemist) bring walls, doors and lights; '
+    'origin.import_report lists what was ignored. set_map_walls replaces walls (wall blocks sight and movement, window '
+    'movement only, door open/closed/locked; secret and dc are GM only) and/or lights (bright and dim radii in feet).',
+]
+
+
+class OpenResult(BaseModel):
+    model_config = ConfigDict(extra='allow')
+
+
 class SceneResult(BaseModel):
     scene: ResourceView
     encounters: Page
@@ -83,10 +210,11 @@ def structured(value, *, error=False):
                           structured_content=data, is_error=error)
 
 
-def tool_error(code):
+def tool_error(code, details=()):
     code = code if code in STATUS else 'internal_error'
-    return structured({'error': {'code': code, 'message': MESSAGES[code], 'details': []},
-                       'request_id': REQUEST_ID.get() or str(uuid4())}, error=True)
+    details = list(details) if code in DETAILED else []
+    return structured({'error': {'code': code, 'message': MESSAGES[code], 'details': details},
+                       'request_id': current_request_id() or str(uuid4())}, error=True)
 
 
 class SafeMCPServer(MCPServer):
@@ -101,17 +229,19 @@ class SafeMCPServer(MCPServer):
         try:
             request_id = str(UUID(headers.get('x-request-id', '')))
         except (ValueError, TypeError):
-            request_id = REQUEST_ID.get() or str(uuid4())
-        token = REQUEST_ID.set(request_id)
+            request_id = current_request_id() or str(uuid4())
+        # stdio (or a task outside the HTTP request): each tool invocation opens its own action context.
+        token = None if current_request_id() == request_id else begin(request_id)
         status = 'ok'
         try:
             tools = {tool.name: tool for tool in await self.list_tools()}
             if name not in tools:
                 status = 'not_found'
                 return tool_error(status)
-            if not isinstance(arguments, dict) or not Draft202012Validator(tools[name].input_schema).is_valid(arguments):
+            validator = Draft202012Validator(tools[name].input_schema)
+            if not isinstance(arguments, dict) or not validator.is_valid(arguments):
                 status = 'validation_error'
-                return tool_error(status)
+                return tool_error(status, self.argument_details(name, validator, arguments) if name in AUTHORING else ())
             result = await super().call_tool(name, arguments, context)
             if isinstance(result, CallToolResult) and result.is_error:
                 status = result.structured_content.get('error', {}).get('code', 'internal_error')
@@ -121,6 +251,8 @@ class SafeMCPServer(MCPServer):
             return tool_error(status)
         except (ToolError, ValidationError):
             status = 'validation_error'
+            if name in AUTHORING and isinstance(arguments, dict):
+                return tool_error(status, self.argument_details(name, Draft202012Validator(tools[name].input_schema), arguments))
             return tool_error(status)
         except SQLAlchemyError:
             status = 'service_unavailable'
@@ -131,11 +263,20 @@ class SafeMCPServer(MCPServer):
         finally:
             # Never log supplied/unknown tool names or arguments.
             LOGGER.info('MCP invocation completed', extra={'event': 'mcp_tool', 'request_id': request_id,
-                        'tool': name if name in ('service_info', 'search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene',
-                                                'list_scenes', 'reveal', 'create_entity', 'update_entity', 'list_house_rules',
-                                                'get_house_rules_context', 'propose_house_rule', 'decide_house_rule') else 'unknown',
+                        'tool': name if self._tool_manager.get_tool(name) is not None else 'unknown',
                         'status': status})
-            REQUEST_ID.reset(token)
+            if token is not None:
+                CONTEXT.reset(token)
+
+    def argument_details(self, name, validator, arguments):
+        if not isinstance(arguments, dict):
+            return [{'path': '', 'issue': 'type', 'message': 'Arguments must be a JSON object.'}]
+        details = []
+        try:
+            self._tool_manager.get_tool(name).fn_metadata.arg_model.model_validate(arguments)
+        except ValidationError as error:
+            details = validation_details(error, known=schema_names(validator.schema))
+        return details or schema_details(validator, arguments)
 
 
 def create_mcp(settings=None, *, transport='stdio', identity=None, access_provider=None, token_file=None) -> MCPServer:
@@ -164,7 +305,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         except Exception:
             raise DomainError('unauthorized') from None
 
-    async def invoke(ctx, operation, view='gm'):
+    async def invoke(ctx, operation, view='gm', *, authoring=False, conversation_id=None):
         def execute():
             # SDK wraps exceptions raised by a tool in ToolError. Return domain
             # envelopes here to preserve their precise code through that boundary.
@@ -173,11 +314,13 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                 service = access_provider()
                 if view == 'player':
                     service = service.as_player_view()
+                if authoring:
+                    service = service.as_author('ai', conversation_id)
                 return structured(operation(service, who))
             except DomainError as exception:
-                return tool_error(exception.code)
-            except ValidationError:
-                return tool_error('validation_error')
+                return tool_error(exception.code, exception.details if authoring else ())
+            except ValidationError as exception:
+                return tool_error('validation_error', validation_details(exception) if authoring else ())
             except SQLAlchemyError:
                 return tool_error('service_unavailable')
             except Exception:
@@ -252,20 +395,250 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await invoke(ctx, lambda service, who: service.reveal(who, universe_id, resource_id, campaign_ref,
             scope=scope, field_path=field_path))
 
-    @server.tool(description='Créer une entité avec schéma discriminé complet et univers identique. Écriture codex:write, droits et rules validés ; visibilité MJ par défaut.', annotations=WRITE)
+    # ---- Écriture du codex par l'IA du créateur (CDC « Créer un univers par chat », lot 0) ----
+    # Mêmes services et validations que le Studio ; une écriture = un élément, dans une transaction ; version par élément
+    # (expected_revision) ; provenance « ai » avec la conversation. Les droits restent ceux du jeton.
+
+    def authoring(ctx, operation, conversation_id=None):
+        return invoke(ctx, operation, authoring=True, conversation_id=conversation_id)
+
+    @server.tool(description='Guide des schémas d’écriture : types d’éléments (univers, lieux, PNJ, factions, races, objets, capacités, lore, calendrier, scénarios/actes/scènes/rencontres/indices), schéma JSON de `data` par type, liens possibles et conventions (ids `type/slug`, textes {en, fr}, visibilité gm par défaut, expected_revision). Lecture seule.', annotations=READ)
+    async def get_authoring_schema(ctx: Context) -> AuthoringSchema:
+        def read(service, who):
+            service._actor(who, 'read')
+            schemas = {}
+            for model in (*DATA_SCHEMAS.values(), Source):
+                definition = model.model_json_schema()
+                schemas.update(definition.pop('$defs', {}))
+                schemas[model.__name__] = definition
+            return {'entity_types': {kind: model.__name__ for kind, model in DATA_SCHEMAS.items()},
+                    'relation_kinds': {kind: {'source_types': sorted(sources), 'target_types': sorted(targets)}
+                                       for kind, (sources, targets) in RELATION_TYPES.items()},
+                    'schemas': schemas, 'conventions': AUTHORING_CONVENTIONS}
+        return await authoring(ctx, read)
+
+    @server.tool(description='Créer un univers dont l’appelant (jeton utilisateur) devient le créateur. universe_id `universe/slug`, nom {en, fr}, edition_id du système de règles (list_rule_editions) ; système absent de la plateforme : edition_id "text-only" et rules_system (ex. "Starfinder"). Provenance « ai » ; conversation_id facultatif.', annotations=WRITE)
+    async def create_universe(universe_id: LocalId, name: Localized, edition_id: EditionId, ctx: Context,
+                              description: Localized | None = None, rules_system: RulesSystemName | None = None,
+                              conversation_id: ConversationId | None = None) -> ResourceView:
+        def write(service, who):
+            if who.token_use != 'user':
+                raise DomainError('forbidden')
+            value = UniverseCreate.model_validate({'id': universe_id, 'owner_sub': who.sub, 'edition_id': edition_id,
+                                                   'name': name, 'description': description, 'rules_system': rules_system})
+            return service.create_universe(who, value)
+        return await authoring(ctx, write, conversation_id)
+
+    @server.tool(description='Lister les univers où l’appelant crée : ceux qu’il a créés (role creator) et ceux dont il est co-créateur invité (role co_creator), avec leur révision. Jeton utilisateur ; lecture seule.', annotations=READ)
+    async def list_my_universes(ctx: Context, lang: Lang = 'en') -> MyUniverses:
+        return await authoring(ctx, lambda service, who: service.my_universes(who, lang=lang))
+
+    @server.tool(description='Lire un univers avec sa révision (à passer en expected_revision). bilingual=true rend les textes {en, fr} tels que stockés, pour les modifier ; aucune écriture.', annotations=READ)
+    async def get_universe(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None, lang: Lang = 'en',
+                           bilingual: bool = True) -> ResourceView:
+        return await authoring(ctx, lambda service, who: service.get_universe(who, universe_id, campaign_ref=campaign_ref,
+                                                                             lang=lang, bilingual=bilingual))
+
+    @server.tool(description='Modifier nom, description, edition_id ou rules_system (système nommé d’un univers en texte seul) d’un univers. expected_revision obligatoire : refus `conflict` si l’univers a changé depuis la lecture. Provenance « ai ».', annotations=UPDATE)
+    async def update_universe(universe_id: LocalId, patch: UniversePatch, ctx: Context, campaign_ref: CampaignRef | None = None,
+                              conversation_id: ConversationId | None = None) -> ResourceView:
+        return await authoring(ctx, lambda service, who: service.update_universe(who, universe_id, patch, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Lister les éléments d’un univers (filtres types/tags, pagination, ordre par id) avec révision et provenance lisible via get_provenance ; aucune écriture.', annotations=READ)
+    async def list_entities(universe_id: LocalId, ctx: Context, types: list[EntityType] | None = None, tags: Tags | None = None,
+                            campaign_ref: CampaignRef | None = None, lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> Page:
+        return await authoring(ctx, lambda service, who: service.list_entities(who, universe_id, campaign_ref=campaign_ref,
+            lang=lang, types=types, tags=tags, limit=limit, offset=offset))
+
+    @server.tool(description='Lire un élément quelconque (tous types) avec sa révision. bilingual=true rend les textes {en, fr} tels que stockés, pour préparer un update_entity ; aucune écriture.', annotations=READ)
+    async def get_entity(universe_id: LocalId, entity_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                         lang: Lang = 'en', bilingual: bool = True) -> ResourceView:
+        return await authoring(ctx, lambda service, who: service.get_entity(who, universe_id, entity_id, campaign_ref=campaign_ref,
+                                                                            lang=lang, bilingual=bilingual))
+
+    @server.tool(description='Créer un élément (lieu, PNJ, faction, race, objet, capacité, lore, calendrier, scénario, acte, scène, rencontre, indice) avec le schéma de son type ; mêmes validations que le Studio (id `type/slug` jamais réutilisé, liens vers des éléments existants du bon type, visibilité, édition des règles). Visibilité MJ par défaut. Écriture codex:write, provenance « ai ».', annotations=WRITE)
     async def create_entity(universe_id: LocalId, entity: EntityInput, ctx: Context,
-                            campaign_ref: CampaignRef | None = None) -> ResourceView:
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> ResourceView:
         def write(service, who):
             value = entity_input(entity)
             if value.universe_id != universe_id:
-                raise DomainError('validation_error')
+                raise DomainError('validation_error', [detail('entity.universe_id', 'universe_mismatch',
+                    'entity.universe_id must equal universe_id.')])
             return service.create_entity(who, value, campaign_ref=campaign_ref)
-        return await invoke(ctx, write)
+        return await authoring(ctx, write, conversation_id)
 
-    @server.tool(description='Modifier une entité id/type avec patch typé et expected_revision. Écriture codex:write ; révision obsolète conflict, identité/type/univers immuables.', annotations=UPDATE)
+    @server.tool(description='Modifier un élément : patch des champs à changer (data est remplacé en entier et revalidé) avec expected_revision lue juste avant ; refus `conflict` si l’élément a changé entre-temps (relire, fusionner, réessayer). Identité/type/univers immuables. Provenance « ai ».', annotations=UPDATE)
     async def update_entity(universe_id: LocalId, entity_id: LocalId, patch: EntityPatch, ctx: Context,
-                            campaign_ref: CampaignRef | None = None) -> ResourceView:
-        return await invoke(ctx, lambda service, who: service.update_entity(who, universe_id, entity_id, patch, campaign_ref=campaign_ref))
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> ResourceView:
+        return await authoring(ctx, lambda service, who: service.update_entity(who, universe_id, entity_id, patch,
+                                                                               campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Supprimer un élément (expected_revision obligatoire). Refusé tant qu’une relation ou un autre élément le référence : le message indique lequel. Son id n’est jamais réutilisé. Élément corrigé à la main : suppression mise en attente (pending_change).', annotations=DELETE)
+    async def delete_entity(universe_id: LocalId, entity_id: LocalId, expected_revision: Revision, ctx: Context,
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
+        def write(service, who):
+            result = service.delete_entity(who, universe_id, entity_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': entity_id}
+        return await authoring(ctx, write, conversation_id)
+
+    @server.tool(description='Créer un lien `relation/slug` entre deux éléments existants du même univers (contains, member_of, located_in, knows, allied_with, opposed_to, related_to). Visibilité MJ par défaut. Provenance « ai ».', annotations=WRITE)
+    async def create_relation(universe_id: LocalId, relation: RelationCreate, ctx: Context, campaign_ref: CampaignRef | None = None,
+                              conversation_id: ConversationId | None = None) -> ResourceView:
+        def write(service, who):
+            if relation.universe_id != universe_id:
+                raise DomainError('validation_error', [detail('relation.universe_id', 'universe_mismatch',
+                    'relation.universe_id must equal universe_id.')])
+            return service.create_relation(who, relation, campaign_ref=campaign_ref)
+        return await authoring(ctx, write, conversation_id)
+
+    @server.tool(description='Modifier un lien (extrémités, nature, visibilité) avec expected_revision ; refus `conflict` si obsolète. Provenance « ai ».', annotations=UPDATE)
+    async def update_relation(universe_id: LocalId, relation_id: LocalId, patch: RelationPatch, ctx: Context,
+                              campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> ResourceView:
+        return await authoring(ctx, lambda service, who: service.update_relation(who, universe_id, relation_id, patch,
+                                                                                 campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Supprimer un lien (expected_revision obligatoire). Lien corrigé à la main : suppression mise en attente (pending_change).', annotations=DELETE)
+    async def delete_relation(universe_id: LocalId, relation_id: LocalId, expected_revision: Revision, ctx: Context,
+                              campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
+        def write(service, who):
+            result = service.delete_relation(who, universe_id, relation_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': relation_id}
+        return await authoring(ctx, write, conversation_id)
+
+    @server.tool(description='Réordonner tous les enfants d’un scénario/acte/scène (actes, scènes, rencontres ou indices) : liste complète id + position + expected_revision, appliquée d’un bloc. Provenance « ai ».', annotations=UPDATE)
+    async def reorder_children(universe_id: LocalId, request: ReorderRequest, ctx: Context, campaign_ref: CampaignRef | None = None,
+                               conversation_id: ConversationId | None = None) -> ReorderResult:
+        return await authoring(ctx, lambda service, who: {'items': service.reorder(who, universe_id, request,
+                                                                                   campaign_ref=campaign_ref)}, conversation_id)
+
+    @server.tool(description='Provenance d’un univers, élément ou lien : création et dernière écriture (origin ai/manual, auteur, conversation, date). null pour un élément antérieur au suivi. Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def get_provenance(universe_id: LocalId, resource_id: LocalId, ctx: Context,
+                             campaign_ref: CampaignRef | None = None) -> ProvenanceResult:
+        return await authoring(ctx, lambda service, who: service.get_provenance(who, universe_id, resource_id, campaign_ref=campaign_ref))
+
+    # ---- Tableau de bord, liste de tâches, avant / après et annulation (univers par chat, lots 3 à 5) ----
+    @server.tool(description='Tableau de bord de l’univers : bilan (durée de jeu estimée, complexité, niveau conseillé), manques à combler (code, gravité important/suggestion, élément, message en/fr) et règles de calcul. Calculé par le codex sans IA : même résultat dans le chat et dans le Studio (fingerprint). Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def get_universe_dashboard(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.universe_dashboard(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def get_universe_tasks(universe_id: LocalId, ctx: Context,
+                                 kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
+                                               'scene_preparation'] | None = None,
+                                 state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None,
+                                 campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.universe_tasks(who, universe_id, kind=kind, state=state,
+                                                                             campaign_ref=campaign_ref))
+
+    @server.tool(description='Lancer la liste de tâches : met en file ce qui est à faire ou en erreur (tout, ou certains types / éléments ; redo_ready refait aussi ce qui est prêt). La préparation des scènes et la génération des portraits, voix et images partent ensuite d’elles-mêmes. Écriture codex:write.', annotations=WRITE)
+    async def launch_universe_tasks(universe_id: LocalId, ctx: Context, launch: TaskLaunch | None = None,
+                                    campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.launch_universe_tasks(who, universe_id, launch, campaign_ref=campaign_ref))
+
+    @server.tool(description='File des tâches de génération (portraits, voix, images de lieux) à traiter, du plus ancien au plus récent. Agent de génération seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
+    async def get_task_queue(ctx: Context, kind: TaskKind | None = None,
+                             limit: Limit = 20, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.task_queue(who, kind=kind, limit=limit, offset=offset))
+
+    @server.tool(description='Matériau d’une tâche de génération : l’élément visé (PNJ ou lieu, vue MJ complète), son univers et sa race. Scope codex:prepare ; aucune écriture.', annotations=READ)
+    async def get_task_material(universe_id: LocalId, kind: TaskKind,
+                                target_id: LocalId, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.task_material(who, universe_id, kind, target_id))
+
+    @server.tool(description='Rapporter l’avancement d’une tâche de génération (in_progress, ready avec les références des médias produits, error avec un code) pour la request_revision lue dans la file. Scope codex:prepare.', annotations=UPDATE)
+    async def report_universe_task(universe_id: LocalId, kind: TaskKind,
+                                   target_id: LocalId, report: TaskReport, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.report_universe_task(who, universe_id, kind, target_id, report))
+
+    @server.tool(description='Modifications de l’IA en attente du créateur (éléments corrigés à la main) : avant / après, conversation, obsolète ou non. Le créateur décide dans le Studio ; aucune écriture.', annotations=READ)
+    async def list_pending_changes(universe_id: LocalId, ctx: Context,
+                                   status: Literal['pending', 'accepted', 'rejected', 'superseded'] = 'pending',
+                                   campaign_ref: CampaignRef | None = None, limit: Limit = 50, offset: Offset = 0) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.list_pending_changes(who, universe_id, status=status,
+            campaign_ref=campaign_ref, limit=limit, offset=offset))
+
+    @server.tool(description='Conversations de l’IA sur cet univers et leurs appels d’écriture (du plus récent au plus ancien), annulables ou déjà annulés. Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    async def list_conversation_writes(universe_id: LocalId, ctx: Context, conversation_id: ConversationId | None = None,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.list_conversation_writes(who, universe_id,
+            conversation_id=conversation_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Annuler les derniers appels d’écriture d’une conversation (count, ou "all") quand le créateur le demande : chaque élément revient à son état d’avant, en une transaction. Refus `conflict` si un élément a été modifié depuis par quelqu’un d’autre. Écriture codex:write.', annotations=UPDATE)
+    async def undo_conversation_writes(universe_id: LocalId, request: UndoRequest, ctx: Context,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await authoring(ctx, lambda service, who: service.undo_conversation(who, universe_id, request, campaign_ref=campaign_ref))
+
+    @server.tool(description='Éditions de règles disponibles sur la plateforme (à demander au créateur dès le début, un seul système par univers). `text_only` marque l’édition « texte seul » pour un système absent (ex. Starfinder) ; aucune écriture.', annotations=READ)
+    async def list_rule_editions(ctx: Context, lang: Lang = 'fr') -> RuleEditions:
+        return await authoring(ctx, lambda service, who: service.rule_editions(who, lang=lang))
+
+    @server.tool(description='Rattacher à un univers en texte seul le système de règles ajouté depuis à la plateforme (edition_id de list_rule_editions, expected_revision de l’univers). Rend `to_link` : PNJ et objets à relier ensuite aux règles (stat_block / rules_ref). Provenance « ai ».', annotations=UPDATE)
+    async def attach_rules_system(universe_id: LocalId, edition_id: EditionId, expected_revision: Revision, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> AttachResult:
+        return await authoring(ctx, lambda service, who: service.attach_rules_system(who, universe_id, edition_id, expected_revision,
+                                                                                     campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Lister les cartes d’un univers (source generated/png/foundry, carte du monde, lieux placés en fractions x, y de l’image, notes Foundry non placées dans origin) ; aucune écriture.', annotations=READ)
+    async def list_maps(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None, lang: Lang = 'en',
+                        limit: Limit = 50, offset: Offset = 0) -> MapPage:
+        return await authoring(ctx, lambda service, who: service.list_maps(who, universe_id, campaign_ref=campaign_ref, lang=lang,
+                                                                           limit=limit, offset=offset))
+
+    @server.tool(description='Lire une carte map/... avec sa révision (à passer en expected_revision) et ses lieux placés ; aucune écriture.', annotations=READ)
+    async def get_map(universe_id: LocalId, map_id: MapId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                      lang: Lang = 'en') -> MapView:
+        return await authoring(ctx, lambda service, who: service.get_map(who, universe_id, map_id, campaign_ref=campaign_ref, lang=lang))
+
+    @server.tool(description='Générer la carte d’un univers par rpg-media à partir d’une description (prompt : géographie, régions, côtes, sans texte), puis y placer des lieux existants (places : location_id, x, y en fractions 0–1, origine en haut à gauche). Peut prendre ~30 s ; sur `map_generation_pending`, rappeler à l’identique. Jeton utilisateur ; provenance « ai ».', annotations=WRITE)
+    async def generate_map(universe_id: LocalId, map: MapGenerate, ctx: Context, campaign_ref: CampaignRef | None = None,
+                           conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.generate_map(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Importer une carte PNG, JPEG ou WebP (image_base64, 16 Mio et 8192 px au plus) et y placer des lieux existants. Provenance « ai ».', annotations=WRITE)
+    async def import_map(universe_id: LocalId, map: MapImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                         conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_map(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Importer une scène Foundry VTT (JSON « Export Data » de la scène dans `scene`, son image de fond dans image_base64). Les notes de carte dont le texte est le nom d’un lieu placent ce lieu ; les autres restent dans origin.unplaced_notes. Seul outil externe en v1. Provenance « ai ».', annotations=WRITE)
+    async def import_foundry_scene(universe_id: LocalId, map: FoundryImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                   conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_foundry_scene(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Placer, déplacer (places : location_id, x, y en fractions 0–1 de l’image) ou retirer (remove) des lieux sur une carte, d’un bloc, avec expected_revision de la carte. Les autres lieux ne bougent pas. Provenance « ai ».', annotations=UPDATE)
+    async def place_locations(universe_id: LocalId, map_id: MapId, update: PlacesUpdate, ctx: Context,
+                              campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.set_map_places(who, universe_id, map_id, update,
+                                                                                campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Importer une carte Universal VTT (.dd2vtt, .df2vtt, .uvtt de Dungeondraft ou Dungeon Alchemist : JSON du fichier dans `uvtt`, image incluse, sinon dans image_base64) avec ses murs, portes et lumières. Import tolérant : origin.import_report liste les éléments ignorés et leur raison. Provenance « ai ».', annotations=WRITE)
+    async def import_universal_vtt(universe_id: LocalId, map: UvttImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                   conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_uvtt(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Remplacer d’un bloc les murs (walls) et/ou les lumières (lights) d’une carte, avec expected_revision ; un champ omis ne change pas. Mur : id, kind wall (bloque vue et passage) / window (passage seulement) / door, c = [x0, y0, x1, y1] en fractions 0–1 de l’image, door open/closed/locked, secret et dc (MJ seul). Lumière : id, x, y, bright et dim (rayon extérieur) en pieds, color #rrggbb, on. Provenance « ai ».', annotations=UPDATE)
+    async def set_map_walls(universe_id: LocalId, map_id: MapId, update: WallsUpdate, ctx: Context,
+                            campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.set_map_walls(who, universe_id, map_id, update,
+                                                                               campaign_ref=campaign_ref), conversation_id)
+
+    @server.tool(description='Renommer une carte, changer sa visibilité (gm/players) ou en faire la carte du monde (world=true, une seule par univers), avec expected_revision. Provenance « ai ».', annotations=UPDATE)
+    async def update_map(universe_id: LocalId, map_id: MapId, patch: MapPatch, ctx: Context,
+                         campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.update_map(who, universe_id, map_id, patch, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Supprimer une carte et ses placements (expected_revision obligatoire) ; les lieux restent. Son id n’est jamais réutilisé.', annotations=DELETE)
+    async def delete_map(universe_id: LocalId, map_id: MapId, expected_revision: Revision, ctx: Context,
+                         campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> DeleteResult:
+        def write(service, who):
+            result = service.delete_map(who, universe_id, map_id, expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': None, **result} if result else {'deleted': map_id}
+        return await authoring(ctx, write, conversation_id)
 
     @server.tool(description='Lister les règles maison d’un univers (lot 8 du moteur de règles) : cible, mode replace/extend/add, recette en briques, statut et historique. Lecture MJ ou service autorisé ; aucune écriture.', annotations=READ)
     async def list_house_rules(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
@@ -286,5 +659,117 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Valider, refuser ou retirer une règle maison. Réservé au MJ de l’univers (propriétaire, jeton utilisateur) ; expected_revision obligatoire.', annotations=UPDATE)
     async def decide_house_rule(universe_id: LocalId, rule_id: HouseRuleId, decision: HouseRuleDecision, ctx: Context) -> HouseRuleResult:
         return await invoke(ctx, lambda service, who: service.decide_house_rule(who, universe_id, rule_id, decision))
+
+    # ---------- Préparation du scénario en amont (lot 0, docs/preparation.md) ----------
+    @server.tool(description='File de préparation : scènes et univers enregistrés à (re)préparer, du plus ancien au plus récent. Agent de préparation seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
+    async def get_preparation_queue(ctx: Context, limit: Limit = 20, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_queue(who, limit=limit, offset=offset))
+
+    @server.tool(description='Matériau de préparation d’une scène (scène, lieu, PNJ présents, acte, scénario, vue MJ complète) ou de l’univers (owner_id = universe_id), avec ses éléments préparés actuels et la révision de la demande. Scope codex:prepare ; aucune écriture.', annotations=READ)
+    async def get_preparation_material(universe_id: LocalId, owner_id: LocalId, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_material(who, universe_id, owner_id))
+
+    @server.tool(description='Enregistrer les éléments préparés d’une scène ou du stock de l’univers et retirer ceux qui ne s’appliquent plus. Un élément corrigé à la main n’est jamais réécrit ni retiré (skipped_corrected). Scope codex:prepare.', annotations=UPDATE)
+    async def store_prepared_elements(universe_id: LocalId, owner_id: LocalId, submit: PreparationSubmit, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.store_prepared_elements(who, universe_id, owner_id, submit))
+
+    @server.tool(description='Lister les éléments préparés d’un univers (filtres scène, type, statut in_progress/ready/error/corrected, improvisé). Contenu MJ seul : jamais en vue joueur ; aucune écriture.', annotations=READ)
+    async def list_prepared_elements(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                     owner_id: LocalId | None = None,
+                                     kind: Literal['narration', 'image', 'music', 'npc_line', 'waiting_text', 'loot', 'merchant'] | None = None,
+                                     status: Literal['in_progress', 'ready', 'error', 'corrected'] | None = None,
+                                     improvised: bool | None = None, limit: Limit = 50, offset: Offset = 0) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_prepared_elements(who, universe_id, campaign_ref=campaign_ref,
+            owner_id=owner_id, kind=kind, status=status, improvised=improvised, limit=limit, offset=offset))
+
+    @server.tool(description='Avancement de la préparation par scène (todo, in_progress, ready, review) et du stock de l’univers, pour un scénario ou tout l’univers. Vue MJ ; aucune écriture.', annotations=READ)
+    async def get_preparation_progress(universe_id: LocalId, ctx: Context, scenario_id: LocalId | None = None,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.preparation_progress(who, universe_id, scenario_id=scenario_id,
+            campaign_ref=campaign_ref))
+
+    @server.tool(description='Réintégrer dans l’univers un élément inventé en partie (texte, réplique, image…), marqué « improvisé » avec la session d’origine et l’auteur (human_gm/ai_gm). Écriture codex:write, campagne obligatoire.', annotations=WRITE)
+    async def add_improvised_element(universe_id: LocalId, element: ImprovisedElementCreate, campaign_ref: CampaignRef,
+                                     ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.add_improvised_element(who, universe_id, element, campaign_ref=campaign_ref))
+
+    @server.tool(description='Marquer une entité créée en partie (PNJ, lieu, scène…) « improvisé en partie », avec session d’origine et auteur ; la première marque fait foi. Écriture codex:write, campagne obligatoire.', annotations=WRITE)
+    async def mark_improvised(universe_id: LocalId, mark: ImprovisationMark, campaign_ref: CampaignRef, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.mark_improvised(who, universe_id, mark, campaign_ref=campaign_ref))
+
+    @server.tool(description='Noter les éléments de l’univers (entités ou éléments préparés) joués dans un scénario de cette campagne. Écriture codex:write ; renvoie le suivi d’usage à jour.', annotations=WRITE)
+    async def record_usage(universe_id: LocalId, record: UsageRecord, campaign_ref: CampaignRef, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.record_usage(who, universe_id, record, campaign_ref=campaign_ref))
+
+    @server.tool(description='Éléments utilisés et inutilisés (PNJ, lieux, scènes, éléments préparés) d’un scénario dans cette campagne, pour les suggestions hors scénario. Vue MJ ; aucune écriture.', annotations=READ)
+    async def get_scenario_usage(universe_id: LocalId, scenario_id: LocalId, campaign_ref: CampaignRef, ctx: Context,
+                                 lang: Lang = 'en') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.scenario_usage(who, universe_id, scenario_id, campaign_ref=campaign_ref, lang=lang))
+
+    # ---- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4) ----
+    # Aucun outil ne confirme : seul le créateur humain retient un portrait, une voix ou un cri, dans le Studio (ID-3).
+    @server.tool(description='Bloc identité d’un PNJ (npc/<slug>) ou d’un type de créature (monster/<slug> pour rules:monster/<slug>) : portrait, voix, cri (candidats proposés, choix confirmé par le créateur), répliques fétiches et de scénario, et ce que la table utilisera (effective, hérité du type de créature). Vue MJ complète ; un joueur ne reçoit que has_portrait. Aucune écriture.', annotations=READ)
+    async def get_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, ctx: Context,
+                               campaign_ref: CampaignRef | None = None, view: View = 'gm') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.get_identity(who, universe_id, owner_id, campaign_ref=campaign_ref), view)
+
+    @server.tool(description='PNJ et types de créatures de l’univers (stat blocks, rencontres) avec l’état de leur portrait, voix et cri (none, proposed, confirmed), et s’ils parlent. Vue MJ ; aucune écriture.', annotations=READ)
+    async def list_npc_identities(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_identities(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Proposer des candidats (1 à 5) pour le portrait, la voix (extrait de référence + transcription) ou le cri (son de banque avec source et licence) d’un PNJ ou d’un type de créature. Les candidats attendent la confirmation du créateur dans le Studio. Architecte (scope codex:prepare) ou codex:write.', annotations=WRITE)
+    async def propose_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, proposal: IdentityProposal, ctx: Context,
+                                   campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.propose_identity(who, universe_id, owner_id, proposal,
+                                                                               campaign_ref=campaign_ref))
+
+    @server.tool(description='Régler l’identité d’un PNJ ou d’un type de créature à la demande du créateur : parle ou non (speaks), description plus précise d’un volet, volets à relancer (nouvelle génération ; le choix confirmé reste en place jusqu’au remplacement). expected_revision = 0 pour une identité nouvelle. Écriture codex:write.', annotations=UPDATE)
+    async def update_npc_identity(universe_id: LocalId, owner_id: IdentityOwner, patch: IdentityPatch, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.update_identity(who, universe_id, owner_id, patch,
+                                                                              campaign_ref=campaign_ref), authoring=True)
+
+    @server.tool(description='Écrire ou retirer des répliques fétiches d’un PNJ (greeting, farewell, threat, refusal, bargain, fear, thanks, anger, rumor, dont_know ou clé libre) : texte, et audio enregistré avec la voix confirmée (asset_ref + voice_asset_ref). Contenu MJ seul. Architecte (scope codex:prepare) ou codex:write.', annotations=UPDATE)
+    async def set_npc_lines(universe_id: LocalId, owner_id: IdentityOwner, submit: LinesSubmit, ctx: Context,
+                            campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.set_identity_lines(who, universe_id, owner_id, submit,
+                                                                                 campaign_ref=campaign_ref))
+
+    @server.tool(description='Effet visuel associé à chaque élément d’une action de combat (sort, action de monstre, état, arme, objet ou capacité inventés : `codex:item/…`, `codex:ability/…`), tel que rpg-rules le décrit dans `events[].element` : famille (projectile, impact, zone_burst, ray, aura, healing, condition) et paramètres (thème, couleur, taille), origine generated. Lecture seule.', annotations=READ)
+    async def resolve_visual_effects(universe_id: LocalId, elements: Annotated[list[EffectElement], Field(min_length=1, max_length=MAX_ELEMENTS)],
+                                     ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.resolve_visual_effects(who, universe_id, elements,
+                                                                                     campaign_ref=campaign_ref))
+
+    @server.tool(description='Studio des effets visuels de combat (lot 4) : objets et capacités inventés de l’univers et éléments dont l’effet a été modifié, avec leur effet (famille, thème, couleur, taille, rendu) et leur origine generated/modified, puis le style « effets » de la direction artistique de l’univers. Vue MJ ; aucune écriture.', annotations=READ)
+    async def list_visual_effects(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                  lang: Literal['en', 'fr'] = 'en') -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_visual_effects(who, universe_id, campaign_ref=campaign_ref,
+                                                                                  lang=lang))
+
+    @server.tool(description='Modifier l’effet visuel d’un élément (sort, arme, état, capacité, y compris inventés : `codex:item/…`, `codex:ability/…`) pour tout l’univers : origine modified. color vide : couleur du thème dans le style de l’univers. expected_revision : absent pour une première modification, sinon la révision lue. Écriture codex:write.', annotations=UPDATE)
+    async def set_visual_effect(universe_id: LocalId, element: EffectElement, effect: Family, theme: Theme,
+                                size: Literal['small', 'medium', 'large'], ctx: Context,
+                                color: Color | None = None, expected_revision: Annotated[int, Field(ge=1)] | None = None,
+                                campaign_ref: CampaignRef | None = None) -> OpenResult:
+        value = EffectOverride(element=element, effect=effect, theme=theme, size=size, color=color,
+                               expected_revision=expected_revision)
+        return await invoke(ctx, lambda service, who: service.set_visual_effect(who, universe_id, value, campaign_ref=campaign_ref))
+
+    @server.tool(description='Revenir à l’effet visuel généré pour un élément (clé `element` renvoyée par list_visual_effects). Écriture codex:write.', annotations=DELETE)
+    async def reset_visual_effect(universe_id: LocalId, element: Annotated[str, Field(min_length=1, max_length=320)], ctx: Context,
+                                  expected_revision: Annotated[int, Field(ge=1)] | None = None,
+                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
+        await invoke(ctx, lambda service, who: service.reset_visual_effect(who, universe_id, element, expected_revision=expected_revision,
+                                                                           campaign_ref=campaign_ref))
+        return {"universe_id": universe_id, "element": element, "origin": "generated"}
+
+    @server.tool(description='Style « effets » de la direction artistique de l’univers : description (ex. « magie glacée et cristalline », « sombre et fumeuse »), rendu auto/default/crystalline/smoky (auto : déduit de la description) et couleur par thème (#rrggbb). expected_revision : absent la première fois, sinon la révision lue. Écriture codex:write.', annotations=UPDATE)
+    async def set_visual_effects_style(universe_id: LocalId, ctx: Context, description: Localized | None = None, render: Render = 'auto',
+                                       colors: dict[Theme, Color] | None = None,
+                                       expected_revision: Annotated[int, Field(ge=1)] | None = None,
+                                       campaign_ref: CampaignRef | None = None) -> OpenResult:
+        value = EffectsStyle(description=description, render=render, colors=colors or {}, expected_revision=expected_revision)
+        return await invoke(ctx, lambda service, who: service.set_visual_effects_style(who, universe_id, value, campaign_ref=campaign_ref))
 
     return server

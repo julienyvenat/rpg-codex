@@ -24,6 +24,7 @@ class ResourceView(BaseModel):
     universe_id: str | None = None
     owner_sub: str | None = None
     edition_id: str | None = None
+    rules_system: str | None = None
     name: Localized | LocalizedText | None = None
     body: Localized | LocalizedText | None = None
     description: Localized | LocalizedText | None = None
@@ -41,6 +42,8 @@ class ResourceView(BaseModel):
     lang: Lang | None = None
     content_lang: Lang | None = None
     resolved_rules: dict[str, Any] | None = None
+    # Écriture de l'IA mise en attente (élément corrigé à la main, univers par chat UC-8) : l'élément reste inchangé.
+    pending_change: dict[str, Any] | None = None
 
 
 class Page(BaseModel):

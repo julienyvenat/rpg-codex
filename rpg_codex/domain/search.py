@@ -39,8 +39,10 @@ def segments(value):
                         visit(content, path, code)
             else:
                 for key, content in child.items():
-                    if (key not in {"id", "ref", "edition_id", "mode", "sources", "portrait_asset"} and not key.endswith("_id")
-                            and not key.endswith("_ids") and not key.endswith("_ref")):
+                    # Thèmes sensibles (garde-fous) : identifiants de réglage, jamais du contenu à chercher.
+                    if key not in {"id", "ref", "edition_id", "mode", "sources", "portrait_asset", "sensitive_themes",
+                                   "proposed_sensitive_themes"} \
+                            and not key.endswith("_id") and not key.endswith("_ids") and not key.endswith("_ref"):
                         visit(content, path + "." + key, lang)
         elif isinstance(child, list):
             for content in child:
@@ -64,7 +66,7 @@ def external_allowed(session, universe_id):
 class IndexWorker:
     """Trusted operator API; never register these raw operations as HTTP/MCP tools."""
     def __init__(self, repository: Repository, provider=None):
-        if current_version(repository.engine) not in (4, 5, 6, 7, 8, 9):
+        if current_version(repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             raise DomainError("schema_not_initialized")
         self.repository, self.provider = repository, provider or DisabledEmbeddings()
 
@@ -148,7 +150,7 @@ class IndexWorker:
 
 class SearchService:
     def __init__(self, access, provider=None):
-        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8, 9):
+        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             raise DomainError("schema_not_initialized")
         self.access, self.provider = access, provider or DisabledEmbeddings()
 

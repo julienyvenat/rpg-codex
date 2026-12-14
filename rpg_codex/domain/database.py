@@ -11,9 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, Relation, ReservedId, ScenarioPosition, SchemaVersion, utc_now)
+from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
+                     ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 18
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -24,6 +25,15 @@ MIGRATION_TABLES = {
     7: (),
     8: ("codex_house_rule",),
     9: ("codex_universe_version", "codex_version_baseline"),
+    10: ("codex_provenance",),
+    11: ("codex_prepared_element", "codex_preparation_request", "codex_improvisation", "codex_scenario_usage"),
+    12: ("codex_pending_change", "codex_write_journal", "codex_universe_task"),
+    13: ("codex_map", "codex_map_place"),
+    14: ("codex_npc_identity",),
+    15: (),
+    16: ("codex_visual_effect", "codex_art_direction"),  # effets visuels de combat, lot 4 (EV-9, EV-10)
+    17: (),  # butin préparé et improvisé, lot 2 (BU-8, BU-9) : type d'élément préparé « loot »
+    18: (),  # marchand préparé, lot 4 (BU-15) : type d'élément préparé « merchant »
 }
 
 
@@ -331,6 +341,128 @@ def _scope_ids_per_universe(connection):
         raise ValueError("Invalid references after migration")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 10 (CDC « Créer un univers par chat », lot 0): entity types race/calendar and the provenance table.
+# Runs on the version-7 identity, so SQLite rebuilds the current (universe, id) shape with the frozen type list below.
+# ---------------------------------------------------------------------------------------------------------------------
+V10_ENTITY_TYPES = V6_ENTITY_TYPES + ("race", "calendar")
+
+
+def _expand_entity_types_v10(connection):
+    check = _type_check(V10_ENTITY_TYPES)
+    if connection.dialect.name == "postgresql":
+        constraints = inspect(connection).get_check_constraints("codex_entity")
+        matches = [value for value in constraints if "type" in value["sqltext"] and "location" in value["sqltext"]]
+        if len(matches) != 1:
+            raise ValueError("Unexpected entity type constraint")
+        quote = connection.dialect.identifier_preparer.quote
+        connection.exec_driver_sql("ALTER TABLE codex_entity DROP CONSTRAINT " + quote(matches[0]["name"]))
+        connection.exec_driver_sql("ALTER TABLE codex_entity ADD CONSTRAINT codex_entity_type_allowed CHECK (" + check + ")")
+        return
+    before = _count(connection, "codex_entity")
+    metadata = MetaData()
+    SQLModel.metadata.tables["codex_universe"].to_metadata(metadata)
+    entity = Entity.__table__.to_metadata(metadata)
+    for constraint in list(entity.constraints):
+        if isinstance(constraint, CheckConstraint) and constraint.name == "codex_entity_type_allowed":
+            entity.constraints.remove(constraint)
+    entity.append_constraint(CheckConstraint(check, name="codex_entity_type_allowed"))
+    quote = connection.dialect.identifier_preparer.quote
+    children = (Relation.__table__, ScenarioPosition.__table__)
+    for table in children:
+        connection.exec_driver_sql(f"CREATE TEMP TABLE _backup_{table.name} AS SELECT * FROM {table.name}")
+        table.drop(connection)
+    _sqlite_rebuild(connection, entity)
+    for table in children:
+        table.create(connection)
+        columns = ", ".join(quote(value.name) for value in table.columns)
+        connection.exec_driver_sql(f"INSERT INTO {table.name} ({columns}) SELECT {columns} FROM _backup_{table.name}")
+        connection.exec_driver_sql(f"DROP TABLE _backup_{table.name}")
+    if _count(connection, "codex_entity") != before or connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+        raise ValueError("Entity type migration did not preserve the data")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 13 (CDC « Créer un univers par chat », lots 6 et 8) : cartes et lieux placés, système de règles nommé d'un
+# univers en texte seul, cartes admises dans l'avant / après et le journal d'annulation. La colonne est ajoutée (nullable) ;
+# une base créée d'un coup la porte déjà depuis la version 1, dont la table univers suit le modèle courant.
+# ---------------------------------------------------------------------------------------------------------------------
+def _maps_and_rules_system_v13(connection):
+    if "rules_system" not in {value["name"] for value in inspect(connection).get_columns("codex_universe")}:
+        connection.exec_driver_sql("ALTER TABLE codex_universe ADD COLUMN rules_system VARCHAR(100)")
+    UniverseMap.__table__.create(connection)
+    MapPlace.__table__.create(connection)
+    # Les cartes entrent dans l'avant / après et le journal d'annulation de la migration 12.
+    check = "resource_kind IN ('universe','entity','relation','map')"
+    for table, name in ((PendingChange.__table__, "codex_pending_kind"), (WriteJournal.__table__, "codex_journal_kind")):
+        if connection.dialect.name == "postgresql":
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT {name}")
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT {name} CHECK ({check})")
+        else:
+            _sqlite_rebuild(connection, table)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 14 (CDC « Identité visuelle et sonore des PNJ », lots 2 et 4) : identités des PNJ et des types de créatures,
+# tâches « répliques fétiches » et « cri » dans la liste de tâches de l'univers.
+# ---------------------------------------------------------------------------------------------------------------------
+def _npc_identity_v14(connection):
+    NpcIdentity.__table__.create(connection)
+    table = UniverseTask.__table__
+    if connection.dialect.name == "postgresql":
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_task_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_task_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_task_kind CHECK ({check.sqltext})")
+    else:
+        _sqlite_rebuild(connection, table)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 15 (CDC « Murs, portes, vision et éclairage », lot 0) : murs et lumières enregistrés avec chaque carte (listes
+# vides pour les cartes existantes) et source « uvtt » (Universal VTT : Dungeondraft, Dungeon Alchemist).
+# ---------------------------------------------------------------------------------------------------------------------
+def _map_walls_v15(connection):
+    # Une base créée d'un coup porte déjà les colonnes : la migration 13 crée la table depuis le modèle courant.
+    table = UniverseMap.__table__
+    present = {value["name"] for value in inspect(connection).get_columns(table.name)}
+    if connection.dialect.name == "postgresql":
+        for name in ("walls", "lights"):
+            if name not in present:
+                connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {name} JSON NOT NULL DEFAULT '[]'")
+                connection.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN {name} DROP DEFAULT")
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_map_source")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_map_source")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_map_source CHECK ({check.sqltext})")
+        return
+    if {"walls", "lights"} <= present:
+        return
+    # SQLite : la table est recréée ; les lieux placés, qui la référencent, sont mis de côté le temps de la copie.
+    connection.exec_driver_sql("CREATE TEMP TABLE _backup_codex_map_place AS SELECT * FROM codex_map_place")
+    connection.exec_driver_sql("DELETE FROM codex_map_place")
+    quote = connection.dialect.identifier_preparer.quote
+    columns = ", ".join("'[]'" if value.name in ("walls", "lights") else quote(value.name) for value in table.columns)
+    _sqlite_rebuild(connection, table, columns)
+    connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
+    connection.exec_driver_sql("DROP TABLE _backup_codex_map_place")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
+# Migration 18 (lot 4) rejoue la même reconstruction pour le type « merchant » (BU-15).
+# ---------------------------------------------------------------------------------------------------------------------
+def _prepared_loot_v17(connection):
+    table = PreparedElement.__table__
+    if connection.dialect.name == "postgresql":
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_prepared_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_prepared_kind")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_prepared_kind CHECK ({check.sqltext})")
+    else:
+        before = _count(connection, table.name)
+        _sqlite_rebuild(connection, table)
+        if _count(connection, table.name) != before:
+            raise ValueError("Prepared element migration did not preserve the data")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -358,6 +490,17 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _expand_entity_types(connection, V6_ENTITY_TYPES)
             elif version == 7:
                 _scope_ids_per_universe(connection)
+            elif version == 10:
+                _expand_entity_types_v10(connection)
+                Provenance.__table__.create(connection)
+            elif version == 13:
+                _maps_and_rules_system_v13(connection)
+            elif version == 14:
+                _npc_identity_v14(connection)
+            elif version == 15:
+                _map_walls_v15(connection)
+            elif version in (17, 18):
+                _prepared_loot_v17(connection)  # même reconstruction : la contrainte des types suit le modèle
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
@@ -375,6 +518,31 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                     legacy_table("codex_index_job").create(connection)
             connection.execute(SchemaVersion.__table__.insert().values(version=version))
             existing.update(names)
+            if version == 11:
+                # Préparation du scénario : l'existant entre dans la file, comme s'il venait d'être enregistré au Studio
+                # (univers de base et leurs scènes ; jamais une version de campagne).
+                bases = [row[0] for row in connection.exec_driver_sql(
+                    "SELECT id FROM codex_universe WHERE id NOT IN (SELECT universe_id FROM codex_universe_version) ORDER BY id")]
+                for universe_id in bases:
+                    owners = [universe_id] + [row[0] for row in connection.execute(text(
+                        "SELECT id FROM codex_entity WHERE universe_id = :universe AND type = 'scene' ORDER BY id"),
+                        {"universe": universe_id})]
+                    for owner_id in owners:
+                        connection.execute(PreparationRequest.__table__.insert().values(
+                            universe_id=universe_id, owner_id=owner_id, requested_revision=1, processed_revision=0,
+                            reason="migration", requested_at=utc_now()))
+            if version == 12:
+                # Liste de tâches de l'univers (UC-18) : les PNJ et lieux existants des univers de base entrent dans la file,
+                # comme s'ils venaient d'être créés.
+                from .tasks import TARGET_KINDS
+                rows = connection.exec_driver_sql(
+                    "SELECT universe_id, id, type FROM codex_entity WHERE type IN ('npc','location') AND universe_id NOT IN "
+                    "(SELECT universe_id FROM codex_universe_version) ORDER BY universe_id, id").all()
+                for universe_id, target_id, entity_type in rows:
+                    for kind in TARGET_KINDS[entity_type]:
+                        connection.execute(UniverseTask.__table__.insert().values(
+                            universe_id=universe_id, kind=kind, target_id=target_id, status="queued", requested_revision=1,
+                            processed_revision=0, reason="migration", requested_at=utc_now(), updated_at=utc_now()))
             if version == 4:
                 # Bootstrap current entities as jobs without reading prose outside the database.
                 rows = connection.exec_driver_sql("SELECT id, universe_id, revision FROM codex_entity").all()

@@ -13,20 +13,31 @@ from rpg_codex.core.membership import UnavailableMembership
 from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
+from .maps import MapsMixin
 from .versions import VersionsMixin, routed, routed_value
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, Universe, UniverseGMGrant, UniverseServiceGrant, UniverseVersion
-from .repository import DomainError, PARENTS, Repository, current_version_in_session
-from .schemas import DATA_SCHEMAS, PREGEN_REFS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source, SLUG, UniverseCreate, UniversePatch
+from .preparation import PreparationMixin, enqueue
+from .dashboard import DashboardMixin
+from .pending import PendingMixin
+from .tasks import TasksMixin
+from .identities import IdentitiesMixin
+from .visual_effects import VisualEffectsMixin
+from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
+from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
+from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
+                      SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
-class AccessService(HouseRulesMixin, VersionsMixin):
-    def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9):
+class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
+                    IdentitiesMixin, VisualEffectsMixin):
+    def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
         self.rules = rules or UnavailableRules()
         self.embeddings = embeddings
+        from rpg_codex.core.media import UnavailableMedia
+        self.media = media or UnavailableMedia()
 
     # Lecture « comme un joueur » : portée par l'instance de service (jamais d'état global ni partagé entre appels).
     _read_as_player = False
@@ -39,6 +50,22 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         narrowed = copy(self)
         narrowed._read_as_player = True
         return narrowed
+
+    # Provenance des écritures (UC-9) : « manual » pour le Studio et REST, « ai » pour les outils MCP d'écriture.
+    _origin = "manual"
+    _conversation = None
+
+    def as_author(self, origin, conversation_id=None):
+        """Copie superficielle de ce service dont les écritures portent cette provenance ; les droits ne changent pas."""
+        if origin not in ("ai", "manual") or conversation_id is not None and not isinstance(conversation_id, str):
+            raise DomainError("validation_error")
+        author = copy(self)
+        author._origin, author._conversation = origin, conversation_id
+        return author
+
+    def _author(self, session, actor):
+        """Signe les écritures de cette transaction (provenance, UC-9), une fois l'écriture autorisée."""
+        session.info[Repository.AUTHOR] = (actor.sub, self._origin, self._conversation)
 
     def _narrow(self, operation, mode):
         return "player" if self._read_as_player and operation == "read" and mode == "full" else mode
@@ -71,7 +98,30 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         if not result["active"] or role is not None and result["role"] != role:
             raise DomainError("forbidden")
 
+    @staticmethod
+    def _co_candidate(actor, universe_id):
+        """Univers où le rôle de co-créateur est à vérifier : désigné par le claim `universes`, ou visé par un jeton limité
+        à cet univers (passerelle Claude), qui ne dépend ainsi jamais de la fraîcheur du claim."""
+        return actor.token_use == "user" and (universe_id in actor.co_created or universe_id == actor.universe_scope)
+
+    def _co_creator(self, actor, universe_id):
+        """Rôle COURANT de co-créateur (hub) ; le claim `universes` du jeton ne fait que désigner les univers à vérifier."""
+        try:
+            result = self.membership.co_creator(actor.sub, universe_id)
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if (not isinstance(result, dict) or result.get("subject") != actor.sub or result.get("universe_id") != universe_id
+                or type(result.get("active")) is not bool or result.get("role") not in (None, "co_creator")):
+            raise DomainError("service_unavailable")
+        return result["active"] and result["role"] == "co_creator"
+
     def _context(self, session, actor, universe_id, campaign_ref, operation):
+        universe, mode = self._authorize(session, actor, universe_id, campaign_ref, operation)
+        if operation == "write":
+            self._author(session, actor)
+        return universe, mode
+
+    def _authorize(self, session, actor, universe_id, campaign_ref, operation):
         self._actor(actor, operation)
         universe = self.repository._universe(session, universe_id)
         version = self._version_of(session, universe_id)
@@ -81,6 +131,8 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             if campaign_ref != version.campaign_ref:
                 raise DomainError("not_found")
             policy_id = version.base_id
+        if actor.universe_scope is not None and (policy_id != actor.universe_scope or campaign_ref is not None):
+            raise DomainError("not_found")  # jeton de la passerelle Claude limité à un univers, sans campagne
         if campaign_ref is not None:
             self._campaign(campaign_ref)
             if session.get(CampaignUniverse, (campaign_ref, policy_id)) is None:
@@ -89,6 +141,13 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         if owner:
             if operation != "read":
                 self._current(actor, campaign_ref, role="gm" if campaign_ref else None)
+            return universe, self._narrow(operation, "full")
+        if campaign_ref is None and self._co_candidate(actor, policy_id):
+            # Co-créateur invité (UC-4) : mêmes droits que le créateur sur l'univers de base, jamais ses réglages (_owner).
+            if not self._co_creator(actor, policy_id):
+                raise DomainError("not_found")
+            if operation != "read":
+                self._current(actor)
             return universe, self._narrow(operation, "full")
         if campaign_ref is None or actor.campaigns.get(campaign_ref) not in ("gm", "player"):
             raise DomainError("not_found")
@@ -112,10 +171,12 @@ class AccessService(HouseRulesMixin, VersionsMixin):
     def _owner(self, session, actor, universe_id, *, write=False):
         self._actor(actor, "write" if write else "read")
         universe = self.repository._universe(session, universe_id)
-        if actor.token_use != "user" or actor.sub != universe.owner_sub or self._version_of(session, universe_id) is not None:
+        if (actor.token_use != "user" or actor.sub != universe.owner_sub or self._version_of(session, universe_id) is not None
+                or actor.universe_scope is not None):  # jeton de la passerelle : jamais les réglages de l'univers
             raise DomainError("not_found")
         if write:
             self._current(actor)
+            self._author(session, actor)
         return universe
 
     @staticmethod
@@ -167,7 +228,7 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 return target is not None and self._revealed(
                     session, resource.universe_id, campaign_ref, target) is not None
 
-            single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id"}
+            single_refs = {"scenario_id", "act_id", "scene_id", "location_id", "next_scene_id", "npc_id", "race_id", "homeland_id"}
             multiple_refs = {"npc_ids", "target_entity_ids"}
 
             def project(value, path):
@@ -282,8 +343,18 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         if actor.token_use != "user" or value.owner_sub != actor.sub:
             raise DomainError("forbidden")
+        if actor.universe_scope is not None and value.id != actor.universe_scope:
+            raise DomainError("forbidden")
         self._current(actor)
-        return self.repository.create_universe(value).model_dump()
+        with self.repository.transaction() as session:
+            self._author(session, actor)
+            try:
+                created = self.repository.create_universe(value).model_dump()
+            except DomainError as error:
+                error.details = []  # universe ids are global: never hint at another member's universe
+                raise
+            enqueue(session, value.id, value.id)  # stock de textes d'attente de l'univers
+            return created
 
     @routed
     def get_universe(self, actor, universe_id, *, campaign_ref=None, lang="en", bilingual=False):
@@ -294,7 +365,7 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             if bilingual and mode != 'full':
                 raise DomainError('forbidden')
             values = resource.model_dump() if mode == "full" else {
-                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id}
+                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id, "rules_system": resource.rules_system}
             return {**(values if bilingual else self._localize(values, lang)), "lang": lang}
 
     @routed
@@ -306,9 +377,11 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             version = self._version_of(session, universe_id)
             policy_id = version.base_id if version is not None else universe_id
             grant = session.get(UniverseGMGrant, (policy_id, actor.sub)) if actor.token_use == 'user' else None
-            can_edit = mode == 'full' and (owner or grant is not None and (grant.can_edit or version is not None))
+            co_creator = mode == 'full' and campaign_ref is None and not owner and self._co_candidate(actor, policy_id)
+            can_edit = mode == 'full' and (owner or co_creator or grant is not None and (grant.can_edit or version is not None))
             return {'can_edit': can_edit, 'can_reveal': can_edit and campaign_ref is not None
-                    and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'full_view': mode == 'full',
+                    and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'co_creator': co_creator,
+                    'full_view': mode == 'full',
                     'campaign_version': version is not None}
 
     @routed
@@ -348,20 +421,96 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                 try:
                     _, mode = self._context(session, actor, universe.id, campaign_ref, "read")
                 except DomainError as error:
-                    if error.code in ("not_found", "forbidden"):
+                    # Hub injoignable pour un univers co-créé : on l'omet, la liste des autres univers reste servie.
+                    if error.code in ("not_found", "forbidden") or error.code == "service_unavailable" \
+                            and universe.owner_sub != actor.sub and self._co_candidate(actor, universe.id):
                         continue
                     raise
                 fields = universe.model_dump() if mode == "full" else {
-                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id}
+                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id, "rules_system": universe.rules_system}
                 values.append({**self._localize(fields, lang), "lang": lang})
         return self._page(values, limit, offset, lang)
+
+    @staticmethod
+    def _with_pending(result, pending):
+        """Écriture directe : le résultat ; mise en attente (avant / après, UC-8) : l'élément inchangé et la proposition."""
+        return result if pending is None else {**(result or {}), "pending_change": pending}
+
+    def my_universes(self, actor, *, lang="en"):
+        """Univers où l'utilisateur crée : les siens et ceux dont il est co-créateur (rôle courant), sans campagne."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        if actor.token_use != "user":
+            raise DomainError("forbidden")
+        values = []
+        with self.repository.transaction() as session:
+            for universe in session.exec(select(Universe).order_by(Universe.id)):
+                if universe.owner_sub != actor.sub and not self._co_candidate(actor, universe.id):
+                    continue
+                try:
+                    _, mode = self._context(session, actor, universe.id, None, "read")
+                except DomainError as error:
+                    # Hub injoignable pour un univers co-créé : on l'omet, les univers du membre restent listés.
+                    if error.code in ("not_found", "forbidden") or error.code == "service_unavailable" \
+                            and universe.owner_sub != actor.sub:
+                        continue
+                    raise
+                if mode != "full" or self._version_of(session, universe.id) is not None:
+                    continue
+                values.append({**self._localize({"id": universe.id, "name": universe.name, "description": universe.description,
+                                                 "edition_id": universe.edition_id, "revision": universe.revision}, lang),
+                               "role": "creator" if universe.owner_sub == actor.sub else "co_creator", "lang": lang})
+        return {"items": values, "total": len(values), "lang": lang}
 
     @routed
     def update_universe(self, actor, universe_id, patch: UniversePatch, *, campaign_ref=None):
         self._actor(actor, "write")
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                updated = self.repository.update_universe(universe_id, patch).model_dump()
+                self._prepare_after_universe(session, universe_id)
+                return updated
+        return self._with_pending(*self._guard(actor, "universe", universe_id, universe_id, campaign_ref, "update", apply,
+                                               patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
+
+    def rule_editions(self, actor, *, lang="en"):
+        """Éditions de règles proposées à la création d'un univers ; `text_only` marque l'édition « texte seul » (UC-22)."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        return {"items": [{**value, "text_only": value.get("text_only") is True or value["id"] == TEXT_ONLY_EDITION}
+                          for value in self.rules.editions(lang)["items"]], "text_only_edition": TEXT_ONLY_EDITION, "lang": lang}
+
+    @routed
+    def attach_rules_system(self, actor, universe_id, edition_id, expected_revision, *, campaign_ref=None):
+        """Rattache un système ajouté depuis à un univers en texte seul (UC-24) ; rend les PNJ et objets à relier.
+
+        L'écriture est celle de `update_universe` : journalisée pour l'annulation, et en attente du créateur si l'univers a
+        été corrigé à la main (avant / après, lot 5)."""
+        self._actor(actor, "write")
+        if not isinstance(edition_id, str) or edition_id == TEXT_ONLY_EDITION:
+            raise DomainError("validation_error", [detail("edition_id", "text_only_target", "Choose an edition with "
+                "rules (see list_rule_editions); text-only is the edition being left.")])
         with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_universe(universe_id, patch).model_dump()
+            universe, _ = self._context(session, actor, universe_id, campaign_ref, "write")
+            if universe.edition_id != TEXT_ONLY_EDITION:
+                raise DomainError("conflict", [detail("edition_id", "not_text_only", "This universe already uses a rules "
+                    "edition; late attachment only applies to a text-only universe.")])
+            declared = universe.rules_system
+        known = {value["id"]: value for value in self.rules.editions("en")["items"]}  # rules unreachable: service_unavailable
+        if edition_id not in known or known[edition_id].get("text_only"):
+            raise DomainError("validation_error", [detail("edition_id", "unknown_edition", "This edition is not "
+                "available in rpg-rules; pick one returned by list_rule_editions.")])
+        result = self.update_universe(actor, universe_id, UniversePatch(expected_revision=expected_revision,
+                                                                        edition_id=edition_id), campaign_ref=campaign_ref)
+        pending = result.pop("pending_change", None)
+        with self.repository.transaction() as session:
+            to_link = [{"id": row.id, "type": row.type, "name": row.name} for row in session.exec(
+                select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(("npc", "item"))).order_by(Entity.id))
+                if not (row.data.get("stat_block") or row.data.get("rules_ref"))]
+        value = {"universe": result, "previous_rules_system": declared, "to_link": to_link}
+        return value if pending is None else {**value, "pending_change": pending}
 
     @staticmethod
     def _rules_bindings(entity_type, data):
@@ -444,35 +593,85 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
+            if value.type == "scenario":
+                value = EntityCreate.model_validate({**value.model_dump(), "data": self._scenario_themes(value.data, {})})
             value = self._prepare_rules(session, EntityCreate.model_validate(value.model_dump()))
-            return self.repository.create_entity(value).model_dump()
+            created =self.repository.create_entity(value)
+            self._prepare_after_entity(session, created)  # préparation automatique à l'enregistrement (PS-1, PS-3)
+            self._tasks_after_create(session, created)  # liste de tâches de l'univers (UC-18)
+            return created.model_dump()
 
     @routed
     def update_entity(self, actor, universe_id, entity_id, patch: EntityPatch, *, campaign_ref=None):
         self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "entity", universe_id, entity_id, campaign_ref, "update",
+            lambda: self._update_entity(actor, universe_id, entity_id, patch, campaign_ref),
+            patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
+
+    def _update_entity(self, actor, universe_id, entity_id, patch, campaign_ref):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             current = self.repository._resource(session, Entity, universe_id, entity_id)
             original = {key: getattr(current, key) for key in EntityCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
+            if current.type == "scenario" and changes.get("data") is not None:
+                changes["data"] = self._scenario_themes(changes["data"], current.data or {})
+                patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "data": changes["data"]})
             prepared = self._prepare_rules(session, EntityCreate.model_validate({**original, **changes}), current)
             if self._rules_bindings(current.type, current.data) or self._rules_bindings(prepared.type, prepared.data):
                 patch = EntityPatch.model_validate({**patch.model_dump(exclude_unset=True), "sources": [source.model_dump() for source in prepared.sources]})
-            return self.repository.update_entity(universe_id, entity_id, patch).model_dump()
+            updated = self.repository.update_entity(universe_id, entity_id, patch)
+            self._prepare_after_entity(session, updated)
+            return updated.model_dump()
+
+    def _scenario_themes(self, data, stored):
+        """Thèmes sensibles d'un scénario (GF-5). `data` étant remplacé en entier, une proposition de la préparation
+        omise est reprise telle quelle. L'IA n'écrit jamais ni la proposition ni la déclaration du créateur : elle peut
+        renvoyer la déclaration inchangée ou l'omettre (elle est reprise), jamais la modifier."""
+        def declared(value):
+            return None if value is None else [SensitiveTheme.model_validate(item).model_dump() for item in value]
+        data = dict(data)
+        if self._origin == "ai":
+            if data.get("sensitive_themes") is not None and \
+                    declared(data["sensitive_themes"]) != declared(stored.get("sensitive_themes")):
+                raise DomainError("validation_error", [detail("data.sensitive_themes", "creator_only",
+                    "Sensitive themes are declared by the creator in the Studio, never by the AI. Send them back "
+                    "unchanged or omit them.")])
+            data.pop("proposed_sensitive_themes", None)
+            data.pop("sensitive_themes", None)
+            kept = ("sensitive_themes", "proposed_sensitive_themes")
+        else:
+            kept = () if "proposed_sensitive_themes" in data else ("proposed_sensitive_themes",)
+        return {**data, **{key: stored[key] for key in kept if stored.get(key) is not None}}
 
     @routed
     def delete_entity(self, actor, universe_id, entity_id, expected_revision, *, campaign_ref=None):
         self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "entity", universe_id, entity_id, campaign_ref, "delete",
+            lambda: self._delete_entity(actor, universe_id, entity_id, expected_revision, campaign_ref)))
+
+    def _delete_entity(self, actor, universe_id, entity_id, expected_revision, campaign_ref):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             resource = self.repository._resource(session, Entity, universe_id, entity_id)
-            if session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
-                    (Relation.source_id == entity_id) | (Relation.target_id == entity_id))).first():
-                raise DomainError("conflict")
+            linked = session.exec(select(Relation).where(Relation.universe_id == universe_id).where(
+                (Relation.source_id == entity_id) | (Relation.target_id == entity_id)).order_by(Relation.id)).first()
+            # Only a member (creator or GM allowed to edit, who reads everything) learns which element blocks the delete.
+            named = actor.token_use == "user"
+            if linked:
+                raise DomainError("conflict", [detail("entity_id", "still_linked", (f"{linked.id} still links" if named
+                    else "A relation still links") + " this element. Delete that relation first.")])
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.resource_id == resource.id)):
                 self._delete_revelation(session, revelation)
-            self.repository.delete_entity(universe_id, entity_id, expected_revision)
+            try:
+                self.repository.delete_entity(universe_id, entity_id, expected_revision)
+            except DomainError as error:
+                if not named:
+                    error.details = [value for value in error.details if value["issue"] != "still_referenced"]
+                raise
+            self._forget_entity(session, universe_id, resource)
+            self._forget_tasks(session, universe_id, entity_id)
 
     @routed
     def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False, resolve_rules=False):
@@ -487,18 +686,27 @@ class AccessService(HouseRulesMixin, VersionsMixin):
             return self._resolve_rules(projection, resource.type, lang) if resolve_rules else projection
 
     @routed
-    def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0):
+    def list_entities(self, actor, universe_id, *, campaign_ref=None, lang="en", types=None, tags=None, limit=50, offset=0,
+                      improvised=None):
+        """`improvised` (vue MJ complète) : seulement les entités marquées « improvisé en partie », ou seulement les autres."""
         self._actor(actor, "read")
         self._lang(lang)
         if types is not None and (not isinstance(types, list) or any(value not in DATA_SCHEMAS for value in types)):
             raise DomainError("validation_error")
         if tags is not None and (not isinstance(tags, list) or any(not isinstance(value, str) for value in tags)):
             raise DomainError("validation_error")
+        if improvised is not None and type(improvised) is not bool:
+            raise DomainError("validation_error")
         with self.repository.transaction() as session:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if improvised is not None and mode != "full":
+                raise DomainError("forbidden")  # la marque d'improvisation est une information MJ
+            marked = self._improvised_ids(session, universe_id) if improvised is not None else set()
             values = []
             for resource in session.exec(select(Entity).where(Entity.universe_id == universe_id).order_by(Entity.id)):
                 if types and resource.type not in types:
+                    continue
+                if improvised is not None and (resource.id in marked) != improvised:
                     continue
                 projection = self._project_entity(session, resource, mode, campaign_ref, lang)
                 if projection is not None and (not tags or all(tag in projection.get("tags", []) for tag in tags)):
@@ -515,20 +723,27 @@ class AccessService(HouseRulesMixin, VersionsMixin):
     @routed
     def update_relation(self, actor, universe_id, relation_id, patch: RelationPatch, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                return self.repository.update_relation(universe_id, relation_id, patch).model_dump()
+        return self._with_pending(*self._guard(actor, "relation", universe_id, relation_id, campaign_ref, "update", apply,
+                                               patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
 
     @routed
     def delete_relation(self, actor, universe_id, relation_id, expected_revision, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, universe_id, campaign_ref, "write")
-            self.repository._resource(session, Relation, universe_id, relation_id)
-            for revelation in session.exec(select(Revelation).where(
-                    Revelation.universe_id == universe_id, Revelation.resource_id == relation_id)):
-                self._delete_revelation(session, revelation)
-            self.repository.delete_relation(universe_id, relation_id, expected_revision)
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, universe_id, campaign_ref, "write")
+                self.repository._resource(session, Relation, universe_id, relation_id)
+                for revelation in session.exec(select(Revelation).where(
+                        Revelation.universe_id == universe_id, Revelation.resource_id == relation_id)):
+                    self._delete_revelation(session, revelation)
+                self.repository.delete_relation(universe_id, relation_id, expected_revision)
+        return self._with_pending(*self._guard(actor, "relation", universe_id, relation_id, campaign_ref, "delete", apply))
 
     @routed
     def get_relation(self, actor, universe_id, relation_id, *, campaign_ref=None, lang="en"):
@@ -655,6 +870,11 @@ class AccessService(HouseRulesMixin, VersionsMixin):
                     UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
                 if version is not None:
                     self._delete_version(session, version)
+            if current_version_in_session(session) >= 11:
+                # Le suivi d'usage appartient à la campagne ; les marques « improvisé » restent sur les entités de l'univers.
+                for usage in session.exec(select(ScenarioUsage).where(
+                        ScenarioUsage.universe_id == universe_id, ScenarioUsage.campaign_ref == campaign_ref)):
+                    session.delete(usage)
             session.delete(value)
 
     def list_campaigns(self, actor, universe_id, *, limit=50, offset=0, lang="en"):
@@ -801,6 +1021,24 @@ class AccessService(HouseRulesMixin, VersionsMixin):
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
             return [value.model_dump() for value in self.repository.reorder(universe_id, request)]
+
+    def get_provenance(self, actor, universe_id, resource_id, *, campaign_ref=None):
+        """Provenance d'un univers, d'une entité ou d'une relation (UC-9) : vue complète (créateur ou MJ autorisé) seulement.
+
+        Avec une campagne qui a sa version, c'est la provenance dans cette version ; l'univers garde son id public."""
+        self._actor(actor, "read")
+        target = self._route(universe_id, campaign_ref)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, target, campaign_ref, "read")
+            if mode != "full":
+                raise DomainError("forbidden")
+            stored_id = target if resource_id == universe_id else resource_id
+            if resource_id != universe_id:
+                prefix = resource_id.split("/", 1)[0] if isinstance(resource_id, str) else ""
+                model = {"relation": Relation, "map": UniverseMap}.get(prefix, Entity)
+                self.repository._resource(session, model, target, resource_id)
+            return {"universe_id": universe_id, "resource_id": resource_id,
+                    "provenance": self.repository.provenance(session, target, stored_id)}
 
     @routed
     def list_children(self, actor, universe_id, parent_id, child_type, *, campaign_ref=None, lang="en", limit=50, offset=0):

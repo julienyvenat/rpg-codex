@@ -6,13 +6,18 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
+from datetime import datetime
+from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
-from .models import Entity, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob, Universe, utc_now
-from .schemas import DATA_SCHEMAS, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, UniverseCreate, UniversePatch
+from .models import (Entity, MapPlace, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+                     Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
+from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
+                      UniverseCreate, UniversePatch, rules_system_issue)
 
 
 PARENTS = {"act": ("scenario_id", "scenario"), "scene": ("act_id", "act"),
@@ -23,15 +28,58 @@ def current_version_in_session(session):
     return max(session.exec(select(SchemaVersion.version)).all())
 
 
+# Contenu éditable d'un élément, tel que le journal d'annulation et l'avant / après le conservent (univers par chat, lot 5).
+UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description", "rules_system")
+ENTITY_FIELDS = tuple(EntityCreate.model_fields)
+RELATION_FIELDS = tuple(RelationCreate.model_fields)
+
+
+def resource_kind(resource):
+    if isinstance(resource, UniverseMap):
+        return "map"
+    return "universe" if isinstance(resource, Universe) else "relation" if isinstance(resource, Relation) else "entity"
+
+
+def snapshot(resource):
+    fields = {"universe": UNIVERSE_FIELDS, "entity": ENTITY_FIELDS, "relation": RELATION_FIELDS}[resource_kind(resource)]
+    return {**{name: deepcopy(getattr(resource, name)) for name in fields}, "revision": resource.revision}
+
+
+def provenance_snapshot(row):
+    if row is None:
+        return None
+    return {name: value.isoformat() if isinstance(value, datetime) else value
+            for name, value in row.model_dump().items() if name not in ("universe_id", "resource_id")}
+
+
+# Allowed (source types, target types) of each relation kind.
+RELATION_TYPES = {
+    "contains": ({"location"}, {"location"}),
+    "member_of": ({"npc"}, {"faction"}),
+    "located_in": ({"npc", "faction", "item"}, {"location"}),
+    "knows": ({"npc"}, {"npc"}),
+    "allied_with": ({"faction"}, {"faction"}),
+    "opposed_to": ({"faction"}, {"faction"}),
+    "related_to": ({"lore"}, set(DATA_SCHEMAS)),
+}
+
+
 class DomainError(Exception):
-    def __init__(self, code: str):
+    """Business error. ``details`` are safe, caller-actionable hints (field path, issue, message) for the MCP write tools:
+    they never contain stored lore nor a value supplied by the caller."""
+    def __init__(self, code: str, details=None):
         self.code = code
+        self.details = list(details or [])
         super().__init__(code)
+
+
+def detail(path, issue, message, **extra):
+    return {"path": path, "issue": issue, "message": message, **extra}
 
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -66,7 +114,8 @@ class Repository:
         if current_version_in_session(session) < 7:
             raise DomainError("schema_not_initialized")  # per-universe identity needs migration 7
         if session.get(ReservedId, {"id": resource_id, "universe_id": universe_id}) is not None:
-            raise DomainError("conflict")
+            raise DomainError("conflict", [detail("id", "id_taken", "This id is already used (or was used by a deleted "
+                "element) in this universe; ids are never reused. Choose another id.")])
         session.add(ReservedId(id=resource_id, universe_id=universe_id))
         session.flush()
 
@@ -79,7 +128,10 @@ class Repository:
         if type(expected) is not int or expected < 1:
             raise DomainError("validation_error")
         if resource.revision != expected:
-            raise DomainError("conflict")
+            raise DomainError("conflict", [detail("expected_revision", "stale_revision",
+                f"The element changed since you read it (current revision {resource.revision}). Read it again, "
+                "merge your change into the current version, then retry with that revision.",
+                current_revision=resource.revision)])
         resource.revision += 1
         resource.updated_at = utc_now()
 
@@ -97,25 +149,40 @@ class Repository:
             resource = Universe(**value.model_dump())
             session.add(resource)
             session.flush()
+            self._authored(session, value.id, value.id)
         return resource
 
     def update_universe(self, universe_id: str, patch: UniversePatch) -> Universe:
         patch = UniversePatch.model_validate(patch.model_dump(exclude_unset=True))
         with self.transaction() as session:
             resource = self._universe(session, universe_id)
+            before = snapshot(resource)
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             if any(changes.get(field, "missing") is None for field in ("name", "edition_id")):
                 raise DomainError("validation_error")
+            if changes.get("rules_system") is not None and current_version_in_session(session) < 13:
+                raise DomainError("schema_not_initialized")
+            # Leaving text-only (late attachment, UC-24) forgets the declared system unless the patch names one.
+            if (patch.edition_id and patch.edition_id != TEXT_ONLY_EDITION and resource.edition_id == TEXT_ONLY_EDITION
+                    and "rules_system" not in changes):
+                changes["rules_system"] = None
+            issue = rules_system_issue(changes.get("edition_id", resource.edition_id),
+                                       changes.get("rules_system", resource.rules_system))
+            if issue:
+                raise DomainError("validation_error", [detail("rules_system", "rules_system_mismatch", issue)])
             # Edition migration of referenced rules is delivered by ticket 05.
             if patch.edition_id and patch.edition_id != resource.edition_id:
                 for entity in session.exec(select(Entity).where(Entity.universe_id == universe_id)):
                     if (entity.type == "encounter" or entity.data.get("stat_block") or entity.data.get("rules_ref")
                             or any(pregen.get("class_ref") for pregen in entity.data.get("pregens", []))):
-                        raise DomainError("conflict")
+                        raise DomainError("conflict", [detail("edition_id", "rules_references", f"{entity.id} references "
+                            "the rules of the current edition; remove its rules references before changing the edition.")])
             self._revision(resource, patch.expected_revision)
             for field, value in changes.items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._journal(session, universe_id, resource, "update", before)
+            self._authored(session, universe_id, universe_id)
         return resource
 
     def create_entity(self, value: EntityCreate) -> Entity:
@@ -129,6 +196,8 @@ class Repository:
             session.flush()
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._journal(session, value.universe_id, resource, "create")
+            self._authored(session, value.universe_id, value.id)
         return resource
 
     def update_entity(self, universe_id: str, entity_id: str, patch: EntityPatch) -> Entity:
@@ -136,6 +205,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Entity, universe_id, entity_id)
+            before = snapshot(resource)
             original = {key: getattr(resource, key) for key in EntityCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             validated = EntityCreate.model_validate({**original, **changes})
@@ -148,6 +218,8 @@ class Repository:
             session.add(resource)
             self._sync_position(session, resource)
             self._enqueue_index(session, resource)
+            self._journal(session, universe_id, resource, "update", before)
+            self._authored(session, universe_id, entity_id)
         return resource
 
     @staticmethod
@@ -188,6 +260,10 @@ class Repository:
             references.extend(creature["npc_id"] for creature in data["creatures"] if creature.get("npc_id"))
         if entity_type == "clue":
             references.extend(data.get("target_entity_ids", []))
+        if entity_type == "npc" and data.get("race_id"):
+            references.append(data["race_id"])
+        if entity_type == "race" and data.get("homeland_id"):
+            references.append(data["homeland_id"])
         return references
 
     def _validate_entity(self, session, value, exclude_id=None, *, check_position=True):
@@ -195,48 +271,63 @@ class Repository:
             raise DomainError("schema_not_initialized")
         if value.type == "ability" and current_version_in_session(session) < 6:
             raise DomainError("schema_not_initialized")
+        if value.type in ("race", "calendar") and current_version_in_session(session) < 10:
+            raise DomainError("schema_not_initialized")
 
-        def reference(resource_id, expected_type=None):
+        def reference(resource_id, expected_type=None, path="data"):
             if resource_id == value.id:
                 actual_type = value.type
             else:
-                actual_type = self._resource(session, Entity, value.universe_id, resource_id).type
+                target = session.get(Entity, {"id": resource_id, "universe_id": value.universe_id})
+                if target is None:
+                    raise DomainError("not_found", [detail(path, "unknown_reference", "The referenced element does not "
+                        "exist in this universe. Create it first, or fix the id.")])
+                actual_type = target.type
             if expected_type is not None and actual_type != expected_type:
-                raise DomainError("validation_error")
+                raise DomainError("validation_error", [detail(path, "wrong_reference_type",
+                    f"This field must reference a {expected_type} (an id starting with '{expected_type}/').")])
 
         if value.type in PARENTS:
             if current_version_in_session(session) < 3:
                 raise DomainError("schema_not_initialized")
             parent_field, parent_type = PARENTS[value.type]
-            reference(value.data[parent_field], parent_type)
+            reference(value.data[parent_field], parent_type, "data." + parent_field)
             if check_position:
                 existing = session.exec(select(ScenarioPosition).where(
                     ScenarioPosition.universe_id == value.universe_id, ScenarioPosition.parent_id == value.data[parent_field],
                     ScenarioPosition.child_type == value.type, ScenarioPosition.position == value.data["position"])).first()
                 if existing is not None and existing.entity_id != exclude_id:
-                    raise DomainError("conflict")
+                    raise DomainError("conflict", [detail("data.position", "position_taken", "Another "
+                        f"{value.type} already uses this position under the same parent. Use the next free position, "
+                        "or reorder the children.")])
         if value.type in ("npc", "item"):
-            reference = value.data.get("rules_ref") if value.type == "item" else value.data.get("stat_block", {}).get("base")
-            if reference is not None and reference["edition_id"] != self._universe(session, value.universe_id).edition_id:
-                raise DomainError("validation_error")
+            rules_ref = value.data.get("rules_ref") if value.type == "item" else value.data.get("stat_block", {}).get("base")
+            if rules_ref is not None and rules_ref["edition_id"] != self._universe(session, value.universe_id).edition_id:
+                raise DomainError("validation_error", [detail("data.rules_ref" if value.type == "item" else "data.stat_block.base",
+                    "edition_mismatch", "The rules reference must use the edition_id of the universe.")])
+        if value.type == "npc" and value.data.get("race_id"):
+            reference(value.data["race_id"], "race", "data.race_id")
+        if value.type == "race" and value.data.get("homeland_id"):
+            reference(value.data["homeland_id"], "location", "data.homeland_id")
         if value.type == "scene":
             if value.data.get("location_id"):
-                reference(value.data["location_id"], "location")
-            for resource_id in value.data.get("npc_ids", []):
-                reference(resource_id, "npc")
-            for issue in value.data.get("issues", []):
+                reference(value.data["location_id"], "location", "data.location_id")
+            for index, resource_id in enumerate(value.data.get("npc_ids", [])):
+                reference(resource_id, "npc", f"data.npc_ids.{index}")
+            for index, issue in enumerate(value.data.get("issues", [])):
                 if issue.get("next_scene_id"):
-                    reference(issue["next_scene_id"], "scene")
+                    reference(issue["next_scene_id"], "scene", f"data.issues.{index}.next_scene_id")
         if value.type == "encounter":
             edition_id = self._universe(session, value.universe_id).edition_id
-            for creature in value.data["creatures"]:
+            for index, creature in enumerate(value.data["creatures"]):
                 if creature["rules_ref"]["edition_id"] != edition_id:
-                    raise DomainError("validation_error")
+                    raise DomainError("validation_error", [detail(f"data.creatures.{index}.rules_ref", "edition_mismatch",
+                        "The rules reference must use the edition_id of the universe.")])
                 if creature.get("npc_id"):
-                    reference(creature["npc_id"], "npc")
+                    reference(creature["npc_id"], "npc", f"data.creatures.{index}.npc_id")
         if value.type == "clue":
-            for resource_id in value.data.get("target_entity_ids", []):
-                reference(resource_id)
+            for index, resource_id in enumerate(value.data.get("target_entity_ids", [])):
+                reference(resource_id, None, f"data.target_entity_ids.{index}")
 
     @staticmethod
     def _sync_position(session, resource):
@@ -267,8 +358,10 @@ class Repository:
             if {slot.entity_id for slot in slots} != {item.id for item in request.items}:
                 raise DomainError("validation_error")
             resources = []
+            befores = {}
             for item in request.items:
                 resource = self._resource(session, Entity, universe_id, item.id)
+                befores[item.id] = snapshot(resource)
                 self._revision(resource, item.expected_revision)
                 data = {**resource.data, "position": item.position}
                 validated = EntityCreate.model_validate({**{key: getattr(resource, key) for key in EntityCreate.model_fields}, "data": data})
@@ -282,23 +375,17 @@ class Repository:
                 session.add(resource)
                 self._sync_position(session, resource)
                 self._enqueue_index(session, resource)
+                self._journal(session, universe_id, resource, "update", befores[resource.id])
+                self._authored(session, universe_id, resource.id, keep_manual=True)
             return [resource for resource, _ in sorted(resources, key=lambda pair: (pair[1].data["position"], pair[0].id))]
 
     def _validate_relation(self, session, value: RelationCreate, exclude_id=None):
         source = self._resource(session, Entity, value.universe_id, value.source_id)
         target = self._resource(session, Entity, value.universe_id, value.target_id)
-        allowed = {
-            "contains": ({"location"}, {"location"}),
-            "member_of": ({"npc"}, {"faction"}),
-            "located_in": ({"npc", "faction", "item"}, {"location"}),
-            "knows": ({"npc"}, {"npc"}),
-            "allied_with": ({"faction"}, {"faction"}),
-            "opposed_to": ({"faction"}, {"faction"}),
-            "related_to": ({"lore"}, set(DATA_SCHEMAS)),
-        }
-        source_types, target_types = allowed[value.kind]
+        source_types, target_types = RELATION_TYPES[value.kind]
         if source.type not in source_types or target.type not in target_types:
-            raise DomainError("validation_error")
+            raise DomainError("validation_error", [detail("kind", "relation_types", f"A {value.kind} relation goes from "
+                f"{' or '.join(sorted(source_types))} to {' or '.join(sorted(target_types))}.")])
         if value.kind in {"allied_with", "opposed_to"} and value.source_id > value.target_id:
             value.source_id, value.target_id = value.target_id, value.source_id
         if value.kind == "contains":
@@ -306,7 +393,8 @@ class Repository:
                 Relation.universe_id == value.universe_id, Relation.kind == "contains")))
             edges = [edge for edge in edges if edge.id != exclude_id]
             if any(edge.target_id == value.target_id for edge in edges):
-                raise DomainError("conflict")
+                raise DomainError("conflict", [detail("target_id", "already_contained", "This location is already "
+                    "contained in another one; a location has a single parent.")])
             descendants = {value.target_id}
             pending = [value.target_id]
             adjacency = {}
@@ -318,7 +406,8 @@ class Repository:
                         descendants.add(child)
                         pending.append(child)
             if value.source_id in descendants:
-                raise DomainError("conflict")
+                raise DomainError("conflict", [detail("source_id", "containment_cycle", "This contains relation would "
+                    "create a cycle (a location inside itself).")])
 
     def create_relation(self, value: RelationCreate) -> Relation:
         value = RelationCreate.model_validate(value.model_dump())
@@ -329,6 +418,8 @@ class Repository:
             resource = Relation(**value.model_dump())
             session.add(resource)
             session.flush()
+            self._journal(session, value.universe_id, resource, "create")
+            self._authored(session, value.universe_id, value.id)
         return resource
 
     def update_relation(self, universe_id: str, relation_id: str, patch: RelationPatch) -> Relation:
@@ -336,6 +427,7 @@ class Repository:
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Relation, universe_id, relation_id)
+            before = snapshot(resource)
             original = {key: getattr(resource, key) for key in RelationCreate.model_fields}
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
             validated = RelationCreate.model_validate({**original, **changes})
@@ -344,6 +436,8 @@ class Repository:
             for field, value in validated.model_dump().items():
                 setattr(resource, field, value)
             session.add(resource)
+            self._journal(session, universe_id, resource, "update", before)
+            self._authored(session, universe_id, relation_id)
         return resource
 
     def delete_entity(self, universe_id: str, entity_id: str, expected_revision: int):
@@ -355,23 +449,157 @@ class Repository:
                 raise DomainError("conflict")
             for candidate in session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.id != entity_id)):
                 if entity_id in self._entity_references(candidate.type, candidate.data):
-                    raise DomainError("conflict")
+                    raise DomainError("conflict", [detail("entity_id", "still_referenced", f"{candidate.id} still "
+                        "references this element. Update or delete that element first.")])
             slot = session.get(ScenarioPosition, {"entity_id": entity_id, "universe_id": universe_id}) if current_version_in_session(session) >= 3 else None
             if slot is not None:
                 session.delete(slot)
                 session.flush()
+            before = snapshot(resource)
             self._revision(resource, expected_revision)
+            self._unplace(session, universe_id, entity_id)
             self._reserved(session, universe_id, entity_id).deleted = True
             self._enqueue_index(session, resource, deleted=True)
+            self._journal(session, universe_id, resource, "delete", before)
+            self.forget_provenance(session, universe_id, entity_id)
             session.delete(resource)
+
+    @staticmethod
+    def _unplace(session, universe_id, location_id):
+        """A deleted location leaves every map it was placed on; each such map gets a new revision."""
+        if current_version_in_session(session) < 15:  # table des cartes au modèle courant (murs, migration 15)
+            return
+        for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id)):
+            card = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})
+            card.revision += 1
+            card.updated_at = utc_now()
+            session.add(card)
+            session.delete(place)
+        session.flush()
 
     def delete_relation(self, universe_id: str, relation_id: str, expected_revision: int):
         with self.transaction() as session:
             self._universe(session, universe_id)
             resource = self._resource(session, Relation, universe_id, relation_id)
+            before = snapshot(resource)
             self._revision(resource, expected_revision)
             self._reserved(session, universe_id, relation_id).deleted = True
+            self._journal(session, universe_id, resource, "delete", before)
+            self.forget_provenance(session, universe_id, relation_id)
             session.delete(resource)
+
+    # Provenance (UC-9) is written in the transaction of the write it describes, so it can never diverge from it.
+    # The author is attached to the session by the access policy once it has authorized a write (AccessService.
+    # _author); every repository write of that transaction (Studio, onboarding, versions, MCP) then records it.
+    AUTHOR = "codex_author"
+
+    def _authored(self, session, universe_id, resource_id, *, keep_manual=False):
+        """`keep_manual` : un réordonnancement par l'IA ne touche que la position ; un élément corrigé à la main le reste
+        (son contenu ne change pas, et l'avant / après doit continuer de le protéger, lot 5)."""
+        author = session.info.get(self.AUTHOR)
+        if keep_manual and author is not None and author[1] == "ai" and current_version_in_session(session) >= 10:
+            row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+            if row is None or row.updated_origin == "manual":
+                return
+        if author is not None:
+            self.record_provenance(session, universe_id, resource_id, *author)
+
+    @staticmethod
+    def record_provenance(session, universe_id, resource_id, actor_sub, origin="manual", conversation_id=None):
+        if origin not in ("ai", "manual") or current_version_in_session(session) < 10:
+            return None
+        now = utc_now()
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is None:
+            row = Provenance(universe_id=universe_id, resource_id=resource_id, created_origin=origin, created_by=actor_sub,
+                             created_conversation=conversation_id, created_at=now, updated_origin=origin,
+                             updated_by=actor_sub, updated_conversation=conversation_id, updated_at=now)
+        else:
+            row.updated_origin, row.updated_by, row.updated_conversation, row.updated_at = origin, actor_sub, conversation_id, now
+        session.add(row)
+        session.flush()
+        return row
+
+    # Journal d'annulation (UC-10) : seules les écritures de l'IA portant une conversation y entrent, dans la transaction
+    # de l'écriture. Un appel d'outil = une transaction = un groupe, l'unité d'annulation.
+    JOURNAL_OFF = "codex_journal_off"
+    GROUP = "codex_journal_group"
+
+    def _journal(self, session, universe_id, resource, operation, before=None):
+        author = session.info.get(self.AUTHOR)
+        if author is None or author[1] != "ai" or not author[2] or session.info.get(self.JOURNAL_OFF):
+            return
+        if current_version_in_session(session) < 12 or session.get(UniverseVersion, universe_id) is not None:
+            return
+        group = session.info.setdefault(self.GROUP, uuid4().hex)
+        previous = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource.id})
+        session.add(WriteJournal(universe_id=universe_id, conversation_id=author[2], group_id=group, resource_id=resource.id,
+                                 resource_kind=resource_kind(resource), operation=operation, before=before,
+                                 before_provenance=provenance_snapshot(previous) if operation != "create" else None,
+                                 after_revision=None if operation == "delete" else resource.revision, actor_sub=author[0]))
+        session.flush()
+
+    @staticmethod
+    def restore_provenance(session, universe_id, resource_id, value):
+        """Remet la provenance telle qu'avant une écriture annulée (absente : supprimée)."""
+        if current_version_in_session(session) < 10:
+            return
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if value is None:
+            if row is not None:
+                session.delete(row)
+            return
+        fields = {name: datetime.fromisoformat(child) if name.endswith("_at") and child else child for name, child in value.items()}
+        if row is None:
+            row = Provenance(universe_id=universe_id, resource_id=resource_id, **fields)
+        else:
+            for name, child in fields.items():
+                setattr(row, name, child)
+        session.add(row)
+        session.flush()
+
+    def restore(self, universe_id, value: dict, kind: str):
+        """Recrée un élément supprimé par une écriture annulée, avec son id d'origine (jamais un autre élément)."""
+        with self.transaction() as session:
+            self._universe(session, universe_id)
+            reserved = self._reserved(session, universe_id, value["id"])
+            if reserved is None or not reserved.deleted:
+                raise DomainError("conflict")
+            fields = {key: child for key, child in value.items() if key != "revision"}
+            if kind == "entity":
+                validated = EntityCreate.model_validate(fields)
+                self._validate_entity(session, validated)
+                resource = Entity(**validated.model_dump(), revision=value["revision"] + 1)
+            else:
+                validated = RelationCreate.model_validate(fields)
+                self._validate_relation(session, validated)
+                resource = Relation(**validated.model_dump(), revision=value["revision"] + 1)
+            reserved.deleted = False
+            session.add(resource)
+            session.flush()
+            if kind == "entity":
+                self._sync_position(session, resource)
+                self._enqueue_index(session, resource)
+            return resource
+
+    @staticmethod
+    def forget_provenance(session, universe_id, resource_id):
+        if current_version_in_session(session) < 10:
+            return
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is not None:
+            session.delete(row)
+
+    @staticmethod
+    def provenance(session, universe_id, resource_id):
+        if current_version_in_session(session) < 10:
+            return None
+        row = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource_id})
+        if row is None:
+            return None
+        return {stage: {"origin": getattr(row, stage + "_origin"), "by": getattr(row, stage + "_by"),
+                        "conversation_id": getattr(row, stage + "_conversation"), "at": getattr(row, stage + "_at")}
+                for stage in ("created", "updated")}
 
     def raw_get_universe(self, universe_id: str):
         with Session(self.engine) as session:

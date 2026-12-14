@@ -9,8 +9,13 @@ LocalId = Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_leng
 UserSub = Annotated[str, StringConstraints(pattern=rf"^user/{SLUG}$", max_length=200)]
 EditionId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(?:[_.-][a-z0-9]+)*$", max_length=100)]
 Visibility = Literal["gm", "players"]
-EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue"]
+EntityType = Literal["location", "npc", "faction", "item", "ability", "lore", "scenario", "act", "scene", "encounter", "clue",
+                     "race", "calendar"]
 RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_with", "opposed_to", "related_to"]
+# Édition « texte seul » de rpg-rules : univers sur un système de règles absent de la plateforme (CDC « Créer un univers
+# par chat », UC-23). Le système choisi est alors nommé dans `rules_system` ; la table renvoie tout au MJ.
+TEXT_ONLY_EDITION = "text-only"
+RulesSystemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class StrictModel(BaseModel):
@@ -93,6 +98,7 @@ class ItemReference(StrictModel):
 class NPCData(StrictModel):
     role: Localized | None = None
     appearance: Localized | None = None
+    race_id: LocalId | None = None
     stat_block: NPCStatBlock | None = None
 
 
@@ -177,6 +183,29 @@ class Pregen(StrictModel):
         return self
 
 
+# Garde-fous de table (GF-5) : même liste de thèmes que « Mes limites » de rpg-hub (`rpg_hub/core/limits.py`, THEMES) ;
+# les identifiants doivent rester identiques dans les deux dépôts.
+SENSITIVE_THEMES = ("sexual-content", "sexual-violence", "torture", "gore", "harm-to-children", "animal-cruelty",
+                    "self-harm", "domestic-abuse", "slavery", "discrimination", "addiction", "body-horror",
+                    "spiders-insects", "confinement")
+SensitiveThemeId = Literal[SENSITIVE_THEMES]
+
+
+class SensitiveTheme(StrictModel):
+    """Thème sensible du scénario et traitement choisi par le créateur : normal, voile (présent, jamais décrit), retiré."""
+    theme: SensitiveThemeId
+    treatment: Literal["normal", "veil", "removed"] = "normal"
+
+
+class Milestone(StrictModel):
+    """Jalon prévu du scénario (CDC XP et montée de niveau, XP-3) : fin de chapitre ou objectif atteint.
+
+    Référencé ailleurs comme ``codex:scenario/<slug>#<id>`` ; validé par le MJ ou le MJ IA dans rpg-characters."""
+    id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+    title: Localized
+    kind: Literal["chapter_end", "objective"] = "objective"
+
+
 class ScenarioData(StrictModel):
     summary: Localized | None = None
     objectives: list[Localized] = Field(default_factory=list)
@@ -184,11 +213,33 @@ class ScenarioData(StrictModel):
     starting_conditions: list[Localized] = Field(default_factory=list)
     conclusions: list[Localized] = Field(default_factory=list)
     pregens: list[Pregen] = Field(default_factory=list, max_length=6)
+    # Déclaration du créateur (Studio, REST, MCP) : fait foi dès qu'elle existe, même vide ; jamais écrite par l'IA.
+    # Absente (None) tant que rien n'est déclaré : les scénarios existants gardent leurs données à l'identique.
+    sensitive_themes: list[SensitiveTheme] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+    # Proposition de la préparation en amont (union des scènes préparées), à relire : ne sert que tant que le créateur
+    # n'a rien déclaré. Le créateur la corrige en déclarant `sensitive_themes`.
+    proposed_sensitive_themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))
+    # Absent (None) tant que le scénario n'en prévoit pas : les scénarios existants gardent leurs données à l'identique.
+    milestones: list[Milestone] | None = Field(default=None, max_length=50)
 
     @model_validator(mode="after")
     def unique_pregens(self):
         if len({pregen.id for pregen in self.pregens}) != len(self.pregens):
             raise ValueError("Duplicate pregen id")
+        return self
+
+    @model_validator(mode="after")
+    def unique_themes(self):
+        if self.sensitive_themes and len({t.theme for t in self.sensitive_themes}) != len(self.sensitive_themes):
+            raise ValueError("Duplicate sensitive theme")
+        if self.proposed_sensitive_themes and len(set(self.proposed_sensitive_themes)) != len(self.proposed_sensitive_themes):
+            raise ValueError("Duplicate proposed sensitive theme")
+        return self
+
+    @model_validator(mode="after")
+    def unique_milestones(self):
+        if self.milestones and len({milestone.id for milestone in self.milestones}) != len(self.milestones):
+            raise ValueError("Duplicate milestone id")
         return self
 
 
@@ -246,10 +297,70 @@ class ClueData(StrictModel):
         return self
 
 
+class RaceData(StrictModel):
+    """Peuple jouable ou non d'un univers ; descriptif, sans moteur de règles."""
+    appearance: Localized | None = None
+    traits: list[Localized] = Field(default_factory=list, max_length=50)
+    lifespan: Localized | None = None
+    languages: list[Localized] = Field(default_factory=list, max_length=50)
+    homeland_id: LocalId | None = None
+
+
+CalendarSlug = Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
+
+
+class CalendarMonth(StrictModel):
+    id: CalendarSlug
+    name: Localized
+    days: int = Field(ge=1, le=1000)
+
+
+class CalendarDate(StrictModel):
+    year: int = Field(ge=-1000000, le=1000000)
+    month_id: CalendarSlug | None = None
+    day: int | None = Field(default=None, ge=1, le=1000)
+
+
+class CalendarEvent(StrictModel):
+    id: CalendarSlug
+    name: Localized
+    date: CalendarDate
+    description: Localized | None = None
+    recurring: bool = False
+
+
+class CalendarData(StrictModel):
+    """Calendrier d'un univers : mois, jours de la semaine, ère, date courante et événements datés."""
+    era: Localized | None = None
+    months: list[CalendarMonth] = Field(default_factory=list, max_length=100)
+    weekdays: list[Localized] = Field(default_factory=list, max_length=50)
+    current_date: CalendarDate | None = None
+    events: list[CalendarEvent] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def coherent_dates(self):
+        months = {month.id: month.days for month in self.months}
+        if len(months) != len(self.months):
+            raise ValueError("Duplicate month id")
+        if len({event.id for event in self.events}) != len(self.events):
+            raise ValueError("Duplicate event id")
+        for date in [self.current_date] + [event.date for event in self.events]:
+            if date is None:
+                continue
+            if date.day is not None and date.month_id is None:
+                raise ValueError("A day requires its month_id")
+            if date.month_id is not None and date.month_id not in months:
+                raise ValueError("Unknown month_id: declare the month in months first")
+            if date.day is not None and date.day > months[date.month_id]:
+                raise ValueError("Day exceeds the number of days of its month")
+        return self
+
+
 DATA_SCHEMAS = {
     "location": LocationData, "npc": NPCData, "faction": FactionData,
     "item": ItemData, "ability": AbilityData, "lore": LoreData, "scenario": ScenarioData, "act": ActData,
     "scene": SceneData, "encounter": EncounterData, "clue": ClueData,
+    "race": RaceData, "calendar": CalendarData,
 }
 
 
@@ -279,17 +390,32 @@ def clean_data(value):
     return value
 
 
+def rules_system_issue(edition_id, rules_system):
+    """Cohérence édition / système déclaré : nommé si et seulement si l'univers est en texte seul (UC-23)."""
+    if edition_id == TEXT_ONLY_EDITION and not rules_system:
+        return ("A text-only universe (edition_id 'text-only') must name its rules system in rules_system, "
+                "e.g. 'Starfinder'.")
+    if edition_id != TEXT_ONLY_EDITION and rules_system:
+        return ("rules_system names a rules system absent from the platform; it is only allowed with "
+                "edition_id 'text-only'.")
+    return None
+
+
 class UniverseCreate(StrictModel):
     id: LocalId
     owner_sub: UserSub
     edition_id: EditionId
     name: Localized
     description: Localized | None = None
+    rules_system: RulesSystemName | None = None
 
     @model_validator(mode="after")
     def universe_id(self):
         if not self.id.startswith("universe/"):
             raise ValueError("Expected a universe id")
+        issue = rules_system_issue(self.edition_id, self.rules_system)
+        if issue:
+            raise ValueError(issue)
         return self
 
 
@@ -298,6 +424,7 @@ class UniversePatch(StrictModel):
     name: Localized | None = None
     description: Localized | None = None
     edition_id: EditionId | None = None
+    rules_system: RulesSystemName | None = None
 
 
 class EntityCreate(StrictModel):
@@ -314,8 +441,10 @@ class EntityCreate(StrictModel):
 
     @model_validator(mode="after")
     def validate_entity(self):
-        if not self.id.startswith(self.type + "/") or not self.universe_id.startswith("universe/"):
-            raise ValueError("Id type mismatch")
+        if not self.id.startswith(self.type + "/"):
+            raise ValueError(f"Id type mismatch: the id of a {self.type} must start with '{self.type}/'")
+        if not self.universe_id.startswith("universe/"):
+            raise ValueError("Id type mismatch: universe_id must start with 'universe/'")
         validated = DATA_SCHEMAS[self.type].model_validate(self.data)
         self.data = clean_data(validated.model_dump())
         if self.type == "scenario" and not self.data.get("pregens"):
@@ -324,7 +453,7 @@ class EntityCreate(StrictModel):
         allowed.update(schema_paths(type(validated), "data"))
         for path in self.field_visibility:
             if path not in allowed:
-                raise ValueError("Unknown visibility field")
+                raise ValueError("Unknown visibility field: use name, body, tags, sources, data or a data.<field> path of this type")
         if any(not tag or len(tag) > 100 for tag in self.tags):
             raise ValueError("Invalid tag")
         if len(set(self.tags)) != len(self.tags):
