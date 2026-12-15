@@ -11,7 +11,7 @@ Table `codex_house_rule` (schéma **v8**, migration `rpg-codex migrate`) :
 | Champ | Rôle |
 | --- | --- |
 | `id` | `house-rule/<slug>`, unique dans l'univers |
-| `target` | Règle visée : `condition/<slug>`, `activity/<type>`, `spell/<slug>`, `monster/<slug>/<action>`, ou un paramètre du système : `parameter/<slug>` (mode `replace`, recette `{"value": …}`, ex. `parameter/zones-coverage-threshold` pour le seuil de couverture des zones d'effet, `0 < value ≤ 1`) |
+| `target` | Règle visée : `condition/<slug>`, `activity/<type>`, `spell/<slug>`, `monster/<slug>/<action>`, ou un paramètre du système : `parameter/<slug>` (mode `replace`, recette `{"value": …}`, ex. `parameter/zones-coverage-threshold` pour le seuil de couverture des zones d'effet, `0 < value ≤ 1`, `parameter/distances-diagonal-method` pour la méthode des diagonales, `equal`, `alternate` ou `euclidean`, `parameter/distances-difficult-terrain-multiplier` pour le coût du terrain difficile, `0 < value ≤ 10` ; rpg-rules contrôle la valeur à la validation) |
 | `mode` | `replace` (remplace la recette de base), `extend` (la complète), `add` (nouvel état ou nouvelle activité) |
 | `recipe` | Recette en briques, au format de rpg-rules (64 Kio maximum) |
 | `title`, `text` | Libellé et texte de la règle (EN et/ou FR) |
