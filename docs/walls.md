@@ -32,8 +32,9 @@ un jeton et l'ambiance de la carte appartiennent à la table (lot 4).
 **Terrain difficile** `{id, c}` (CDC « Mesure des distances », lot 4, MD-15) : zone de boue, d'éboulis… ; `c` est son
 contour fermé `[x0, y0, x1, y1, x2, y2, …]`, 3 à 100 points, d'une surface non nulle. Le coût n'est pas dans la carte : il
 suit les règles de l'univers (le double dans le SRD, règle maison `parameter/distances-difficult-terrain-multiplier`, voir
-[règles maison](house-rules.md)). La table ramène chaque zone aux cases dont le centre est dedans et les envoie au moteur
-de règles (`difficult_cells` de `measure_path`).
+[règles maison](house-rules.md)). La table ramène chaque zone aux cases dont le centre est dedans et compte ce coût
+dans ses trajets et déplacements ; les mesures du moteur de règles (`measure_path`, `difficult_cells`) viennent avec la
+règle et le déplacement restant de la table.
 
 Au plus 5 000 murs, 500 lumières et 500 zones de terrain difficile par carte. Migration **19** (`rpg-codex migrate`) :
 colonne `difficult_terrain` de `codex_map`, vide pour les cartes existantes ; sans elle, les cartes répondent

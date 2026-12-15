@@ -505,7 +505,7 @@ function wallEditor(card,stage,image,node,editable){
     else if(item.c){item.c=[...drag.origin];nudge(item,q[0]-drag.from[0],q[1]-drag.from[1]);}
     else{item.x=drag.origin[0];item.y=drag.origin[1];nudge(item,q[0]-drag.from[0],q[1]-drag.from[1]);}draw();};
    const up=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);const item=drag.item,mode=drag.mode,moved=drag.moved,origin=drag.origin;drag=null;
-    if(mode==='zone'){if(item.c[0]===item.c[2]||item.c[1]===item.c[5]){E.terrain.splice(E.terrain.indexOf(item),1);draw();return;}E.selected=item;changed();return;}
+    if(mode==='zone'){if(Math.abs(item.c[2]-item.c[0])*Math.abs(item.c[5]-item.c[1])<1e-5){E.terrain.splice(E.terrain.indexOf(item),1);draw();return;}E.selected=item;changed();return;}
     if(item.c&&!isZone(item)&&item.c[0]===item.c[2]&&item.c[1]===item.c[3]){if(mode==='draw'){E.walls.splice(E.walls.indexOf(item),1);draw();return;}item.c=[...origin];}
     if(mode==='draw')E.selected=item;if(moved||mode==='draw')changed();else{draw();panel();}};
    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);});}
