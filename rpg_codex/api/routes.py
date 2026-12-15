@@ -449,6 +449,13 @@ def scenario_usage(slug: Slug, scenario_id: Owner, campaign_ref: Annotated[Campa
     return service.scenario_usage(who, uid(slug), scenario_id, campaign_ref=campaign_ref, lang=lang)
 
 
+@router.get('/universes/{slug}/upcoming')
+def upcoming(slug: Slug, scene_id: Owner, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access,
+             depth: Annotated[int, Query(ge=0, le=2)] = 1) -> dict:
+    """Ce qui arrive bientôt (CDC Accès rapide aux tables, lot 5) : vue MJ seule, voir docs/preparation.md."""
+    return service.upcoming(who, uid(slug), scene_id, campaign_ref=campaign_ref, depth=depth)
+
+
 @router.post('/universes/{slug}/scenario-usage')
 def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[CampaignRef, Query()], who: Actor, service: Access) -> dict:
     return service.record_usage(who, uid(slug), record, campaign_ref=campaign_ref)

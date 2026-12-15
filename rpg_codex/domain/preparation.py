@@ -253,7 +253,8 @@ def check_key(kind, key, npc_id, *, improvised):
     if improvised:
         ok = key.startswith("live-")
     elif kind in ("narration", "image", "music"):
-        ok = key == "main"
+        # Une image peut aussi être la carte de combat d'une rencontre de la scène (Accès rapide aux tables, lot 5).
+        ok = key == "main" or kind == "image" and key.startswith("encounter/")
     elif kind == "waiting_text":
         ok = key.isdigit()
     elif kind == "loot":
@@ -264,6 +265,14 @@ def check_key(kind, key, npc_id, *, improvised):
         ok = "#" in key and npc_id is not None and key.split("#", 1)[0] == npc_id
     if not ok or (kind == "npc_line") != (npc_id is not None) and not improvised:
         raise ValueError("Invalid element key")
+
+
+MAX_UPCOMING_DEPTH = 2  # le court terme probable (ART-15) : la scène en cours et deux suites au plus
+
+
+def element_ready(element: PreparedElement) -> bool:
+    """Prêt à jouer : contenu prêt et, pour un élément qui a un fichier (voix, image, musique), ce fichier."""
+    return element.status == "ready" and (element.kind not in REPLACEABLE or bool((element.media or {}).get("assets")))
 
 
 def element_id(owner_id, kind, key):
@@ -520,7 +529,7 @@ class PreparationMixin:
             for value in submit.elements:
                 if value.kind not in allowed:
                     raise DomainError("validation_error")
-                if value.kind == "loot":
+                if value.kind == "loot" or value.kind == "image" and value.key.startswith("encounter/"):
                     self._loot_anchor(session, universe_id, scene, value.key)
                 elif value.kind == "merchant":
                     loot_schema(session, "merchant")
@@ -838,6 +847,77 @@ class PreparationMixin:
         """Les éléments préparés appartiennent à l'univers de base, même pour une campagne servie par sa version."""
         version = self._version_of(session, universe_id)
         return version.base_id if version is not None else universe_id
+
+    # ---------- ce qui arrive bientôt (CDC Accès rapide aux tables, lot 5 : ART-14, ART-15, ART-17) ----------
+    @routed
+    def upcoming(self, actor, universe_id, scene_id, *, campaign_ref=None, depth=1):
+        """Scènes proches du groupe : la scène en cours (distance 0) et ses suites jusqu'à `depth`, par ses issues écrites,
+        sinon la scène suivante de son acte. Pour chacune : PNJ, rencontres et éléments préparés, ce qui est prêt et ce
+        que les joueurs de cette campagne n'ont pas encore vu (`secret`). Vue MJ complète, jamais projetée aux joueurs."""
+        self._actor(actor, "read")
+        if type(depth) is not int or not 0 <= depth <= MAX_UPCOMING_DEPTH:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            prepared_schema(session)
+            self._in_campaign(session, actor, universe_id, campaign_ref, "read")
+            start = session.get(Entity, {"id": scene_id, "universe_id": universe_id}) if isinstance(scene_id, str) else None
+            if start is None or start.type != "scene":
+                raise DomainError("not_found")
+            entities = {row.id: row for row in session.exec(select(Entity).where(Entity.universe_id == universe_id))}
+            horizon, frontier = {scene_id: 0}, [scene_id]
+            for distance in range(1, depth + 1):
+                frontier = [nxt for current in frontier for nxt in self._next_scenes(entities, entities[current])
+                            if nxt not in horizon]
+                for nxt in frontier:
+                    horizon.setdefault(nxt, distance)
+            base = self._prepared_universe(session, universe_id)
+            secret = lambda row: self._revealed(session, universe_id, campaign_ref, row) is None
+            scenes = []
+            for current, distance in horizon.items():
+                scene = entities[current]
+                elements = list(session.exec(select(PreparedElement).where(
+                    PreparedElement.universe_id.in_({base, universe_id}), PreparedElement.owner_id == current).order_by(
+                    PreparedElement.kind, PreparedElement.position, PreparedElement.key)))
+                npcs = [entities[npc] for npc in scene.data.get("npc_ids", []) if npc in entities]
+                scenes.append({
+                    "id": current, "distance": distance, "secret": secret(scene),
+                    "location_id": scene.data.get("location_id"),
+                    "prepared": [{"id": row.id, "kind": row.kind, "key": row.key, "npc_id": row.npc_id, "status": row.status,
+                                  "ready": element_ready(row), "media": (row.media or {}).get("assets", [])} for row in elements],
+                    "npcs": [{"id": npc.id, "secret": secret(npc), **self._faces(session, base, npc.id)} for npc in npcs],
+                    "encounters": [{"id": row.id, "secret": secret(row),
+                                    "battlemap": next((e.id for e in elements if e.kind == "image" and e.key == row.id), None),
+                                    "creatures": [self._creature(session, base, creature)
+                                                  for creature in row.data.get("creatures", [])]}
+                                   for row in encounters_of(session, scene)]})
+            return {"universe_id": universe_id, "campaign_ref": campaign_ref, "scene_id": scene_id, "depth": depth,
+                    "scenes": scenes}
+
+    @staticmethod
+    def _next_scenes(entities, scene):
+        """Suites d'une scène : ses issues écrites, sinon la scène suivante de son acte."""
+        issues = [issue.get("next_scene_id") for issue in scene.data.get("issues") or []]
+        found = [nxt for nxt in dict.fromkeys(issues) if nxt in entities and entities[nxt].type == "scene"]
+        if found or issues:
+            return found
+        act = scene.data.get("act_id")
+        siblings = sorted((row for row in entities.values() if row.type == "scene" and row.data.get("act_id") == act),
+                          key=lambda row: (row.data.get("position", 0), row.id))
+        after = [row.id for row in siblings if (row.data.get("position", 0), row.id) > (scene.data.get("position", 0), scene.id)]
+        return after[:1]
+
+    def _faces(self, session, base, owner_id):
+        """Portrait, voix et cri que la table utilisera (identité des PNJ : celui du PNJ, sinon de son type confirmé)."""
+        identity = self._identity_material(session, base, owner_id) or {}
+        effective = identity.get("effective") or {}
+        return {facet: (effective.get(facet) or {}).get("asset_ref") for facet in ("portrait", "voice", "cry")}
+
+    def _creature(self, session, base, creature):
+        ref = (creature.get("rules_ref") or {}).get("ref") or ""
+        type_id = "monster/" + ref.split("/", 1)[1] if ref.startswith("rules:monster/") else None
+        faces = self._faces(session, base, creature.get("npc_id") or type_id) if (creature.get("npc_id") or type_id) else {
+            "portrait": None, "voice": None, "cry": None}
+        return {"type_id": type_id, "count": creature.get("count", 1), "npc_id": creature.get("npc_id"), **faces}
 
     # ---------- suivi d'usage par scénario (PS-15) ----------
     @routed
