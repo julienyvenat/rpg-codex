@@ -150,7 +150,7 @@
      "title": {"fr": "La porte verrouillée", "en": "The locked door"},
      "feature": {"fr": "Jet du joueur contre une difficulté cachée", "en": "Player roll against a hidden difficulty"},
      "cdc": ["JDR 4.0 - CDC Jets cachés"]},
-    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 8,
+    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 7,
      "title": {"fr": "L'embuscade des naufrageurs", "en": "The wreckers' ambush"},
      "feature": {"fr": "Combat : initiative, jets d'attaque et de dégâts, état « empoisonné », zone d'effet", "en": "Combat: initiative, attack and damage rolls, poisoned condition, area of effect"},
      "cdc": ["JDR 4.0 - CDC Moteur de règles exploitable par des routines", "JDR 4.0 - CDC Zones d'effet"]},
@@ -182,9 +182,9 @@
      "title": {"fr": "Partage du butin", "en": "Sharing the loot"},
      "feature": {"fr": "Partage du butin en un geste, un dé en cas de conflit, la bourse dans la caisse commune", "en": "Loot shared in one tap, a die on a conflict, the purse in the shared purse"},
      "cdc": ["JDR 4.0 - CDC Butin, inventaire de groupe et commerce"]},
-    {"id": "xp", "scene_id": "scene/le-phare", "enabled": false, "minutes": 2,
+    {"id": "xp", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Expérience de fin de séance", "en": "End-of-session experience"},
-     "feature": {"fr": "XP attribuée en fin de séance et montée de niveau", "en": "XP awarded at the end of the session and level up"},
+     "feature": {"fr": "XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant", "en": "End-of-session XP shared by the party, level 2 reached step by step with the assistant"},
      "cdc": ["JDR 4.0 - CDC XP et montée de niveau"]}
   ],
   "characters": [
