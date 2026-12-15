@@ -33,13 +33,13 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 5 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 4 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
-| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 8 |
+| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 7 |
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `inventaire-de-groupe` | La lanterne (`scene/le-phare`) | Partage du butin, un dé en cas de conflit, la bourse dans la caisse commune | 1 |
 | `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 4 |
 | `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
-| `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 2 |
+| `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
 
 Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 
