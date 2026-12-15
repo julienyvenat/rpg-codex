@@ -226,7 +226,8 @@ MJ autorisé, service délégué) ; un joueur reçoit 403. Suit la version de la
   terme probable). Suites d'une scène : les `next_scene_id` de ses issues ; une scène sans issue écrite enchaîne sur la
   scène suivante de son acte.
 - **Par scène** : `secret` (les joueurs de cette campagne ne l'ont pas encore vue : pas de révélation de présence),
-  `location_id`, `prepared` (éléments préparés : `id`, `kind`, `key`, `npc_id`, `status`, `ready`, `media`), `npcs`
+  `location_id`, `prepared` (éléments préparés : `id`, `kind`, `key`, `npc_id`, `status`, `ready`, `media`, `corrected`,
+  `improvised` : ces deux-là ne sont jamais repréparés), `npcs`
   (`id`, `secret`, `portrait`, `voice`, `cry` : assets que la table utilisera, ceux du PNJ ou de son type confirmé, sinon
   `null`), `encounters` (`id`, `secret`, `battlemap` : id de l'élément carte de combat, `creatures` : `type_id`, `count`,
   `npc_id`, portrait, voix et cri).

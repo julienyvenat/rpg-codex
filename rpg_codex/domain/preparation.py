@@ -883,7 +883,9 @@ class PreparationMixin:
                     "id": current, "distance": distance, "secret": secret(scene),
                     "location_id": scene.data.get("location_id"),
                     "prepared": [{"id": row.id, "kind": row.kind, "key": row.key, "npc_id": row.npc_id, "status": row.status,
-                                  "ready": element_ready(row), "media": (row.media or {}).get("assets", [])} for row in elements],
+                                  "ready": element_ready(row), "media": (row.media or {}).get("assets", []),
+                                  "corrected": row.corrected, "improvised": row.improvised_session is not None}
+                                 for row in elements],
                     "npcs": [{"id": npc.id, "secret": secret(npc), **self._faces(session, base, npc.id)} for npc in npcs],
                     "encounters": [{"id": row.id, "secret": secret(row),
                                     "battlemap": next((e.id for e in elements if e.kind == "image" and e.key == row.id), None),

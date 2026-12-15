@@ -67,6 +67,7 @@ def test_upcoming_lists_npcs_encounters_and_what_is_ready(setup, actors):
     assert prepared[("narration", "main")]["ready"] is False  # texte prêt, voix pas encore enregistrée
     assert prepared[("image", "encounter/goblins")]["ready"] is True
     assert prepared[("image", "main")]["id"] == element_id("scene/door", "image", "main")
+    assert not prepared[("image", "main")]["corrected"] and not prepared[("image", "main")]["improvised"]
     [goblins] = door["encounters"]
     assert goblins["id"] == "encounter/goblins" and goblins["battlemap"] == element_id("scene/door", "image", "encounter/goblins")
     assert goblins["creatures"] == [{"type_id": "monster/goblin", "count": 3, "npc_id": "npc/brom",
