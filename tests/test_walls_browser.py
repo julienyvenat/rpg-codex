@@ -197,3 +197,32 @@ def test_draw_move_and_delete_difficult_terrain(studio):
     view = save(page)
     assert view['difficult_terrain'] == [] and len(view['walls']) == 1
     assert errors == []
+
+
+def test_draw_elevation_zone_and_set_wall_heights(studio):
+    """CDC « Hauteur et altitude », lot 2 (HA-5, HA-7) : le créateur dessine une estrade de 2 m (affichée aussi en cases),
+    règle une palissade à 1 m et la hauteur par défaut des murs, enregistre, puis relit la carte."""
+    page, origin, access, owner, errors = studio
+    access.import_map(owner, U, MapImport(id='map/crypt', name={'en': 'Crypte'}, image_base64=b64(png(800, 400))))
+    open_map(page, origin)
+    page.get_by_role('button', name='Zone d’altitude', exact=True).click()
+    drag(page, (0.2, 0.3), (0.5, 0.7))
+    page.get_by_label('Hauteur (m)', exact=True).fill('2')
+    page.get_by_text('1,33 case(s)').wait_for()
+    page.get_by_role('button', name='Mur', exact=True).click()
+    drag(page, (0.2, 0.9), (0.8, 0.9))
+    page.get_by_label('Hauteur du mur (m, vide : hauteur par défaut)').fill('1')
+    page.get_by_label('Hauteur par défaut des murs (m)').fill('4')
+    view = save(page)
+    [zone] = view['elevation_zones']
+    assert zone['height'] == 2 and len(zone['c']) == 8 and abs(min(zone['c'][::2]) - 0.2) < 0.02
+    assert [wall['height'] for wall in view['walls']] == [1] and view['wall_height'] == 4
+    # Relecture : la carte rouverte montre les mêmes valeurs.
+    page.get_by_role('button', name='Zone d’altitude 1', exact=True).click()
+    assert page.get_by_label('Hauteur (m)', exact=True).input_value() == '2'
+    assert page.get_by_label('Hauteur par défaut des murs (m)').input_value() == '4'
+    page.get_by_role('button', name='Mur 1', exact=True).click()
+    assert page.get_by_label('Hauteur du mur (m, vide : hauteur par défaut)').input_value() == '1'
+    page.get_by_role('button', name='Zone d’altitude 1', exact=True).press('Delete')
+    assert save(page)['elevation_zones'] == []
+    assert access.get_map(owner, U, 'map/crypt')['wall_height'] == 4 and errors == []

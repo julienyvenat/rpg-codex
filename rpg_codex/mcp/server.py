@@ -191,7 +191,9 @@ AUTHORING_CONVENTIONS = [
     'Walls: import_foundry_scene and import_universal_vtt (Dungeondraft, Dungeon Alchemist) bring walls, doors and lights; '
     'origin.import_report lists what was ignored. set_map_walls replaces walls (wall blocks sight and movement, window '
     'movement only, door open/closed/locked; secret and dc are GM only), lights (bright and dim radii in feet) and/or '
-    'difficult_terrain (mud, scree: closed contours, cost from the universe rules).',
+    'difficult_terrain (mud, scree: closed contours, cost from the universe rules), elevation_zones (cliff, platform, '
+    'balcony, roof: closed contour + height in metres, 1 cell = 1.5 m) and wall_height (default wall height in metres, 3 '
+    'if unset; a wall may carry its own height, e.g. 1 for a palisade).',
 ]
 
 
@@ -621,7 +623,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await authoring(ctx, lambda service, who: service.import_uvtt(who, universe_id, map, campaign_ref=campaign_ref),
                                conversation_id)
 
-    @server.tool(description='Remplacer d’un bloc les murs (walls), les lumières (lights) et/ou le terrain difficile (difficult_terrain) d’une carte, avec expected_revision ; un champ omis ne change pas. Mur : id, kind wall (bloque vue et passage) / window (passage seulement) / door, c = [x0, y0, x1, y1] en fractions 0–1 de l’image, door open/closed/locked, secret et dc (MJ seul). Lumière : id, x, y, bright et dim (rayon extérieur) en pieds, color #rrggbb, on. Terrain difficile (boue, éboulis…) : id, c = contour [x0, y0, x1, y1, x2, y2, …] (3 points au moins) en fractions de l’image ; son coût suit les règles de l’univers. Provenance « ai ».', annotations=UPDATE)
+    @server.tool(description='Remplacer d’un bloc les murs (walls), les lumières (lights), le terrain difficile (difficult_terrain), les zones d’altitude (elevation_zones) et/ou la hauteur par défaut des murs (wall_height) d’une carte, avec expected_revision ; un champ omis ne change pas. Mur : id, kind wall (bloque vue et passage) / window (passage seulement) / door, c = [x0, y0, x1, y1] en fractions 0–1 de l’image, door open/closed/locked, secret et dc (MJ seul), height facultative en mètres (0 < height ≤ 1000 ; absente = wall_height de la carte, 3 m par défaut). Lumière : id, x, y, bright et dim (rayon extérieur) en pieds, color #rrggbb, on. Terrain difficile (boue, éboulis…) : id, c = contour [x0, y0, x1, y1, x2, y2, …] (3 points au moins) en fractions de l’image ; son coût suit les règles de l’univers. Zone d’altitude (falaise, estrade, balcon, toit) : id, c = contour [x0, y0, x1, y1, x2, y2, …] (3 points au moins), height en mètres (0 < height ≤ 1000 ; 1 case = 1,5 m). wall_height : hauteur par défaut des murs en mètres. Provenance « ai ».', annotations=UPDATE)
     async def set_map_walls(universe_id: LocalId, map_id: MapId, update: WallsUpdate, ctx: Context,
                             campaign_ref: CampaignRef | None = None, conversation_id: ConversationId | None = None) -> MapView:
         return await authoring(ctx, lambda service, who: service.set_map_walls(who, universe_id, map_id, update,

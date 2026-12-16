@@ -28,7 +28,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
-from .models import Entity, MapPlace, UniverseMap, utc_now
+from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, UniverseMap, utc_now
 from .repository import DomainError, current_version_in_session, detail
 from .schemas import SLUG, LocalId, Localized, StrictModel, Visibility
 
@@ -42,6 +42,7 @@ MAX_WALLS = 5000
 MAX_LIGHTS = 500
 MAX_TERRAIN = 500  # zones de terrain difficile par carte
 MAX_TERRAIN_POINTS = 100
+MAX_ELEVATION = 500  # zones d'altitude par carte
 MAX_RAW = 50_000  # éléments lus au plus dans un fichier importé (les suivants rendent le fichier invalide)
 MAX_IGNORED = 200  # lignes détaillées du rapport d'import ; le total reste compté
 FEET_PER_CELL = 5  # une case = 5 ft (SRD) ; les rayons importés sont ramenés en pieds
@@ -76,6 +77,7 @@ def floats(value, keys):
 
 ElementId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")]
 Feet = Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)]
+Meters = Annotated[float, Field(gt=0, le=1000, allow_inf_nan=False)]
 
 
 class Wall(StrictModel):
@@ -88,6 +90,7 @@ class Wall(StrictModel):
     secret: bool = False
     dc: int | None = Field(default=None, ge=1, le=40)
     discovered: bool = False
+    height: Meters | None = None  # mètres ; absent = hauteur par défaut de la carte (HA-7)
 
     _numbers = model_validator(mode="before")(classmethod(lambda cls, value: floats(value, ())))
 
@@ -119,6 +122,16 @@ class DifficultTerrain(StrictModel):
     _numbers = model_validator(mode="before")(classmethod(lambda cls, value: floats(value, ())))
 
 
+class ElevationZone(StrictModel):
+    """Zone d'altitude (falaise, estrade, balcon, toit…, HA-5) : contour fermé comme le terrain difficile et hauteur du sol
+    de la zone au-dessus du niveau 0 de la carte, en mètres (1 case = 1,5 m)."""
+    id: ElementId
+    c: Annotated[list[Fraction], Field(min_length=6, max_length=2 * MAX_TERRAIN_POINTS)]
+    height: Meters
+
+    _numbers = model_validator(mode="before")(classmethod(lambda cls, value: floats(value, ())))
+
+
 class WallsUpdate(StrictModel):
     """Remplace les murs, les lumières et/ou le terrain difficile d'une carte (le Studio enregistre son dessin d'un bloc) ;
     un champ omis ne change pas."""
@@ -126,6 +139,8 @@ class WallsUpdate(StrictModel):
     walls: list[Wall] | None = Field(default=None, max_length=MAX_WALLS)
     lights: list[Light] | None = Field(default=None, max_length=MAX_LIGHTS)
     difficult_terrain: list[DifficultTerrain] | None = Field(default=None, max_length=MAX_TERRAIN)
+    elevation_zones: list[ElevationZone] | None = Field(default=None, max_length=MAX_ELEVATION)
+    wall_height: Meters | None = None
 
 
 def area(c):
@@ -134,15 +149,16 @@ def area(c):
     return abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))) / 2
 
 
-def check_elements(walls, lights, terrain=None):
+def check_elements(walls, lights, terrain=None, elevation=None, wall_height=None):
     """Règles qui lient plusieurs champs, avec un chemin exploitable : ids uniques (une porte se désigne par son id à la
     table), deux extrémités distinctes, état réservé aux portes, pénombre au moins égale à la lumière vive, contour de
     terrain fait de points (x, y) et d'une surface non nulle."""
     def fail(path, issue, message):
         raise DomainError("validation_error", [detail(path, issue, message)])
-    if walls is None and lights is None and terrain is None:
-        fail("walls", "missing", "Send walls, lights, difficult_terrain or several of them.")
-    for name, items in (("walls", walls or ()), ("lights", lights or ()), ("difficult_terrain", terrain or ())):
+    if all(value is None for value in (walls, lights, terrain, elevation, wall_height)):
+        fail("walls", "missing", "Send walls, lights, difficult_terrain, elevation_zones, wall_height or several of them.")
+    for name, items in (("walls", walls or ()), ("lights", lights or ()), ("difficult_terrain", terrain or ()),
+                        ("elevation_zones", elevation or ())):
         seen = set()
         for index, item in enumerate(items):
             if item.id in seen:
@@ -156,11 +172,12 @@ def check_elements(walls, lights, terrain=None):
     for index, light in enumerate(lights or ()):
         if light.dim < light.bright or light.dim == 0:
             fail(f"lights.{index}.dim", "radius", "dim is the outer radius: above 0 and at least bright.")
-    for index, zone in enumerate(terrain or ()):
-        if len(zone.c) % 2:
-            fail(f"difficult_terrain.{index}.c", "odd", "A contour is a list of x, y pairs.")
-        if area(zone.c) < 1e-6:
-            fail(f"difficult_terrain.{index}.c", "degenerate", "A contour needs three points that are not aligned.")
+    for name, zones in (("difficult_terrain", terrain), ("elevation_zones", elevation)):
+        for index, zone in enumerate(zones or ()):
+            if len(zone.c) % 2:
+                fail(f"{name}.{index}.c", "odd", "A contour is a list of x, y pairs.")
+            if area(zone.c) < 1e-6:
+                fail(f"{name}.{index}.c", "degenerate", "A contour needs three points that are not aligned.")
 
 
 class MapFields(StrictModel):
@@ -542,7 +559,7 @@ class MapsMixin:
     """Méthodes de l'AccessService pour les cartes (mêmes contrôles d'acteur et de contexte que les entités)."""
 
     def _maps_ready(self, session):
-        if current_version_in_session(session) < 19:  # murs et lumières : migration 15 ; terrain difficile : 19
+        if current_version_in_session(session) < 20:  # murs et lumières : migration 15 ; terrain : 19 ; altitude : 20
             raise DomainError("schema_not_initialized")
 
     def _map(self, session, universe_id, map_id):
@@ -594,7 +611,8 @@ class MapsMixin:
         # Murs, lumières (secrets et difficultés compris) et terrain difficile : jamais à un joueur ; la table lui envoie
         # ce qu'il voit.
         return {**self._localize(view, lang), "walls": card.walls, "lights": card.lights,
-                "difficult_terrain": card.difficult_terrain, "lang": lang}
+                "difficult_terrain": card.difficult_terrain, "elevation_zones": card.elevation_zones,
+                "wall_height": card.wall_height, "lang": lang}
 
     @staticmethod
     def _map_state(session, card, *, image=False):
@@ -605,7 +623,8 @@ class MapsMixin:
                  "visibility": card.visibility, "world": card.world, "mime": card.mime, "width": card.width,
                  "height": card.height, "sha256": card.sha256, "origin": card.origin, "revision": card.revision,
                  "places": [{"location_id": place.location_id, "x": place.x, "y": place.y} for place in places],
-                 "walls": card.walls, "lights": card.lights, "difficult_terrain": card.difficult_terrain}
+                 "walls": card.walls, "lights": card.lights, "difficult_terrain": card.difficult_terrain,
+                 "elevation_zones": card.elevation_zones, "wall_height": card.wall_height}
         if image:
             state["image_base64"] = base64.b64encode(card.image).decode()
         return state
@@ -636,6 +655,8 @@ class MapsMixin:
             current.origin, current.revision, current.updated_at = before["origin"], current.revision + 1, utc_now()
             current.walls, current.lights = before.get("walls", []), before.get("lights", [])
             current.difficult_terrain = before.get("difficult_terrain", [])
+            current.elevation_zones, current.wall_height = (before.get("elevation_zones", []),
+                                                            before.get("wall_height", DEFAULT_WALL_HEIGHT))
         else:
             if current is not None:
                 raise changed
@@ -647,7 +668,9 @@ class MapsMixin:
                                                                     "mime", "width", "height", "sha256", "origin")},
                                   image=base64.b64decode(before["image_base64"]), revision=before["revision"] + 1,
                                   walls=before.get("walls", []), lights=before.get("lights", []),
-                                  difficult_terrain=before.get("difficult_terrain", []))
+                                  difficult_terrain=before.get("difficult_terrain", []),
+                                  elevation_zones=before.get("elevation_zones", []),
+                                  wall_height=before.get("wall_height", DEFAULT_WALL_HEIGHT))
         session.add(current)
         session.flush()
         self._restore_places(session, current, before["places"])
@@ -856,7 +879,7 @@ class MapsMixin:
         """Murs, portes, fenêtres, lumières et terrain difficile d'une carte (dessin du Studio, IA du créateur), remplacés
         d'un bloc."""
         self._actor(actor, "write")
-        check_elements(update.walls, update.lights, update.difficult_terrain)
+        check_elements(update.walls, update.lights, update.difficult_terrain, update.elevation_zones, update.wall_height)
         return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "update",
             lambda: self._set_map_walls(actor, universe_id, map_id, update, campaign_ref, lang),
             update.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"})))
@@ -918,6 +941,10 @@ class MapsMixin:
                 card.lights = [light.model_dump(mode="json") for light in update.lights]
             if update.difficult_terrain is not None:
                 card.difficult_terrain = [zone.model_dump(mode="json") for zone in update.difficult_terrain]
+            if update.elevation_zones is not None:
+                card.elevation_zones = [zone.model_dump(mode="json") for zone in update.elevation_zones]
+            if update.wall_height is not None:
+                card.wall_height = update.wall_height
             session.add(card)
             session.flush()
             self.repository._journal(session, universe_id, card, "update", before)

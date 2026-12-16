@@ -258,7 +258,7 @@ def test_migration_15_adds_walls_and_lights_to_existing_maps(engine):
     assert migrate(engine, target_version=14) == 14
     with engine.begin() as connection:
         # Installation existante : sa table des cartes n'a pas encore les colonnes (une base neuve les a dès la migration 13).
-        for column in ('walls', 'lights', 'difficult_terrain'):  # le terrain difficile arrive à la migration 19
+        for column in ('walls', 'lights', 'difficult_terrain', 'elevation_zones', 'wall_height'):  # migrations 19 et 20
             connection.exec_driver_sql(f'ALTER TABLE codex_map DROP COLUMN {column}')
         connection.exec_driver_sql("INSERT INTO codex_universe (id, owner_sub, edition_id, name, revision, created_at, updated_at) "
                                    "VALUES ('universe/old', 'user/owner', 'dnd5e-srd-5.2.1', '{\"en\": \"Old\"}', 1, '2026-01-01', '2026-01-01')")

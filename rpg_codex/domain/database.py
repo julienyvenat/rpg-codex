@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
+from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -35,6 +35,7 @@ MIGRATION_TABLES = {
     17: (),  # butin préparé et improvisé, lot 2 (BU-8, BU-9) : type d'élément préparé « loot »
     18: (),  # marchand préparé, lot 4 (BU-15) : type d'élément préparé « merchant »
     19: (),  # terrain difficile des cartes, CDC Mesure des distances, lot 4 (MD-15)
+    20: (),  # zones d'altitude et hauteur des murs des cartes, CDC Hauteur et altitude, lot 2 (HA-5, HA-7)
 }
 
 
@@ -441,8 +442,10 @@ def _map_walls_v15(connection):
     connection.exec_driver_sql("CREATE TEMP TABLE _backup_codex_map_place AS SELECT * FROM codex_map_place")
     connection.exec_driver_sql("DELETE FROM codex_map_place")
     quote = connection.dialect.identifier_preparer.quote
-    # Le terrain difficile (migration 19) manque aussi à une table antérieure aux murs : la reconstruction l'ajoute vide.
-    columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain") else quote(value.name)
+    # Les colonnes des migrations 19 et 20 manquent aussi à une table antérieure aux murs : la reconstruction les ajoute
+    # vides (hauteur de mur par défaut : 3 m).
+    columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain", "elevation_zones")
+                        else str(DEFAULT_WALL_HEIGHT) if value.name == "wall_height" else quote(value.name)
                         for value in table.columns)
     _sqlite_rebuild(connection, table, columns)
     connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
@@ -461,6 +464,24 @@ def _map_terrain_v19(connection):
     connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN difficult_terrain JSON NOT NULL DEFAULT '[]'")
     if connection.dialect.name == "postgresql":
         connection.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN difficult_terrain DROP DEFAULT")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 20 (CDC « Hauteur et altitude », lot 2) : zones d'altitude (HA-5) et hauteur par défaut des murs (HA-7)
+# enregistrées avec chaque carte ; liste vide et 3 m pour les cartes existantes.
+# ---------------------------------------------------------------------------------------------------------------------
+def _map_elevation_v20(connection):
+    # Une base créée d'un coup, ou reconstruite par la migration 15, porte déjà les colonnes.
+    table = UniverseMap.__table__
+    present = {value["name"] for value in inspect(connection).get_columns(table.name)}
+    postgresql = connection.dialect.name == "postgresql"
+    for name, definition in (("elevation_zones", "JSON NOT NULL DEFAULT '[]'"),
+                             ("wall_height", f"FLOAT NOT NULL DEFAULT {DEFAULT_WALL_HEIGHT}")):
+        if name in present:
+            continue
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {name} {definition}")
+        if postgresql:
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN {name} DROP DEFAULT")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -520,6 +541,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _prepared_loot_v17(connection)  # même reconstruction : la contrainte des types suit le modèle
             elif version == 19:
                 _map_terrain_v19(connection)
+            elif version == 20:
+                _map_elevation_v20(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
