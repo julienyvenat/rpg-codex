@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -34,6 +34,7 @@ MIGRATION_TABLES = {
     16: ("codex_visual_effect", "codex_art_direction"),  # effets visuels de combat, lot 4 (EV-9, EV-10)
     17: (),  # butin préparé et improvisé, lot 2 (BU-8, BU-9) : type d'élément préparé « loot »
     18: (),  # marchand préparé, lot 4 (BU-15) : type d'élément préparé « merchant »
+    19: (),  # terrain difficile des cartes, CDC Mesure des distances, lot 4 (MD-15)
 }
 
 
@@ -440,10 +441,26 @@ def _map_walls_v15(connection):
     connection.exec_driver_sql("CREATE TEMP TABLE _backup_codex_map_place AS SELECT * FROM codex_map_place")
     connection.exec_driver_sql("DELETE FROM codex_map_place")
     quote = connection.dialect.identifier_preparer.quote
-    columns = ", ".join("'[]'" if value.name in ("walls", "lights") else quote(value.name) for value in table.columns)
+    # Le terrain difficile (migration 19) manque aussi à une table antérieure aux murs : la reconstruction l'ajoute vide.
+    columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain") else quote(value.name)
+                        for value in table.columns)
     _sqlite_rebuild(connection, table, columns)
     connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
     connection.exec_driver_sql("DROP TABLE _backup_codex_map_place")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 19 (CDC « Mesure des distances », lot 4) : terrain difficile enregistré avec chaque carte (MD-15), liste vide
+# pour les cartes existantes.
+# ---------------------------------------------------------------------------------------------------------------------
+def _map_terrain_v19(connection):
+    # Une base créée d'un coup, ou reconstruite par la migration 15, porte déjà la colonne.
+    table = UniverseMap.__table__
+    if "difficult_terrain" in {value["name"] for value in inspect(connection).get_columns(table.name)}:
+        return
+    connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN difficult_terrain JSON NOT NULL DEFAULT '[]'")
+    if connection.dialect.name == "postgresql":
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN difficult_terrain DROP DEFAULT")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -501,6 +518,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _map_walls_v15(connection)
             elif version in (17, 18):
                 _prepared_loot_v17(connection)  # même reconstruction : la contrainte des types suit le modèle
+            elif version == 19:
+                _map_terrain_v19(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

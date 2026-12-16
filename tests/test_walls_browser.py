@@ -168,3 +168,32 @@ def test_detected_walls_are_highlighted_corrected_then_saved(studio):
     page.get_by_text('Le PC de calcul est occupé', exact=False).wait_for()
     assert page.locator('.map-walls line.proposed').count() == 0 and page.locator('.map-walls line.wall-door').count() == 1
     assert errors == []
+
+
+def test_draw_move_and_delete_difficult_terrain(studio):
+    """CDC « Mesure des distances », lot 4 (MD-15) : le créateur dessine une zone de boue (rectangle glissé), la déplace,
+    l'enregistre avec les murs, puis la supprime ; les murs ne bougent pas."""
+    page, origin, access, owner, errors = studio
+    access.import_map(owner, U, MapImport(id='map/crypt', name={'en': 'Crypte'}, image_base64=b64(png(800, 400))))
+    access.set_map_walls(owner, U, 'map/crypt', WallsUpdate(expected_revision=1, walls=[{'id': 'w-old', 'c': [0.1, 0.1, 0.5, 0.1]}]))
+    open_map(page, origin)
+    page.get_by_role('button', name='Terrain difficile', exact=True).click()
+    drag(page, (0.2, 0.3), (0.5, 0.7))
+    view = save(page)
+    [zone] = view['difficult_terrain']
+    xs, ys = zone['c'][::2], zone['c'][1::2]
+    assert len(zone['c']) == 8 and abs(min(xs) - 0.2) < 0.02 and abs(max(xs) - 0.5) < 0.02
+    assert abs(min(ys) - 0.3) < 0.02 and abs(max(ys) - 0.7) < 0.02 and view['walls'][0]['id'] == 'w-old'
+    # Un clic sans glisser ne crée pas de zone vide.
+    page.mouse.click(*at(page, 0.8, 0.8))
+    # Sélection : glisser la zone la déplace, la flèche aussi.
+    page.get_by_role('button', name='Sélection', exact=True).click()
+    drag(page, (0.35, 0.5), (0.45, 0.5))
+    page.get_by_role('button', name='Terrain difficile 1', exact=True).press('ArrowDown')
+    page.get_by_text('Le déplacement y coûte', exact=False).wait_for()
+    moved = save(page)['difficult_terrain']
+    assert len(moved) == 1 and abs(min(moved[0]['c'][::2]) - 0.3) < 0.02 and abs(min(moved[0]['c'][1::2]) - 0.31) < 0.02
+    page.get_by_role('button', name='Terrain difficile 1', exact=True).press('Delete')
+    view = save(page)
+    assert view['difficult_terrain'] == [] and len(view['walls']) == 1
+    assert errors == []

@@ -198,6 +198,8 @@ class UniverseMap(Versioned, table=True):
     # ``maps.Wall`` et ``maps.Light``, coordonnées en fractions de l'image ; secrets et difficultés réservés au MJ.
     walls: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     lights: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    # Terrain difficile (CDC « Mesure des distances », lot 4, MD-15) : contours validés par ``maps.DifficultTerrain``.
+    difficult_terrain: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
 class MapPlace(SQLModel, table=True):

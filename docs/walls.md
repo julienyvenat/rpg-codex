@@ -29,21 +29,32 @@ placés. Un identifiant (`^[a-z0-9][a-z0-9-]{0,39}$`) est unique dans sa liste :
 (`dim` ≥ `bright`, `dim` > 0, 1 000 au plus), couleur `#rrggbb` facultative, allumée ou éteinte. Les lumières portées par
 un jeton et l'ambiance de la carte appartiennent à la table (lot 4).
 
-Au plus 5 000 murs et 500 lumières par carte.
+**Terrain difficile** `{id, c}` (CDC « Mesure des distances », lot 4, MD-15) : zone de boue, d'éboulis… ; `c` est son
+contour fermé `[x0, y0, x1, y1, x2, y2, …]`, 3 à 100 points, d'une surface non nulle. Le coût n'est pas dans la carte : il
+suit les règles de l'univers (le double dans le SRD, règle maison `parameter/distances-difficult-terrain-multiplier`, voir
+[règles maison](house-rules.md)). La table ramène chaque zone aux cases dont le centre est dedans et compte ce coût
+dans ses trajets et déplacements ; les mesures du moteur de règles (`measure_path`, `difficult_cells`) viennent avec la
+règle et le déplacement restant de la table.
+
+Au plus 5 000 murs, 500 lumières et 500 zones de terrain difficile par carte. Migration **19** (`rpg-codex migrate`) :
+colonne `difficult_terrain` de `codex_map`, vide pour les cartes existantes ; sans elle, les cartes répondent
+`schema_not_initialized`.
 
 ## Qui voit quoi
 
-Le créateur, ses co-créateurs, le MJ autorisé et les comptes de service délégués (table, MJ IA) lisent `walls` et
-`lights` complets. **Un joueur ne les reçoit jamais** (REST, MCP, liste ou carte seule) : ni mur, ni porte, ni lumière,
+Le créateur, ses co-créateurs, le MJ autorisé et les comptes de service délégués (table, MJ IA) lisent `walls`,
+`lights` et `difficult_terrain` complets. **Un joueur ne les reçoit jamais** (REST, MCP, liste ou carte seule) : ni mur, ni porte, ni lumière,
 ni secret, ni difficulté. La table lui enverra seulement ce que voit son personnage (MV-27, MV-28). Le rapport d'import
 est dans `origin`, également réservé au créateur et au MJ.
 
 ## Écrire
 
 `PUT /universes/{slug}/maps/{map_slug}/walls` ou l'outil MCP `set_map_walls` :
-`{expected_revision, walls?, lights?}`. Chaque liste fournie remplace l'ancienne ; un champ omis ne change pas. Mêmes
+`{expected_revision, walls?, lights?, difficult_terrain?}`. Chaque liste fournie remplace l'ancienne ; un champ omis ne
+change pas. Mêmes
 droits que les autres écritures de carte. Erreurs : `validation_error` avec un chemin exploitable (`walls.2.c`,
-`walls.1.id` en double, `walls.0.door` sur un mur, `lights.0.dim` inférieur à `bright`), `conflict` sur une révision
+`walls.1.id` en double, `walls.0.door` sur un mur, `lights.0.dim` inférieur à `bright`, `difficult_terrain.0.c` sans
+surface), `conflict` sur une révision
 obsolète. Comme pour les lieux : une écriture de l'IA sur des murs dessinés à la main attend le créateur (avant /
 après), et chaque écriture d'une conversation s'annule.
 
@@ -78,10 +89,13 @@ refusé avec `map_image_invalid` et le chemin fautif.
 
 ## Outil de dessin du Studio (lot 1, MV-3)
 
-Vue « Cartes », section « Murs, portes et lumières » d'une carte. Outils : Sélection, Mur, Porte, Fenêtre, Lumière.
+Vue « Cartes », section « Murs, portes et lumières » d'une carte. Outils : Sélection, Mur, Porte, Fenêtre, Lumière,
+Terrain difficile.
 
 - Tracer : glisser sur la carte. Une extrémité à moins de 12 pixels écran d'une extrémité d'un mur voisin s'y accroche.
 - Lumière : un clic la pose (20 ft de lumière vive, 40 ft de pénombre, à ajuster).
+- Terrain difficile (lot 4 de la mesure des distances) : glisser trace un rectangle ; un clic sans glisser ne crée rien.
+  Une zone se déplace et se supprime comme les autres éléments ; un contour d'une autre forme passe par l'API ou le MCP.
 - Sélection : cliquer un élément (ou son bouton dans la liste) ; le glisser le déplace ; glisser une extrémité la
   déplace et l'accroche. Au clavier, sur le bouton d'un élément : flèches pour déplacer d'un pour cent, Suppr pour
   supprimer.
