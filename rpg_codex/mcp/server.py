@@ -707,6 +707,11 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                  lang: Lang = 'en') -> OpenResult:
         return await invoke(ctx, lambda service, who: service.scenario_usage(who, universe_id, scenario_id, campaign_ref=campaign_ref, lang=lang))
 
+    @server.tool(description='Ce qui arrive bientôt pour le groupe (préparation anticipée) : depuis la scène en cours (scene_id), ses suites jusqu’à depth (0 à 2, défaut 1), avec PNJ, rencontres (créatures, carte de combat), éléments préparés prêts ou non, portraits, voix et cris confirmés, et ce que les joueurs de la campagne n’ont pas encore vu (secret). Vue MJ ; aucune écriture.', annotations=READ)
+    async def get_upcoming(universe_id: LocalId, scene_id: LocalId, campaign_ref: CampaignRef, ctx: Context,
+                           depth: Annotated[int, Field(ge=0, le=2)] = 1) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.upcoming(who, universe_id, scene_id, campaign_ref=campaign_ref, depth=depth))
+
     # ---- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4) ----
     # Aucun outil ne confirme : seul le créateur humain retient un portrait, une voix ou un cri, dans le Studio (ID-3).
     @server.tool(description='Bloc identité d’un PNJ (npc/<slug>) ou d’un type de créature (monster/<slug> pour rules:monster/<slug>) : portrait, voix, cri (candidats proposés, choix confirmé par le créateur), répliques fétiches et de scénario, et ce que la table utilisera (effective, hérité du type de créature). Vue MJ complète ; un joueur ne reçoit que has_portrait. Aucune écriture.', annotations=READ)

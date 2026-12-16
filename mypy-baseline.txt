@@ -173,6 +173,7 @@ rpg_codex/api/routes.py:0: error: "object" has no attribute "list_improvisations
 rpg_codex/api/routes.py:0: error: "object" has no attribute "mark_improvised"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "unmark_improvised"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "scenario_usage"  [attr-defined]
+rpg_codex/api/routes.py:0: error: "object" has no attribute "upcoming"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "record_usage"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "universe_dashboard"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "universe_tasks"  [attr-defined]

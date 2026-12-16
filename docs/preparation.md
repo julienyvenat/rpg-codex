@@ -24,7 +24,7 @@ ignore ces tables, et les outils de préparation comme un import qui en contient
 - **Rattachement** : une scène (`scene/<slug>`) ou l'univers lui-même (stock de textes d'attente, PS-7).
 - **Types** : `narration`, `image` (prompt), `music`, `npc_line`, `waiting_text`, `loot` (butin, voir plus bas),
   `merchant` (marchand, voir plus bas). Une scène peut tout porter ; l'univers ne porte que des `waiting_text`.
-- **Clés stables** : `main` (narration, image, musique), `<n>` (texte d'attente, cachette d'un butin, marchand), `<npc>#<n>`
+- **Clés stables** : `main` (narration, image, musique), `encounter/<slug>` (carte de combat d'une rencontre de la scène), `<n>` (texte d'attente, cachette d'un butin, marchand), `<npc>#<n>`
   (réplique d'un PNJ présent), `encounter/<slug>` ou `location/<slug>` (butin d'une rencontre ou du lieu de la scène),
   `live-<hex>` (élément improvisé). L'id `prepared/…` est dérivé de (rattachement, type, clé) : il est le même d'une
   préparation à l'autre et d'un export à l'import.
@@ -215,3 +215,25 @@ REST (`/api/v1`) : `GET /preparation/queue`, `GET|POST /universes/{slug}/prepara
 MCP : `get_preparation_queue`, `get_preparation_material`, `store_prepared_elements` (scope `codex:prepare`) ;
 `list_prepared_elements`, `get_preparation_progress`, `add_improvised_element`, `mark_improvised`, `record_usage`,
 `get_scenario_usage` (droits habituels du codex). Voir [MCP](mcp.md).
+
+## Ce qui arrive bientôt (CDC Accès rapide aux tables, lot 5 : ART-14, ART-15, ART-17)
+
+`GET /api/v1/universes/{slug}/upcoming?scene_id=scene/…&campaign_ref=campaign/…&depth=1` (outil MCP `get_upcoming`) :
+matière de la préparation anticipée pendant la partie, lue par rpg-gm-agents. Vue MJ complète de la campagne (créateur,
+MJ autorisé, service délégué) ; un joueur reçoit 403. Suit la version de la campagne, comme `list_prepared_elements`.
+
+- **Horizon** : la scène où joue le groupe (`distance: 0`), puis ses suites jusqu'à `depth` (0 à 2, défaut 1 : le court
+  terme probable). Suites d'une scène : les `next_scene_id` de ses issues ; une scène sans issue écrite enchaîne sur la
+  scène suivante de son acte.
+- **Par scène** : `secret` (les joueurs de cette campagne ne l'ont pas encore vue : pas de révélation de présence),
+  `location_id`, `prepared` (éléments préparés : `id`, `kind`, `key`, `npc_id`, `status`, `ready`, `media`, `corrected`,
+  `improvised` : ces deux-là ne sont jamais repréparés), `npcs`
+  (`id`, `secret`, `portrait`, `voice`, `cry` : assets que la table utilisera, ceux du PNJ ou de son type confirmé, sinon
+  `null`), `encounters` (`id`, `secret`, `battlemap` : id de l'élément carte de combat, `creatures` : `type_id`, `count`,
+  `npc_id`, portrait, voix et cri).
+- **Prêt** (`ready`) : élément `ready` et, pour une voix, une image ou une musique, son fichier rattaché.
+- **Carte de combat d'une rencontre** : élément `image` de la scène à la clé `encounter/<slug>` (une rencontre de cette
+  scène), préparé comme les autres par l'agent et gardé avec eux : ce qui n'a pas servi reste pour une séance suivante
+  (ART-18).
+
+Rien de cette lecture n'est envoyé aux joueurs : la table ne montre un élément qu'au moment où le MJ le révèle (ART-17).
