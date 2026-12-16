@@ -32,7 +32,7 @@ from .schemas import EntityPatch, RelationPatch, StrictModel, UniversePatch
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "map": UniverseMap}
 # Champs modifiables (avant / après) : ce que l'IA et le Studio écrivent.
 EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system"),
-            "map": ("name", "visibility", "world", "places", "walls", "lights", "difficult_terrain"),
+            "map": ("name", "visibility", "world", "places", "walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"),
             "entity": tuple(name for name in ENTITY_FIELDS if name not in ("id", "universe_id", "type")),
             "relation": tuple(name for name in RELATION_FIELDS if name not in ("id", "universe_id"))}
 MAX_GROUPS = 100
@@ -203,7 +203,7 @@ class PendingMixin:
                 elif row.resource_kind == "map" and "places" in row.patch:
                     author.set_map_places(actor, universe_id, row.resource_id, PlacesUpdate.model_validate(
                         {**row.patch, "expected_revision": row.base_revision}), **where)
-                elif row.resource_kind == "map" and {"walls", "lights", "difficult_terrain"} & set(row.patch):
+                elif row.resource_kind == "map" and {"walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"} & set(row.patch):
                     author.set_map_walls(actor, universe_id, row.resource_id, WallsUpdate.model_validate(
                         {**row.patch, "expected_revision": row.base_revision}), **where)
                 elif row.resource_kind == "map":

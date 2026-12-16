@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Column, DateTime, Float, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
+
+DEFAULT_WALL_HEIGHT = 3.0  # mètres : hauteur d'un mur sans réglage (CDC « Hauteur et altitude », HA-7)
 
 
 def utc_now() -> datetime:
@@ -200,6 +202,10 @@ class UniverseMap(Versioned, table=True):
     lights: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     # Terrain difficile (CDC « Mesure des distances », lot 4, MD-15) : contours validés par ``maps.DifficultTerrain``.
     difficult_terrain: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    # Hauteur et altitude (CDC « Hauteur et altitude », lot 2, HA-5, HA-7) : zones validées par ``maps.ElevationZone`` et
+    # hauteur par défaut des murs, en mètres.
+    elevation_zones: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    wall_height: float = Field(default=DEFAULT_WALL_HEIGHT, sa_column=Column(Float, nullable=False))
 
 
 class MapPlace(SQLModel, table=True):

@@ -36,25 +36,35 @@ suit les règles de l'univers (le double dans le SRD, règle maison `parameter/d
 dans ses trajets et déplacements ; les mesures du moteur de règles (`measure_path`, `difficult_cells`) viennent avec la
 règle et le déplacement restant de la table.
 
-Au plus 5 000 murs, 500 lumières et 500 zones de terrain difficile par carte. Migration **19** (`rpg-codex migrate`) :
-colonne `difficult_terrain` de `codex_map`, vide pour les cartes existantes ; sans elle, les cartes répondent
-`schema_not_initialized`.
+**Zone d'altitude** `{id, c, height}` (CDC « Hauteur et altitude », lot 2, HA-5) : falaise, estrade, balcon, toit… ; `c` est
+son contour fermé, comme celui du terrain difficile (3 à 100 points, surface non nulle), et `height` l'altitude de son sol
+en mètres (`0 < height ≤ 1000`, sans zone l'altitude est 0). Une case vaut 1,5 m : le Studio affiche aussi la hauteur en
+cases. Le codex ne fait que stocker ; la règle (qui voit, qui atteint quoi) est dans le moteur de règles et la table
+consomme ces champs au lot 3.
+
+**Hauteur des murs** (HA-7) : un mur porte une `height` facultative en mètres (`0 < height ≤ 1000`) ; sans elle, il a la
+hauteur par défaut de la carte, `wall_height` (en mètres, 3 m par défaut, cartes existantes comprises). Un muret ou une
+palissade se dessine donc avec `height: 1`.
+
+Au plus 5 000 murs, 500 lumières, 500 zones de terrain difficile et 500 zones d'altitude par carte. Migration **19**
+(`rpg-codex migrate`) : colonne `difficult_terrain` de `codex_map`, vide pour les cartes existantes. Migration **20** :
+colonnes `elevation_zones` (vide) et `wall_height` (3) ; sans elles, les cartes répondent `schema_not_initialized`.
 
 ## Qui voit quoi
 
 Le créateur, ses co-créateurs, le MJ autorisé et les comptes de service délégués (table, MJ IA) lisent `walls`,
-`lights` et `difficult_terrain` complets. **Un joueur ne les reçoit jamais** (REST, MCP, liste ou carte seule) : ni mur, ni porte, ni lumière,
+`lights`, `difficult_terrain`, `elevation_zones` et `wall_height` complets, ainsi que la `height` de chaque mur. **Un joueur ne les reçoit jamais** (REST, MCP, liste ou carte seule) : ni mur, ni porte, ni lumière,
 ni secret, ni difficulté. La table lui enverra seulement ce que voit son personnage (MV-27, MV-28). Le rapport d'import
 est dans `origin`, également réservé au créateur et au MJ.
 
 ## Écrire
 
 `PUT /universes/{slug}/maps/{map_slug}/walls` ou l'outil MCP `set_map_walls` :
-`{expected_revision, walls?, lights?, difficult_terrain?}`. Chaque liste fournie remplace l'ancienne ; un champ omis ne
+`{expected_revision, walls?, lights?, difficult_terrain?, elevation_zones?, wall_height?}`. Chaque liste fournie remplace l'ancienne ; un champ omis ne
 change pas. Mêmes
 droits que les autres écritures de carte. Erreurs : `validation_error` avec un chemin exploitable (`walls.2.c`,
 `walls.1.id` en double, `walls.0.door` sur un mur, `lights.0.dim` inférieur à `bright`, `difficult_terrain.0.c` sans
-surface), `conflict` sur une révision
+surface, `elevation_zones.0.height` nulle ou supérieure à 1 000, `walls.3.height` négative), `conflict` sur une révision
 obsolète. Comme pour les lieux : une écriture de l'IA sur des murs dessinés à la main attend le créateur (avant /
 après), et chaque écriture d'une conversation s'annule.
 
@@ -90,12 +100,16 @@ refusé avec `map_image_invalid` et le chemin fautif.
 ## Outil de dessin du Studio (lot 1, MV-3)
 
 Vue « Cartes », section « Murs, portes et lumières » d'une carte. Outils : Sélection, Mur, Porte, Fenêtre, Lumière,
-Terrain difficile.
+Terrain difficile, Zone d'altitude.
 
 - Tracer : glisser sur la carte. Une extrémité à moins de 12 pixels écran d'une extrémité d'un mur voisin s'y accroche.
 - Lumière : un clic la pose (20 ft de lumière vive, 40 ft de pénombre, à ajuster).
 - Terrain difficile (lot 4 de la mesure des distances) : glisser trace un rectangle ; un clic sans glisser ne crée rien.
   Une zone se déplace et se supprime comme les autres éléments ; un contour d'une autre forme passe par l'API ou le MCP.
+- Zone d'altitude (lot 2 de la hauteur et de l'altitude) : se trace comme le terrain difficile (rectangle glissé) ; sa
+  hauteur se règle en mètres dans les propriétés, avec l'équivalent en cases (1 case = 1,5 m), 1,5 m au départ.
+- Hauteur des murs : dans les propriétés d'un mur, « Hauteur du mur » (vide : hauteur par défaut) ; « Hauteur par défaut
+  des murs » (3 m au départ) se règle pour la carte entière, au-dessus des outils. Une palissade se règle à 1 m.
 - Sélection : cliquer un élément (ou son bouton dans la liste) ; le glisser le déplace ; glisser une extrémité la
   déplace et l'accroche. Au clavier, sur le bouton d'un élément : flèches pour déplacer d'un pour cent, Suppr pour
   supprimer.

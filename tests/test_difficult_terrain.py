@@ -101,6 +101,8 @@ def test_migration_19_adds_difficult_terrain_to_existing_maps(engine):
     with engine.begin() as connection:
         # Installation existante : sa table des cartes n'a pas encore la colonne (une base neuve l'a dès la migration 13).
         connection.exec_driver_sql('ALTER TABLE codex_map DROP COLUMN difficult_terrain')
+        connection.exec_driver_sql('ALTER TABLE codex_map DROP COLUMN elevation_zones')  # migration 20, plus récente
+        connection.exec_driver_sql('ALTER TABLE codex_map DROP COLUMN wall_height')
         connection.exec_driver_sql("INSERT INTO codex_universe (id, owner_sub, edition_id, name, revision, created_at, updated_at) "
                                    "VALUES ('universe/old', 'user/owner', 'dnd5e-srd-5.2.1', '{\"en\": \"Old\"}', 1, '2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_entity (id, universe_id, type, name, visibility, data, field_visibility, "
