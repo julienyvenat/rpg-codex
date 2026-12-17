@@ -573,7 +573,7 @@ function editTable(row){const node=content(row?'Table · '+title(row):'Nouvelle 
  const box=el('div');form.append(el('h3','Lignes'),box);const lines=[];const errors=el('ul');errors.setAttribute('role','alert');errors.className='warning';
  const addLine=(value={})=>{const fs=el('fieldset',undefined,'table-row');const legend=el('legend');fs.append(legend);const line={value,fs};
   const fr=input('Texte · Français',value.label?.fr,fs),en=input('Texte · English',value.label?.en,fs);
-  const link=select([['','Aucun renvoi (la ligne donne ce texte)'],...others],value.table||'',false);field('Renvoi vers une autre table',link,fs);
+  if(value.table&&!known.has(value.table)){others.push([value.table,value.table]);known.add(value.table);}const link=select([['','Aucun renvoi (la ligne donne ce texte)'],...others],value.table||'',false);field('Renvoi vers une autre table',link,fs);
   const weight=el('input');weight.type='number';weight.min='1';weight.value=value.weight??(value.range?'':1);const weightBox=el('div');field('Poids',weight,weightBox);
   const from=el('input'),to=el('input');for(const n of [from,to]){n.type='number';n.min='1';}
   const prev=lines[lines.length-1]?.get?.();from.value=value.range?.[0]??(prev?.range?prev.range[1]+1:1);to.value=value.range?.[1]??from.value;
@@ -581,7 +581,7 @@ function editTable(row){const node=content(row?'Table · '+title(row):'Nouvelle 
   if(value.ref)fs.append(el('p','Référence : '+value.ref,'muted'));
   fs.append(button('Retirer cette ligne',()=>{lines.splice(lines.indexOf(line),1);fs.remove();number();S.dirty=true;},'danger'));
   line.show=()=>{const dice=mode.value==='dice';weightBox.hidden=dice;rangeBox.hidden=!dice;};
-  line.get=()=>{const out={id:value.id||'ligne-'+(++serial)};const label={};if(fr.value.trim())label.fr=fr.value.trim();if(en.value.trim())label.en=en.value.trim();if(Object.keys(label).length)out.label=label;
+  line.get=()=>{if(!value.id){let n=0;const used=new Set(lines.map(l=>l.value.id));do{n++;}while(used.has('ligne-'+n));value.id='ligne-'+n;}const out={id:value.id};const label={};if(fr.value.trim())label.fr=fr.value.trim();if(en.value.trim())label.en=en.value.trim();if(Object.keys(label).length)out.label=label;
    if(value.ref)out.ref=value.ref;if(link.value)out.table=link.value;if(value.levels)out.levels=value.levels;
    if(mode.value==='dice')out.range=[Number(from.value),Number(to.value)];else out.weight=Number(weight.value);return out;};
   lines.push(line);box.append(fs);number();line.show();};
