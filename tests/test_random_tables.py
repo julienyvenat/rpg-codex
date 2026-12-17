@@ -7,6 +7,7 @@ from rpg_codex.domain.database import current_version, migrate
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch
 from rpg_codex.domain.repository import DomainError, Repository
 from rpg_codex.domain.schemas import UniverseCreate
+from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from tests.rules_fixture import RulesFixture
 from tests.test_access import Membership, actors, engine, setup  # noqa: F401 - fixtures partagées
 from tests.test_rest import http  # noqa: F401
@@ -160,7 +161,7 @@ def test_migration_21_adds_the_table(engine):  # noqa: F811
     from sqlalchemy import inspect
     assert migrate(engine, target_version=20) == 20
     assert "codex_random_table" not in inspect(engine).get_table_names()
-    assert migrate(engine) == 21 and current_version(engine) == 21 and migrate(engine) == 21
+    assert migrate(engine) == 22 and current_version(engine) == 22 and migrate(engine) == 22
     assert "codex_random_table" in inspect(engine).get_table_names()
 
 
@@ -212,3 +213,137 @@ def test_row_themes_reach_the_rules_engine(world):
     for themes in (["spiders"], ["gore"] * 15):
         with pytest.raises(ValueError):
             table(rows=[{"id": "a", "label": {"fr": "a"}, "themes": themes}])
+
+
+# ---------- Lot 1, partie IA (TA-2) : proposition par l'architecte de rpg-gm-agents ----------
+from rpg_codex.domain.random_tables import RandomTableProposal  # noqa: E402
+from rpg_codex.domain.schemas import EntityCreate  # noqa: E402
+from tests.test_preparation import preparer  # noqa: E402
+
+G = "universe/grim"
+
+
+def proposal(*tables):
+    return RandomTableProposal.model_validate({"tables": list(tables)})
+
+
+def lore(access, owner):
+    access.create_entity(owner, EntityCreate(id="npc/ragnhild", universe_id=G, type="npc", name={"fr": "Ragnhild"},
+                                             body={"fr": "Jarl du port, " + "très " * 400 + "fière."}))
+    access.create_entity(owner, EntityCreate(id="location/port", universe_id=G, type="location", name={"fr": "Port-Givre"},
+                                             body={"fr": "Un port nordique pris dans les glaces."}))
+
+
+def test_the_creator_asks_for_a_proposal_and_the_architect_reads_the_lore(world, actors):
+    access, _, owner = world
+    lore(access, owner)
+    access.create_random_table(owner, G, table())
+    task = access.request_random_table_proposal(owner, G)
+    assert (task["kind"], task["target_id"], task["status"], task["revision"]) == ("random_tables", G, "queued", 1)
+    assert access.request_random_table_proposal(owner, G)["revision"] == 2  # redemander : nouvelle révision
+    listed = {(item["kind"], item["target_id"]): item for item in access.universe_tasks(owner, G)["items"]}
+    assert listed[("random_tables", G)]["state"] == "queued" and listed[("random_tables", G)]["name"]["en"] == "grim"
+    assert access.universe_tasks(owner, G)["totals"]["random_tables"]["queued"] == 1
+    # Un joueur ne déclenche rien ; seul ce qui écrit dans l'univers demande une proposition.
+    player = actors("user/player", campaigns={"campaign/a": "player"})
+    fails("forbidden", access.request_random_table_proposal, player, G, campaign_ref="campaign/a")
+    agent = preparer(actors)
+    queued = access.task_queue(agent, kind="random_tables")["items"]
+    assert [(item["universe_id"], item["target_id"]) for item in queued] == [(G, G)]
+    material = access.task_material(agent, G, "random_tables", G)
+    assert material["universe"]["id"] == G and material["target"] is None
+    assert [entity["id"] for entity in material["lore"]] == ["location/port", "npc/ragnhild"]
+    assert len(material["lore"][1]["body"]["fr"]) <= 600  # extrait borné
+    (existing,) = material["random_tables"]
+    assert (existing["id"], existing["status"]) == ("random-table/port-rumors", "corrected")
+    # La tâche se relance depuis la liste une fois traitée.
+    access.report_universe_task(agent, G, "random_tables", G, TaskReport(request_revision=2, status="ready", result={"written": 1}))
+    assert access.launch_universe_tasks(owner, G, TaskLaunch(kinds=["random_tables"], redo_ready=True))["launched"] == [
+        {"kind": "random_tables", "target_id": G}]
+
+
+def test_a_new_proposal_never_overwrites_a_corrected_table(world, actors):
+    access, _, owner = world
+    agent = preparer(actors)
+    access.create_random_table(owner, G, table())  # écrite par le créateur : corrigée
+    names = {"id": "random-table/nordic-names", "name": {"fr": "Noms nordiques", "en": "Nordic names"}, "category": "name",
+             "rows": [{"id": "ragnhild", "label": {"fr": "Ragnhild"}}, {"id": "bjorn", "label": {"fr": "Björn"}}]}
+    changed = {**RUMORS, "rows": [{"id": "x", "label": {"fr": "Réécrite par l'IA"}}]}
+    stored = access.store_proposed_random_tables(agent, G, proposal(changed, SWAMP, names))
+    assert stored == {"written": ["random-table/swamp", "random-table/nordic-names"],
+                      "skipped_corrected": ["random-table/port-rumors"]}
+    assert access.get_random_table(owner, G, "random-table/port-rumors")["rows"] == table().model_dump(exclude_none=True)["rows"]
+    swamp = access.get_random_table(owner, G, "random-table/swamp")
+    assert (swamp["origin"], swamp["status"], swamp["revision"], swamp["author_sub"]) == ("ai", "proposed", 1, agent.sub)
+    # Relancer remplace une proposition non corrigée…
+    again = access.store_proposed_random_tables(agent, G, proposal({**SWAMP, "name": {"fr": "Marais gelé"}}))
+    assert again["written"] == ["random-table/swamp"]
+    assert access.get_random_table(owner, G, "random-table/swamp")["revision"] == 2
+    # … jamais une table corrigée par le créateur.
+    access.update_random_table(owner, G, "random-table/swamp", RandomTablePatch(expected_revision=2, name={"fr": "Mon marais"}))
+    assert access.store_proposed_random_tables(agent, G, proposal(SWAMP))["skipped_corrected"] == ["random-table/swamp"]
+    assert access.get_random_table(owner, G, "random-table/swamp")["name"] == {"fr": "Mon marais"}
+    # Une proposition invalide n'écrit rien ; seul l'agent (scope codex:prepare) enregistre une proposition.
+    bad = {**names, "id": "random-table/bad", "rows": [{"id": "a", "label": {"fr": "a"}, "range": [1, 2]}]}
+    fails("validation_error", access.store_proposed_random_tables, agent, G, proposal({**names, "id": "random-table/ok"}, bad))
+    fails("not_found", access.get_random_table, owner, G, "random-table/ok")
+    fails("forbidden", access.store_proposed_random_tables, owner, G, proposal(names))
+    fails("forbidden", access.store_proposed_random_tables, actors("service/gm-agents"), G, proposal(names))
+
+
+def test_migration_22_admits_the_proposal_task(engine, actors):  # noqa: F811
+    from sqlalchemy import text
+    assert migrate(engine, target_version=21) == 21
+    owner = actors()
+    access = AccessService(Repository(engine), Membership(), RulesFixture())
+    access.create_universe(owner, UniverseCreate(id=G, owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1", name={"en": "grim"}))
+    insert = text("INSERT INTO codex_universe_task (universe_id, kind, target_id, status, requested_revision, processed_revision, "
+                  "reason, requested_at, updated_at) VALUES (:u, :k, :t, 'queued', 1, 0, 'created', '2026-12-17', '2026-12-17')")
+    with engine.begin() as connection:
+        connection.execute(insert, {"u": G, "k": "npc_portrait", "t": "npc/a"})
+    fails("schema_not_initialized", access.request_random_table_proposal, owner, G)
+    assert migrate(engine) == 22 and current_version(engine) == 22  # contrainte reconstruite, tâches gardées
+    with engine.begin() as connection:
+        connection.execute(insert, {"u": G, "k": "random_tables", "t": G})
+        assert connection.execute(text("SELECT count(*) FROM codex_universe_task")).scalar() == 2
+
+
+def test_rest_and_mcp_ask_and_store_a_proposal(http):  # noqa: F811
+    from tests.test_mcp import call
+    client, token, access, membership, owner = http
+    asked = client.post("/api/v1/universes/coast/random-tables/propose")
+    assert asked.status_code == 202 and asked.json()["kind"] == "random_tables"
+    again = call(client, "request_random_table_proposal", {"universe_id": "universe/coast"})
+    assert not again.get("isError") and again["structuredContent"]["revision"] == 2
+    client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/a": "player"})
+    assert client.post("/api/v1/universes/coast/random-tables/propose", params={"campaign_ref": "campaign/a"}).status_code == 403
+    client.headers["Authorization"] = "Bearer " + token("service/gm-agents", scopes=["codex:prepare"], campaigns={})
+    stored = client.post("/api/v1/universes/coast/random-tables/proposed", json={"tables": [RUMORS]})
+    assert stored.status_code == 200 and stored.json() == {"written": ["random-table/port-rumors"], "skipped_corrected": []}
+    mcp = call(client, "store_proposed_random_tables", {"universe_id": "universe/coast", "proposal": {"tables": [SWAMP]}})
+    assert not mcp.get("isError") and mcp["structuredContent"]["written"] == ["random-table/swamp"]
+    client.headers["Authorization"] = "Bearer " + token(owner.sub)
+    view = client.get("/api/v1/universes/coast/random-tables/port-rumors").json()
+    assert (view["origin"], view["status"]) == ("ai", "proposed")
+
+
+def test_a_proposed_encounter_only_meets_creatures_of_the_universe_or_the_srd(world, actors):
+    access, _, owner = world
+    lore(access, owner)
+    agent = preparer(actors)
+    known = {**SWAMP, "id": "random-table/fjord", "rows": [
+        {"id": "jarl", "ref": "codex:npc/ragnhild", "weight": 1}, {"id": "frogs", "ref": "rules:monster/giant-frog", "weight": 2},
+        {"id": "more", "table": "rules:random_table/trinkets", "weight": 1}]}
+    known.pop("dice")
+    assert access.store_proposed_random_tables(agent, G, proposal(known))["written"] == ["random-table/fjord"]
+    assert {"check": "monster/giant-frog", "edition_id": "dnd5e-srd-5.2.1"} in access.rules.calls
+    for row in ({"id": "x", "ref": "codex:npc/nobody", "weight": 1},  # pas de fiche dans l'univers
+                {"id": "x", "ref": "codex:location/port", "weight": 1},  # une fiche, mais pas une créature
+                {"id": "x", "ref": "rules:monster/missing", "weight": 1},  # absente du SRD
+                {"id": "x", "ref": "rules:equipment/rope", "weight": 1},  # pas une créature
+                {"id": "x", "label": {"fr": "Un dragon de givre"}, "weight": 1}):  # créature inventée, sans fiche
+        fails("validation_error", access.store_proposed_random_tables, agent, G,
+              proposal({**known, "id": "random-table/other", "rows": [row]}))
+    fails("not_found", access.get_random_table, owner, G, "random-table/other")
+    # Hors rencontres, une ligne de texte libre reste permise (rumeurs, noms…).
+    assert access.store_proposed_random_tables(agent, G, proposal(RUMORS))["written"] == ["random-table/port-rumors"]

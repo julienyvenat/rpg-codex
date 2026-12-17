@@ -26,7 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
-from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, TableId
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
 from rpg_codex.domain.pending import UndoRequest
@@ -51,7 +51,7 @@ DELETE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent
 # Identifiant de la conversation de l'IA, enregistré dans la provenance des écritures (UC-9).
 ConversationId = Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$')]
 Revision = Annotated[int, Field(strict=True, ge=1)]
-TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables']
 IdentityOwner = Annotated[str, Field(pattern=r'^(npc|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)]
 # Outils d'écriture du créateur (lot 0) : leurs erreurs de validation et de conflit portent des détails exploitables par
 # une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
@@ -716,6 +716,15 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                   campaign_ref: CampaignRef | None = None) -> RandomTableResult:
         return await invoke(ctx, lambda service, who: service.update_random_table(who, universe_id, table_id, patch,
                                                                                   campaign_ref=campaign_ref))
+
+    @server.tool(description='Demander à l’IA de proposer les tables aléatoires de l’univers à partir de son lore (noms, rumeurs, rencontres…) : tâche random_tables de la liste de tâches, traitée par l’architecte de rpg-gm-agents. Les tables corrigées par le créateur ne sont jamais réécrites. Écriture codex:write.', annotations=WRITE)
+    async def request_random_table_proposal(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.request_random_table_proposal(who, universe_id,
+                                                                                            campaign_ref=campaign_ref))
+
+    @server.tool(description='Enregistrer les tables proposées par l’architecte (origine ai, statut proposed) : nouvelles, ou remplaçant une proposition. Une table corrigée par une personne n’est jamais réécrite (skipped_corrected). Architecte seulement (scope codex:prepare).', annotations=WRITE)
+    async def store_proposed_random_tables(universe_id: LocalId, proposal: RandomTableProposal, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.store_proposed_random_tables(who, universe_id, proposal))
 
     @server.tool(description='Supprimer une table aléatoire de l’univers (expected_revision obligatoire). Une table qui y renvoyait ne se tire plus tant que le renvoi n’est pas corrigé.', annotations=DELETE)
     async def delete_random_table(universe_id: LocalId, table_id: TableId, expected_revision: Revision, ctx: Context,

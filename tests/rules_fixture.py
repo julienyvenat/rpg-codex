@@ -9,11 +9,11 @@ class RulesFixture:
         self.calls = []
         self.unavailable = False
 
-    def check_ref(self, edition_id, ref):
+    def check_ref(self, edition_id, ref, *, types=("class", "species", "background")):
         self.calls.append({"check": ref, "edition_id": edition_id})
         if self.unavailable:
             raise DomainError("service_unavailable")
-        if ref.endswith("/missing") or edition_id != "dnd5e-srd-5.2.1":
+        if ref.endswith("/missing") or ref.split("/", 1)[0] not in types or edition_id != "dnd5e-srd-5.2.1":
             raise DomainError("validation_error")
         return True
 

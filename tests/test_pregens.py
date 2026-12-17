@@ -162,7 +162,8 @@ def test_http_rules_provider_check_ref():
 
     rules = RulesProvider("https://rules.example", transport=httpx.MockTransport(handler))
     assert rules.check_ref("dnd5e-srd-5.2.1", "class/fighter") is True
-    assert seen == ["/api/v1/editions/dnd5e-srd-5.2.1/entities/class/fighter"]
+    assert rules.check_ref("dnd5e-srd-5.2.1", "monster/goblin", types=("monster",)) is True  # rencontre (tables aléatoires)
+    assert seen == ["/api/v1/editions/dnd5e-srd-5.2.1/entities/class/fighter", "/api/v1/editions/dnd5e-srd-5.2.1/entities/monster/goblin"]
     for edition, ref, code in (("dnd5e-srd-5.2.1", "class/missing", "validation_error"), ("dnd5e-srd-5.2.1", "monster/goblin", "validation_error"),
                                ("../x", "class/fighter", "validation_error"), ("dnd5e-srd-5.2.1", "class/../../x", "validation_error")):
         with pytest.raises(DomainError, match=code):

@@ -239,7 +239,7 @@ def test_migration_12_puts_existing_npcs_and_locations_in_the_task_queue(engine,
     old.create_entity(owner, item('universe/old', 'npc', 'mara'))
     old.create_entity(owner, item('universe/old', 'location', 'port'))
     old.create_entity(owner, item('universe/old', 'lore', 'myth'))
-    assert migrate(engine) == 21
+    assert migrate(engine) == 22
     with Session(engine) as session:
         rows = {(row.kind, row.target_id, row.reason) for row in session.exec(select(UniverseTask))}
     assert rows == {('npc_portrait', 'npc/mara', 'migration'), ('npc_voice', 'npc/mara', 'migration'),
