@@ -38,6 +38,7 @@ MAX_ROWS = 1000
 MAX_FACES = 1000  # dé d'une table à plages, ou somme des poids (limite de rpg-rules)
 MAX_TABLES = 50  # tables envoyées à rpg-rules pour un tirage, table de départ comprise
 RULES_PREFIX = "codex:"
+MAX_NAME = 200  # par langue, comme rpg-rules
 
 
 class Dice(StrictModel):
@@ -74,12 +75,23 @@ class Row(StrictModel):
         return self
 
 
+def short_name(name):
+    if name is not None and any(len(text) > MAX_NAME for text in (name.en, name.fr) if text):
+        raise ValueError("Name too long")
+    return name
+
+
 class RandomTableCreate(StrictModel):
     id: TableId
     name: Localized
     category: Category = "other"
     dice: Dice | None = None
     rows: list[Row] = Field(default_factory=list, max_length=MAX_ROWS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        short_name(self.name)
+        return self
 
 
 class RandomTablePatch(StrictModel):
@@ -89,6 +101,11 @@ class RandomTablePatch(StrictModel):
     dice: Dice | None = None
     no_dice: bool = False  # retire le dé (passage aux poids), `dice` restant vide
     rows: list[Row] | None = Field(default=None, max_length=MAX_ROWS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        short_name(self.name)
+        return self
 
 
 def checked(table_id, dice, rows):
@@ -118,11 +135,12 @@ def view(table: RandomTable) -> dict:
 
 
 def for_rules(table: RandomTable) -> dict:
-    """Format d'une table de `action.table` / `action.tables` de rpg-rules : ids préfixés `codex:`, renvois aussi."""
+    """Format d'une table de `action.table` / `action.tables` de rpg-rules : ids préfixés `codex:`, renvois aussi ; origine et
+    statut recopiés au journal du tirage."""
     rows = [{**row, "table": RULES_PREFIX + row["table"]} if row.get("table", "").startswith("random-table/") else row
             for row in table.rows]
-    return {"id": RULES_PREFIX + table.id, "name": table.name, "category": table.category,
-            **({"dice": table.dice} if table.dice else {}), "rows": rows}
+    return {"id": RULES_PREFIX + table.id, "name": table.name, "category": table.category, "origin": table.origin,
+            "status": table.status, **({"dice": table.dice} if table.dice else {}), "rows": rows}
 
 
 def ai_actor(actor):

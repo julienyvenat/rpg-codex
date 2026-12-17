@@ -40,7 +40,8 @@ enregistrable (brouillon) : au tirage, rpg-rules prévient le MJ (`table_empty`)
 `GET /universes/{slug}/random-tables/{table}/rules-context` (MCP `get_random_table_rules_context`) renvoie la table et
 les tables de l’univers qu’elle atteint par renvoi (50 tables au plus, celle de départ comprise), au format de rpg-rules : `table` pour `action.table`,
 `tables` pour `action.tables`. Les ids et les renvois de l'univers y sont préfixés `codex:` (`codex:random-table/<slug>`) ;
-les renvois `rules:random_table/<slug>` restent tels quels, rpg-rules les tire dans ses tables de base. Un renvoi vers
+les renvois `rules:random_table/<slug>` restent tels quels, rpg-rules les tire dans ses tables de base. `origin` et `status` suivent la
+table : rpg-rules les recopie dans chaque étape du tirage, pour le journal. Un renvoi vers
 une table supprimée : `conflict`, rien n'est envoyé à tirer. Les cycles et les chaînes de plus de 5 renvois sont refusés
 par rpg-rules avant tout tirage.
 

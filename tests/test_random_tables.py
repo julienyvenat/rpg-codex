@@ -92,7 +92,7 @@ def test_rows_are_checked_like_the_rules_engine(world):
     for wrong in ({"rows": [{"id": "a"}]}, {"rows": [{"id": "a", "label": {"fr": "a"}, "weight": 1, "range": [1, 1]}]},
                   {"rows": [{"id": "a", "table": "npc/bob"}]}, {"rows": [{"id": "a", "ref": "monster/x"}]},
                   {"category": "weather"}, {"id": "house-rule/x"}, {"dice": {"count": 2, "faces": 6}},
-                  {"rows": [{"id": "a", "label": {"fr": "a"}, "levels": {"min": 5, "max": 2}}]}):
+                  {"rows": [{"id": "a", "label": {"fr": "a"}, "levels": {"min": 5, "max": 2}}]}, {"name": {"fr": "x" * 201}}):
         with pytest.raises(ValueError):
             table(**wrong)
     access.create_random_table(owner, "universe/grim", table(rows=[]))  # brouillon vide : rpg-rules préviendra le MJ au tirage
@@ -115,7 +115,7 @@ def test_rules_context_sends_the_table_and_its_linked_tables(world):
     context = access.random_table_rules_context(owner, "universe/grim", "random-table/swamp")
     assert context["edition_id"] == "dnd5e-srd-5.2.1" and context["universe_id"] == "universe/grim"
     assert context["table"] == {"id": "codex:random-table/swamp", "name": {"fr": "Marais"}, "category": "encounter",
-                                "dice": {"count": 1, "faces": 6},
+                                "origin": "gm", "status": "corrected", "dice": {"count": 1, "faces": 6},
                                 "rows": SWAMP["rows"][:2] + [{"id": "rumor", "table": "codex:random-table/port-rumors", "range": [6, 6]}]}
     [linked] = context["tables"]
     assert linked["id"] == "codex:random-table/port-rumors" and "dice" not in linked
