@@ -527,7 +527,7 @@ async function showTables(){const node=content('Tables aléatoires'),generation=
  let baseTables=null;try{baseTables=(await api(base()+'/base-random-tables'+query({lang:S.lang}))).items;}catch(_e){baseTables=null;}
  if(generation!==screen)return;S.tables=rows;S.baseTables=baseTables||[];const edit=S.context.can_edit;
  node.append(el('p','Rencontres, butin, noms, rumeurs : le tirage est fait par le moteur de règles, jamais montré aux joueurs. Une table proposée par l’IA passe à « corrigée » dès que vous l’enregistrez.','muted'));
- if(edit)node.append(button('Nouvelle table',()=>editTable(null),'primary'));
+ if(edit)node.append(button('Nouvelle table',()=>editTable(null),'primary'),button('Proposer des tables par l’IA',async()=>{await api(base()+'/random-tables/propose'+query(),{method:'POST'});status('Proposition demandée : l’IA lit le lore, les tables arriveront « proposées » (suivi dans le tableau de bord). Les tables corrigées ne sont jamais réécrites.');}));
  const trial=el('section');trial.setAttribute('aria-label','Essai de tirage');trial.append(el('h3','Tirer pour essayer'));
  const level=el('input');level.type='number';level.min='1';level.max='20';field('Niveau du groupe (facultatif ; filtre les lignes par niveau)',level,trial);
  const size=el('input');size.type='number';size.min='1';size.max='20';size.value='4';field('Taille du groupe',size,trial);

@@ -82,7 +82,8 @@ Toutes acceptent `campaign_ref` (MJ de la campagne, service autorisé).
 
 ## Proposition par l'IA (lot 1, TA-2)
 
-1. Le créateur (ou toute personne qui écrit dans l'univers) demande une proposition : `POST
+1. Le créateur (ou toute personne qui écrit dans l'univers) demande une proposition (bouton « Proposer des tables par
+   l'IA » de la vue Tables du Studio) : `POST
    /universes/{slug}/random-tables/propose` (202), MCP `request_random_table_proposal` (l'IA du chat univers peut
    l'appeler). C'est une tâche `random_tables` de la [liste de tâches](universe-chat.md), cible = l'univers ; redemander
    la remet en file (nouvelle révision). Un joueur : `forbidden`.
