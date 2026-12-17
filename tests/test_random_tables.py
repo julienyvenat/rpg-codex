@@ -198,3 +198,17 @@ def test_rest_and_mcp_agree_and_hide_tables_from_players(http):  # noqa: F811
                                                 "expected_revision": 3})
     assert gone["structuredContent"]["deleted"] == "random-table/port-rumors"
     assert client.get("/api/v1/universes/coast/random-tables/port-rumors").status_code == 404
+
+
+def test_row_themes_reach_the_rules_engine(world):
+    """Lot 4 (TA-9) : une ligne porte ses thèmes sensibles (liste de « Mes limites ») ; rpg-rules l'écarte si l'un d'eux
+    est sur la ligne d'un joueur."""
+    access, _, owner = world
+    rows = [{"id": "spiders", "label": {"fr": "Des araignées"}, "themes": ["spiders-insects"]},
+            {"id": "frogs", "label": {"fr": "Des grenouilles"}}]
+    access.create_random_table(owner, "universe/grim", table(SWAMP, dice=None, rows=rows))
+    context = access.random_table_rules_context(owner, "universe/grim", "random-table/swamp")
+    assert context["table"]["rows"] == rows
+    for themes in (["spiders"], ["gore"] * 15):
+        with pytest.raises(ValueError):
+            table(rows=[{"id": "a", "label": {"fr": "a"}, "themes": themes}])

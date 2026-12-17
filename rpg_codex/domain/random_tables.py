@@ -3,7 +3,8 @@ de rpg-rules, section « Tables aléatoires »).
 
 Une table a un nom FR/EN, une catégorie, un dé facultatif et des lignes : texte ou référence, poids ou plage du dé,
 renvoi vers une autre table de l'univers (`random-table/<slug>`) ou vers une table de base de rpg-rules
-(`rules:random_table/<slug>`), niveaux du groupe. Les tables de base (origine « règles », lecture seule) restent dans
+(`rules:random_table/<slug>`), niveaux du groupe, thèmes sensibles (jamais tirée si l'un d'eux est sur la ligne d'un
+joueur : rpg-rules l'écarte, lot 4). Les tables de base (origine « règles », lecture seule) restent dans
 rpg-rules ; le codex range les tables de l'univers :
 
 - origine `ai` (service ou passerelle Claude) au statut `proposed`, origine `gm` (le créateur, un co-créateur ou un MJ) au
@@ -26,7 +27,7 @@ from sqlmodel import select
 from .house_rules import iso
 from .models import RandomTable, utc_now
 from .repository import DomainError
-from .schemas import SLUG, Localized, StrictModel
+from .schemas import SENSITIVE_THEMES, SLUG, Localized, SensitiveThemeId, StrictModel
 
 TableId = Annotated[str, StringConstraints(pattern=rf"^random-table/{SLUG}$", max_length=150)]  # 160 dans rpg-rules, préfixe compris
 Link = Annotated[str, StringConstraints(pattern=rf"^(?:random-table/{SLUG}|rules:random_table/{SLUG})$", max_length=150)]
@@ -59,6 +60,7 @@ class Row(StrictModel):
     range: list[Annotated[int, Field(ge=1, le=MAX_FACES)]] | None = Field(default=None, min_length=2, max_length=2)
     table: Link | None = None
     levels: Levels | None = None
+    themes: list[SensitiveThemeId] | None = Field(default=None, max_length=len(SENSITIVE_THEMES))  # TA-9, lot 4
 
     @model_validator(mode="after")
     def content(self):

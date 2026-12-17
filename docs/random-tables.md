@@ -16,7 +16,7 @@ Table `codex_random_table` (schéma **v21**, migration `rpg-codex migrate`), une
 | `name` | `{fr, en}` (une langue au moins) |
 | `category` | `encounter`, `loot`, `name`, `rumor`, `event` ou `other` |
 | `dice` | `{count: 1, faces}` (2 à 1000) pour une table à plages ; absent : tirage par poids |
-| `rows` | 1000 au plus : `id`, `label {fr, en}`, `ref` (`codex:<type>/<slug>` ou `rules:<type>/<slug>`), `weight` **ou** `range [de, à]`, `table` (renvoi : `random-table/<slug>` de l'univers ou `rules:random_table/<slug>` de base), `levels {min, max}` (niveau du groupe) |
+| `rows` | 1000 au plus : `id`, `label {fr, en}`, `ref` (`codex:<type>/<slug>` ou `rules:<type>/<slug>`), `weight` **ou** `range [de, à]`, `table` (renvoi : `random-table/<slug>` de l'univers ou `rules:random_table/<slug>` de base), `levels {min, max}` (niveau du groupe), `themes` (thèmes sensibles de la ligne, liste de « Mes limites » de rpg-hub : une ligne dont un thème est sur la ligne d'un joueur n'est jamais tirée, rpg-rules l'écarte via `action.lines`) |
 | `origin` | `ai` (jeton de service ou passerelle Claude) ou `gm` (créateur, co-créateur, MJ) ; fixée à la création |
 | `status` | `proposed` (écrite par l'IA) ou `corrected` (écrite ou corrigée par une personne) |
 | `author_sub`, `updated_by`, `revision` | auteur, dernier éditeur, révision (`expected_revision` à chaque écriture) |
