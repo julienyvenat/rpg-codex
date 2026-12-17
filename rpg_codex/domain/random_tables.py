@@ -18,6 +18,7 @@ Les tables appartiennent à l'univers de base : une campagne qui joue sur sa ver
 from __future__ import annotations
 
 import re
+import secrets
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StringConstraints, model_validator
@@ -106,6 +107,18 @@ class RandomTablePatch(StrictModel):
     def bounded(self):
         short_name(self.name)
         return self
+
+
+class Party(StrictModel):
+    level: int = Field(ge=1, le=20)
+    size: int = Field(4, ge=1, le=20)
+
+
+class RandomTableTry(StrictModel):
+    """Tirage d'essai (TA-4, aperçu du Studio) : niveau du groupe et difficulté facultatifs, graine pour rejouer le tirage."""
+    party: Party | None = None
+    difficulty: Literal["low", "moderate", "high"] | None = None
+    seed: int | None = Field(default=None, ge=0, le=2**53)
 
 
 def checked(table_id, dice, rows):
@@ -244,16 +257,43 @@ class RandomTablesMixin:
         self._actor(actor, "read")
         with self.repository.transaction() as session:
             universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
-            start = self._random_table(session, universe_id, table_id)
-            linked, todo = {}, [start]
-            while todo:
-                for row in todo.pop().rows:
-                    target = row.get("table", "")
-                    if target.startswith("random-table/") and target != start.id and target not in linked:
-                        found = session.get(RandomTable, (target, universe_id))
-                        if found is None or len(linked) + 1 >= MAX_TABLES:
-                            raise DomainError("conflict")
-                        linked[target] = found
-                        todo.append(found)
-            return {"universe_id": universe_id, "edition_id": universe.edition_id, "table": for_rules(start),
-                    "tables": [for_rules(linked[key]) for key in sorted(linked)]}
+            return self._rules_context(session, universe, table_id)
+
+    def _rules_context(self, session, universe, table_id):
+        universe_id = universe.id
+        start = self._random_table(session, universe_id, table_id)
+        linked, todo = {}, [start]
+        while todo:
+            for row in todo.pop().rows:
+                target = row.get("table", "")
+                if target.startswith("random-table/") and target != start.id and target not in linked:
+                    found = session.get(RandomTable, (target, universe_id))
+                    if found is None or len(linked) + 1 >= MAX_TABLES:
+                        raise DomainError("conflict")
+                    linked[target] = found
+                    todo.append(found)
+        return {"universe_id": universe_id, "edition_id": universe.edition_id, "table": for_rules(start),
+                "tables": [for_rules(linked[key]) for key in sorted(linked)]}
+
+    def base_random_tables(self, actor, universe_id, *, campaign_ref=None, lang="en"):
+        """Tables de base du système de l'univers (lecture seule, vue MJ) : celles de rpg-rules, sans leurs lignes."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
+            edition_id = universe.edition_id
+        return self.rules.base_random_tables(edition_id, lang)
+
+    def try_random_table(self, actor, universe_id, table_id, *, campaign_ref=None, party=None, difficulty=None, seed=None,
+                         lang="en"):
+        """« Tirer pour essayer » : rpg-rules tire (action `roll_table`, d'après une graine tirée ici si le MJ n'en donne pas).
+        Rien n'est écrit ni noté au journal ; table vide ou entièrement filtrée : le renvoi au MJ de rpg-rules est rendu tel quel."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        with self.repository.transaction() as session:
+            universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
+            context = self._rules_context(session, universe, table_id)
+        seed = secrets.randbelow(2**53) if seed is None else seed
+        action = {"kind": "roll_table", "table": context["table"], "tables": context["tables"], "seed": seed,
+                  **({"party": party.model_dump()} if party else {}), **({"difficulty": difficulty} if difficulty else {})}
+        return {"seed": seed, "result": self.rules.roll_table(context["edition_id"], action, lang)}

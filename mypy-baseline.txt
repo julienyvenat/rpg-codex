@@ -168,6 +168,8 @@ rpg_codex/api/routes.py:0: error: "object" has no attribute "get_random_table"  
 rpg_codex/api/routes.py:0: error: "object" has no attribute "random_table_rules_context"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "update_random_table"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "delete_random_table"  [attr-defined]
+rpg_codex/api/routes.py:0: error: "object" has no attribute "base_random_tables"  [attr-defined]
+rpg_codex/api/routes.py:0: error: "object" has no attribute "try_random_table"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "preparation_queue"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "preparation_material"  [attr-defined]
 rpg_codex/api/routes.py:0: error: "object" has no attribute "store_prepared_elements"  [attr-defined]

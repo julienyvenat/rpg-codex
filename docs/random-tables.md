@@ -45,6 +45,28 @@ table : rpg-rules les recopie dans chaque étape du tirage, pour le journal. Un 
 une table supprimée : `conflict`, rien n'est envoyé à tirer. Les cycles et les chaînes de plus de 5 renvois sont refusés
 par rpg-rules avant tout tirage.
 
+## Studio (lot 1)
+
+La vue « Tables » du Studio (vue MJ de l'univers de base) liste les tables par catégorie avec leur origine (IA / MJ) et
+leur statut (« proposée par l'IA · à relire », « corrigée »), puis les tables de base du système en lecture seule.
+Le créateur, un co-créateur ou un MJ qui peut éditer crée, modifie et supprime ; les autres lisent. Une ligne a un texte
+FR/EN, un renvoi choisi dans une liste (tables de l'univers ou de base) et un poids ou une plage du dé. Le formulaire
+refuse avant tout envoi un poids nul, des plages avec trou ou chevauchement, un renvoi vers une table absente, avec le
+numéro de la ligne en cause.
+
+« Tirer pour essayer » passe par le codex, qui ne tire pas : il envoie la table et ses renvois à rpg-rules (action
+`roll_table`) avec une **graine** tirée côté serveur ; le dé reste celui du moteur et le même appel avec la même graine
+redonne la même ligne. Un niveau de groupe facultatif filtre les lignes. Table vide ou entièrement filtrée : le renvoi au
+MJ du moteur (`table_empty`, `table_filtered`) est rendu tel quel, rien n'est tiré. L'essai n'écrit rien et n'est pas
+noté au journal d'une partie.
+
+| REST (`/api/v1`) | Rôle |
+|---|---|
+| `GET /universes/{slug}/base-random-tables?lang=` | Tables de base de l'édition de l'univers (rpg-rules, sans leurs lignes) ; vue MJ seule |
+| `POST /universes/{slug}/random-tables/{table}/try` (`party {level, size}`, `difficulty`, `seed`, tous facultatifs) | Tirage d'essai : `{seed, result}`, `result` étant la réponse de `resolve` ; vue MJ seule |
+
+Un joueur reçoit `forbidden` sur les deux routes (TA-11). Ces routes n'ont pas d'outil MCP : le MCP tire par `get_random_table_rules_context` et `roll_table` de rpg-rules.
+
 ## REST et MCP
 
 | REST (`/api/v1`) | MCP |
