@@ -8,6 +8,7 @@ import tomllib
 import pytest
 
 from rpg_codex.demo import package
+from rpg_codex.domain.random_tables import RandomTableCreate
 from rpg_codex.domain.schemas import EntityCreate, Localized, UniverseCreate
 from tests.test_rest import http  # noqa: F401  (fixture)
 from tests.test_access import actors, engine, setup  # noqa: F401  (fixtures de http)
@@ -35,6 +36,19 @@ def test_every_entity_is_accepted_by_the_codex():
     assert len(ENTITIES) == len(DEMO['entities'])
     for entity in DEMO['entities']:
         EntityCreate.model_validate({'universe_id': DEMO['universe']['id'], **entity})
+
+
+def test_random_tables_are_accepted_by_the_codex():
+    """Tables aléatoires, lot 5 : la table de rumeurs du passage `tables-aleatoires`, au format de `POST
+    /universes/{slug}/random-tables` ; une ligne porte un thème sensible, pour montrer qu'une ligne refusée n'est jamais
+    tirée (TA-9)."""
+    tables = DEMO['random_tables']
+    assert [t['id'] for t in tables] == ['random-table/rumeurs-du-noroit']
+    for table in tables:
+        RandomTableCreate.model_validate(table)
+        assert table['category'] == 'rumor' and len(table['rows']) >= 3
+    themed = [row for table in tables for row in table['rows'] if row.get('themes')]
+    assert [row['themes'] for row in themed] == [['spiders-insects']]
 
 
 def test_references_point_to_earlier_entities_of_the_package():

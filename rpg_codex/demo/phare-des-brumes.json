@@ -133,12 +133,23 @@
               "context": {"fr": "Combat court pour quatre personnages de niveau 1 ; les naufrageurs fuient quand Gwen tombe. Butin sur Gwen : potion de soins et bourse de 15 po.",
                           "en": "Short fight for four level 1 characters; the wreckers flee when Gwen falls. Loot on Gwen: potion of healing and a 15 gp purse."}}}
   ],
+  "random_tables": [
+    {"id": "random-table/rumeurs-du-noroit", "category": "rumor",
+     "name": {"fr": "Rumeurs du Noroît", "en": "Northwester rumours"},
+     "rows": [
+       {"id": "phare-eteint", "label": {"fr": "On dit que le phare s'est éteint la nuit même où la Morgane devait rentrer.", "en": "They say the lighthouse went dark the very night the Morgane was due home."}},
+       {"id": "lumieres-recifs", "label": {"fr": "Des lanternes dansent sur les récifs les nuits sans lune.", "en": "Lanterns dance on the reefs on moonless nights."}},
+       {"id": "cloche-greve", "label": {"fr": "On a retrouvé la cloche de la Morgane sur la grève, sans une égratignure.", "en": "The Morgane's bell washed up on the shore without a scratch."}},
+       {"id": "araignees-cave", "label": {"fr": "Des araignées grosses comme des chats tissent leurs toiles dans la cave du phare.", "en": "Spiders as big as cats spin their webs in the lighthouse cellar."},
+        "themes": ["spiders-insects"]}
+     ]}
+  ],
   "passages": [
     {"id": "arrivee", "scene_id": "scene/le-quai", "enabled": true, "minutes": 4,
      "title": {"fr": "Arrivée au quai", "en": "Arrival at the quay"},
      "feature": {"fr": "Narration du MJ IA, scène préparée et ambiance sonore", "en": "AI GM narration, prepared scene and sound ambiance"},
      "cdc": ["JDR 4.0 - CDC Claude comme MJ IA", "JDR 4.0 - CDC Préparation du scénario en amont"]},
-    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 5,
+    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 4,
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
@@ -185,7 +196,11 @@
     {"id": "xp", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Expérience de fin de séance", "en": "End-of-session experience"},
      "feature": {"fr": "XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant", "en": "End-of-session XP shared by the party, level 2 reached step by step with the assistant"},
-     "cdc": ["JDR 4.0 - CDC XP et montée de niveau"]}
+     "cdc": ["JDR 4.0 - CDC XP et montée de niveau"]},
+    {"id": "tables-aleatoires", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
+     "title": {"fr": "Une rumeur au hasard", "en": "A rumour at random"},
+     "feature": {"fr": "Le MJ tire une table d'un clic, en privé, et la relance ; il montre une rumeur sur la télé ; un thème refusé par un joueur n'est jamais tiré", "en": "The GM rolls a table in one click, privately, and rolls again; they show a rumour on the TV; a theme a player refused is never drawn"},
+     "cdc": ["JDR 4.0 - CDC Tables aléatoires"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",

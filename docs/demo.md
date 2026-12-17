@@ -18,6 +18,7 @@ utilisateur connecté : c'est assumé pour une démo fictive, les écrans de jeu
 | `universe` | `id` (`universe/cote-des-brumes`), `edition_id`, `name`, `description`, de quoi faire un `POST /universes`. |
 | `scenario` | Identifiant du scénario (`scenario/phare-des-brumes`). |
 | `entities` | Fiches au format de `POST /universes/{slug}/entities` (sans `universe_id`) : lieux, PNJ, objets, scénario, deux actes, six scènes, indices et rencontre. |
+| `random_tables` | Tables aléatoires de l'univers au format de `POST /universes/{slug}/random-tables` : « Rumeurs du Noroît », dont une ligne porte le thème `spiders-insects` (passage `tables-aleatoires`). |
 | `passages` | Un passage par fonctionnalité : `id`, `scene_id`, `title`, `feature`, `cdc` (CDC d'origine), `enabled`, `minutes`. |
 | `characters` | Quatre personnages prêts : `id`, `name`, `label`, `pitch`, `build` (`class_ref`, `species_ref`, `background_ref`), créés par rpg-characters (`POST /api/v1/characters/pregen`). |
 
@@ -30,7 +31,8 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 |---|---|---|---|
 | `arrivee` | Le quai | Narration du MJ IA, scène préparée, ambiance sonore | 4 |
 | `garde-fous` | Le quai | Limites privées, avertissement anonyme, « Corriger » et « Annuler le dernier tour » | 1 |
-| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 5 |
+| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 4 |
+| `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 4 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 7 |
@@ -48,7 +50,7 @@ Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 Une tâche n'est terminée que lorsque la démo est à jour. Quand un CDC livre une fonctionnalité qui se voit en partie :
 
 1. Ajouter son passage dans `passages` (ou passer `enabled` à `true` s'il existe déjà), sur une scène existante ; ajouter
-   les fiches nécessaires dans `entities`, en français et en anglais.
+   les fiches nécessaires dans `entities` (et ses tables aléatoires dans `random_tables`), en français et en anglais.
 2. Ajouter ses étapes dans la liste de contrôle de rpg-platform (`recette/demo/liste-de-controle.json`).
 3. Garder la durée des passages activés entre 25 et 35 minutes. Si la démo complète dépasse 45 minutes, la découper en
    chapitres (risque noté par le CDC).
