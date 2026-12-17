@@ -24,6 +24,12 @@ class UnavailableRules:
     def options(self, edition_id, type, *, q='', lang='en'):
         raise DomainError('service_unavailable')
 
+    def base_random_tables(self, edition_id, lang='en'):
+        raise DomainError('service_unavailable')
+
+    def roll_table(self, edition_id, action, lang='en'):
+        raise DomainError('service_unavailable')
+
     def load(self, reference):
         raise DomainError("service_unavailable")
 
@@ -108,6 +114,39 @@ class RulesProvider:
                 raise DomainError('service_unavailable')
             result.append({'ref': 'rules:' + row['id'], 'edition_id': edition_id, 'name': row['name']})
         return {'items': result, 'lang': lang, 'license': bundle['license'], 'attribution': bundle['attribution']}
+
+    def base_random_tables(self, edition_id, lang='en'):
+        """Tables aléatoires de base du système (TA-1), sans leurs lignes : lecture seule dans le Studio."""
+        if not isinstance(edition_id, str) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition_id) or len(edition_id) > 100 \
+                or lang not in ('en', 'fr'):
+            raise DomainError('validation_error')
+        rows = self._get('/api/v1/editions/' + edition_id + '/resolution/random-tables', lang, attribution_required=False).get('data', {}).get('tables')
+        if not isinstance(rows, list) or len(rows) > 200 or any(not isinstance(row, dict) or not isinstance(row.get('id'), str) for row in rows):
+            raise DomainError('service_unavailable')
+        return {'items': rows, 'lang': lang}
+
+    def roll_table(self, edition_id, action, lang='en'):
+        """Tirage d'essai : l'action `roll_table` résolue par rpg-rules (le hasard reste le sien, d'après la graine). Renvoie
+        la réponse du moteur (`outcome` `effects` ou `gm_referral`) ; un refus du moteur (422) devient `validation_error`."""
+        if not isinstance(edition_id, str) or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition_id) or len(edition_id) > 100 \
+                or lang not in ('en', 'fr'):
+            raise DomainError('validation_error')
+        body = {'context': {'phase': 'out_of_combat', 'creatures': [{'id': 'table-trial'}]}, 'action': action}
+        try:
+            with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                response = client.post(self.origin + '/api/v1/editions/' + edition_id + '/resolve', json=body, params={'lang': lang},
+                                       headers={'X-Request-ID': str(UUID(current_request_id())) if current_request_id() else str(uuid4())})
+            if response.status_code == 422:
+                raise DomainError('validation_error')
+            response.raise_for_status()
+            result = response.json().get('data')
+            if not isinstance(result, dict) or len(response.content) > self.max_bytes:
+                raise ValueError()
+            return result
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError('service_unavailable') from None
 
     @staticmethod
     def _schema(schema):

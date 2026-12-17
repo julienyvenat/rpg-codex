@@ -129,6 +129,7 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `PUT /universes/{slug}/maps/{map_slug}/places` | `{expected_revision, places, remove}` : place, déplace ou retire des lieux. |
 | `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
 | `GET`, `POST /universes/{slug}/random-tables`, `GET`, `PATCH`, `DELETE …/random-tables/{table}`, `GET …/{table}/rules-context` | Tables aléatoires de l'univers, vue MJ seule (un joueur : 403) ; voir [tables aléatoires](random-tables.md). |
+| `GET /universes/{slug}/base-random-tables`, `POST …/random-tables/{table}/try` | Tables de base du système (lecture seule) et tirage d'essai du Studio via rpg-rules, vue MJ seule ; voir [tables aléatoires](random-tables.md). |
 | `POST /universes/{slug}/maps/uvtt` | Fichier Universal VTT (`uvtt`, image incluse ou `image_base64`) avec murs, portes et lumières. 201. |
 | `PUT /universes/{slug}/maps/{map_slug}/walls` | `{expected_revision, walls?, lights?, difficult_terrain?, elevation_zones?, wall_height?}` : remplace les murs, les lumières, le terrain difficile, les zones d'altitude et/ou la hauteur par défaut des murs (outil de dessin du Studio). |
 | `POST /universes/{slug}/maps/{map_slug}/walls/detect` | Murs et portes proposés par l'IA (lot 2) ; rien n'est enregistré. 503 `wall_detection_unavailable` / `wall_detection_busy` sans le PC de calcul. |

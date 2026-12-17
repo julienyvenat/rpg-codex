@@ -85,7 +85,7 @@ async function reloadData(){S.entities=await all(base()+'/entities');S.relations
 // PS-13 : marques « improvisé en partie » (vue MJ complète seulement), pour le badge et le filtre des listes.
 async function loadImprovised(){const marks=new Map();if(S.context.full_view){try{for(let offset=0;;offset+=50){const page=await api(base()+'/improvisations'+query({limit:50,offset}));page.items.forEach(mark=>marks.set(mark.resource_id,mark));if(offset+page.items.length>=page.total||!page.items.length)break;}}catch(error){marks.clear();}}S.improvised=marks;if(!marks.size)S.improvisedOnly=false;}
 function improvisedLabel(id){const mark=S.improvised.get(id);return 'Improvisé en partie · '+(mark.author_kind==='ai_gm'?'MJ IA':'MJ humain')+' · '+mark.session_ref;}
-function drawNav(){const nav=$('nav');nav.hidden=false;nav.replaceChildren();for(const [view,label]of Object.entries({universe:'Univers',dashboard:'Tableau de bord',assistant:'Assistant IA',pending:'À confirmer',review:'Vérification',ready:'Prêt à jouer',preparation:'Préparation',identities:'Identités',effects:'Effets visuels',location:'Lieux',maps:'Cartes',npc:'PNJ',faction:'Factions',item:'Objets',ability:'Capacités',lore:'Lore',scenario:'Scénarios',act:'Actes',scene:'Scènes',encounter:'Rencontres',clue:'Indices',relations:'Relations',search:'Recherche',revelations:'Révélations',versions:'Versions',archives:'Archives'})){const b=button(label,async()=>{if(discard())await navigate(view);});if(view===S.view)b.setAttribute('aria-current','page');nav.append(b);}}
+function drawNav(){const nav=$('nav');nav.hidden=false;nav.replaceChildren();for(const [view,label]of Object.entries({universe:'Univers',dashboard:'Tableau de bord',assistant:'Assistant IA',pending:'À confirmer',review:'Vérification',ready:'Prêt à jouer',preparation:'Préparation',identities:'Identités',effects:'Effets visuels',tables:'Tables',location:'Lieux',maps:'Cartes',npc:'PNJ',faction:'Factions',item:'Objets',ability:'Capacités',lore:'Lore',scenario:'Scénarios',act:'Actes',scene:'Scènes',encounter:'Rencontres',clue:'Indices',relations:'Relations',search:'Recherche',revelations:'Révélations',versions:'Versions',archives:'Archives'})){const b=button(label,async()=>{if(discard())await navigate(view);});if(view===S.view)b.setAttribute('aria-current','page');nav.append(b);}}
 function drawOutline(){const root=$('outline');root.replaceChildren();if(!S.slug)return;root.append(el('h3','Lieux & scénarios'));const list=el('ul',undefined,'tree');root.append(list);
  const append=(row,parent,seen=new Set())=>{if(seen.has(row.id))return;const next=new Set([...seen,row.id]);const li=el('li');li.append(button(title(row),async()=>{if(discard())await showEntity(row.id);}));parent.append(li);const children=S.entities.filter(x=>x.type==='location'?S.relations.some(r=>r.kind==='contains'&&r.source_id===row.id&&r.target_id===x.id):x.type==='act'?x.data?.scenario_id===row.id:x.type==='scene'?x.data?.act_id===row.id:['encounter','clue'].includes(x.type)&&x.data?.scene_id===row.id);if(children.length){const sub=el('ul');li.append(sub);children.sort((a,b)=>(a.data?.position??0)-(b.data?.position??0)||a.id.localeCompare(b.id)).forEach(child=>append(child,sub,next));}};
  S.entities.filter(r=>r.type==='location'&&!S.relations.some(link=>link.kind==='contains'&&link.target_id===r.id)||r.type==='scenario').forEach(row=>append(row,list));
@@ -94,7 +94,7 @@ function drawOutline(){const root=$('outline');root.replaceChildren();if(!S.slug
 async function chooseUniverse(){if(!S.slug){S.context={};S.entities=[];S.relations=[];$('outline').replaceChildren();content('Choisissez un univers');return;}
  S.context=await api(base()+'/studio-context'+query());S.universe=await api(base()+query({lang:S.lang,view:S.context.full_view?'bilingual':'localized'}));await reloadData();await navigate(S.view);}
 async function loadUniverses(prefer=S.slug){const controls=[$('campaign'),$('lang'),$('universe'),$('new-universe'),$('import-universe')];controls.forEach(node=>node.disabled=true);$('nav').hidden=true;$('outline').replaceChildren();content('Chargement de l’univers…');try{const rows=await all('/api/v1/universes');const selectNode=$('universe');selectNode.replaceChildren();const empty=el('option','Choisir un univers');empty.value='';selectNode.append(empty);rows.forEach(row=>{const o=el('option',title(row));o.value=row.id.split('/')[1];selectNode.append(o);});S.slug=rows.some(row=>row.id==='universe/'+prefer)?prefer:(rows[0]?.id.split('/')[1]||'');selectNode.value=S.slug;await chooseUniverse();}finally{controls.forEach(node=>node.disabled=false);}}
-async function navigate(view){S.view=view;S.returnTo=null;drawNav();if(!S.slug){content('Choisissez un univers');return;}if(view==='universe')await showUniverse();else if(view==='review')showReview();else if(view==='ready')await showReady();else if(view==='preparation')await showPreparation();else if(view==='identities')await showIdentities();else if(view==='effects')await showEffects();else if(view==='dashboard')await showDashboard();else if(view==='pending')await showPending();else if(view==='assistant')showAssistant();else if(view==='ai')showAiGuide();else if(view==='maps')await showMaps();else if(types[view])showList(view);else if(view==='relations')showRelations();else if(view==='search')showSearch();else if(view==='revelations')await showRevelations();else if(view==='versions')await showVersions();else if(view==='archives')showArchives();}
+async function navigate(view){S.view=view;S.returnTo=null;drawNav();if(!S.slug){content('Choisissez un univers');return;}if(view==='universe')await showUniverse();else if(view==='review')showReview();else if(view==='ready')await showReady();else if(view==='preparation')await showPreparation();else if(view==='identities')await showIdentities();else if(view==='effects')await showEffects();else if(view==='tables')await showTables();else if(view==='dashboard')await showDashboard();else if(view==='pending')await showPending();else if(view==='assistant')showAssistant();else if(view==='ai')showAiGuide();else if(view==='maps')await showMaps();else if(types[view])showList(view);else if(view==='relations')showRelations();else if(view==='search')showSearch();else if(view==='revelations')await showRevelations();else if(view==='versions')await showVersions();else if(view==='archives')showArchives();}
 function showValue(value,parent,key=''){
  if(value===null||value===undefined)return;
  if(typeof value==='object'&&Object.keys(value).every(k=>['text','content_lang','en','fr'].includes(k))&&('text'in value?(value.text===null||typeof value.text==='string'):('en'in value||'fr'in value)&&Object.values(value).every(v=>v===null||typeof v==='string'))){parent.append(el('div',textOf(value),'prose'));if(value.content_lang&&value.content_lang!==S.lang)parent.append(el('small','Contenu disponible en '+value.content_lang));return;}
@@ -516,3 +516,92 @@ function wallEditor(card,stage,image,node,editable){
     if(mode==='draw')E.selected=item;if(moved||mode==='draw')changed();else{draw();panel();}};
    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);});}
  draw();panel();new ResizeObserver(()=>draw()).observe(stage);}
+
+// ---------- Tables aléatoires (CDC Tables aléatoires, lot 1, TA-2 à TA-4) : vue MJ seule ----------
+const tableCategories = {encounter:'Rencontres',loot:'Butin',name:'Noms',rumor:'Rumeurs',event:'Événements',other:'Autres'};
+const tableStatuses = {proposed:'Proposée par l’IA · à relire',corrected:'Corrigée'};
+const tableSlug = id => String(id).split('/').pop();
+async function showTables(){const node=content('Tables aléatoires'),generation=screen;
+ if(S.context.campaign_version||!S.context.full_view){node.append(el('p','Les tables aléatoires appartiennent à l’univers de base et se lisent en vue MJ.'));return;}
+ const rows=await all(base()+'/random-tables');
+ let baseTables=null;try{baseTables=(await api(base()+'/base-random-tables'+query({lang:S.lang}))).items;}catch(_e){baseTables=null;}
+ if(generation!==screen)return;S.tables=rows;S.baseTables=baseTables||[];const edit=S.context.can_edit;
+ node.append(el('p','Rencontres, butin, noms, rumeurs : le tirage est fait par le moteur de règles, jamais montré aux joueurs. Une table proposée par l’IA passe à « corrigée » dès que vous l’enregistrez.','muted'));
+ if(edit)node.append(button('Nouvelle table',()=>editTable(null),'primary'));
+ const trial=el('section');trial.setAttribute('aria-label','Essai de tirage');trial.append(el('h3','Tirer pour essayer'));
+ const level=el('input');level.type='number';level.min='1';level.max='20';field('Niveau du groupe (facultatif ; filtre les lignes par niveau)',level,trial);
+ const size=el('input');size.type='number';size.min='1';size.max='20';size.value='4';field('Taille du groupe',size,trial);
+ const difficulty=select([['low','Faible'],['moderate','Modérée'],['high','Élevée']],'moderate',false);field('Difficulté',difficulty,trial);
+ const result=el('div');result.setAttribute('role','status');result.setAttribute('aria-live','polite');trial.append(result);
+ const tryTable=async row=>{const body={};if(level.value)body.party={level:Number(level.value),size:Number(size.value)||4};if(level.value)body.difficulty=difficulty.value;
+  const out=await api(base()+'/random-tables/'+tableSlug(row.id)+'/try'+query({lang:S.lang}),{method:'POST',json:body});drawTrial(result,row,out);};
+ node.append(trial);
+ const list=el('div');node.append(list);
+ for(const [category,label]of Object.entries(tableCategories)){const items=rows.filter(row=>row.category===category);if(!items.length)continue;
+  const group=el('section',undefined,'review-group');group.append(el('h3',label));const ul=el('ul',undefined,'list');
+  for(const row of items){const li=el('li');const name=title(row);li.append(el('strong',name));
+   li.append(el('span',row.origin==='ai'?'IA':'MJ','badge'+(row.origin==='ai'?' gm':'')),el('span',tableStatuses[row.status],'badge'+(row.status==='corrected'?' kept':'')),
+    el('span',row.rows.length+' ligne(s)'+(row.dice?' · d'+row.dice.faces:' · poids'),'muted'));
+   const actions=el('div',undefined,'actions');actions.append(named(button('Essayer',()=>tryTable(row)),'Essayer · '+name));
+   if(edit){actions.append(named(button('Modifier',()=>editTable(row)),'Modifier · '+name),
+    named(button('Supprimer',async()=>{if(!window.confirm('Supprimer la table « '+name+' » ?'))return;await api(base()+'/random-tables/'+tableSlug(row.id)+query({expected_revision:row.revision}),{method:'DELETE'});status('Table supprimée.');await navigate('tables');},'danger'),'Supprimer · '+name));}
+   li.append(actions);ul.append(li);}
+  group.append(ul);list.append(group);}
+ if(!rows.length)list.append(el('p','Aucune table dans cet univers pour l’instant.','empty'));
+ const system=el('section');system.append(el('h3','Tables de base du système (lecture seule)'));
+ if(baseTables===null)system.append(el('p','Les tables de base sont indisponibles pour le moment (moteur de règles injoignable).','warning'));
+ else if(!baseTables.length)system.append(el('p','Ce système ne fournit aucune table de base.','muted'));
+ else{const ul=el('ul',undefined,'list');for(const row of baseTables){const li=el('li');li.append(el('strong',row.name||row.id),el('span','Règles','badge'),
+   el('span',row.status==='proposed'?'Proposée par le moteur (hors SRD)':'Validée','badge'+(row.status==='proposed'?'':' kept')),el('span',tableCategories[row.category]+' · '+row.rows+' ligne(s)','muted'));ul.append(li);}system.append(ul);}
+ node.append(system);}
+function drawTrial(box,row,out){box.replaceChildren();const data=out.result||{};
+ if(data.outcome==='gm_referral'){const reason=data.referral?.reason;box.append(el('p',{table_empty:'Cette table est vide : rien n’est tiré. Ajoutez des lignes.',table_filtered:'Toutes les lignes sont écartées par le niveau du groupe : rien n’est tiré.',insufficient_context:'Cette table filtre par niveau : indiquez le niveau du groupe.'}[reason]||'Le moteur renvoie la décision au MJ ('+reason+') : rien n’est tiré.','warning'));return;}
+ const roll=(data.effects||[]).find(effect=>effect.brick==='outcome.table_roll');if(!roll){box.append(el('p','Le moteur n’a rien tiré.','warning'));return;}
+ const heading=el('p',undefined,'success');heading.append(el('strong','Tirage de « '+title(row)+' » · graine '+out.seed));box.append(heading);
+ const ul=el('ul');for(const step of roll.steps){ul.append(el('li',step.name+' : '+(step.die?'d'+step.die.faces+' → '+step.die.value:'ligne choisie')+' → '+(step.row.label||step.row.ref||step.row.row)));}box.append(ul);
+ const final=roll.result;box.append(el('p','Résultat : '+(final.label||final.ref||final.row)+(final.count?' (×'+final.count+(final.xp?', '+final.xp+' PX':'')+')':'')));
+ if(data.notes?.some(note=>note.code==='rule_not_validated'))box.append(el('p','Une table du moteur utilisée ici est une proposition, non validée par le SRD.','muted'));}
+function editTable(row){const node=content(row?'Table · '+title(row):'Nouvelle table');const form=el('form');form.noValidate=true;node.append(form);
+ if(row?.origin==='ai'&&row.status==='proposed')node.append(el('p','Proposée par l’IA : enregistrer vos corrections la passe à « corrigée ».','muted'));
+ const name=localized('Nom',row?.name,form,true);let slug=null;
+ if(!row){slug=input('Identifiant','',form);advancedId(slug,form);}
+ const category=select(Object.entries(tableCategories),row?.category||'other',false);field('Catégorie',category,form);
+ const mode=select([['weight','Poids de chaque ligne'],['dice','Plages d’un dé']],row?.dice?'dice':'weight',false);field('Tirage',mode,form);
+ const faces=el('input');faces.type='number';faces.min='2';faces.max='1000';faces.value=row?.dice?.faces??6;field('Faces du dé',faces,form);
+ const others=[...(S.tables||[]).filter(t=>t.id!==row?.id).map(t=>[t.id,title(t)]),...(S.baseTables||[]).map(t=>['rules:'+t.id,'Base · '+(t.name||t.id)])];
+ const known=new Set(others.map(([id])=>id));
+ const box=el('div');form.append(el('h3','Lignes'),box);const lines=[];const errors=el('ul');errors.setAttribute('role','alert');errors.className='warning';
+ const addLine=(value={})=>{const fs=el('fieldset',undefined,'table-row');const legend=el('legend');fs.append(legend);const line={value,fs};
+  const fr=input('Texte · Français',value.label?.fr,fs),en=input('Texte · English',value.label?.en,fs);
+  if(value.table&&!known.has(value.table)){others.push([value.table,value.table]);known.add(value.table);}const link=select([['','Aucun renvoi (la ligne donne ce texte)'],...others],value.table||'',false);field('Renvoi vers une autre table',link,fs);
+  const weight=el('input');weight.type='number';weight.min='1';weight.value=value.weight??(value.range?'':1);const weightBox=el('div');field('Poids',weight,weightBox);
+  const from=el('input'),to=el('input');for(const n of [from,to]){n.type='number';n.min='1';}
+  const prev=lines[lines.length-1]?.get?.();from.value=value.range?.[0]??(prev?.range?prev.range[1]+1:1);to.value=value.range?.[1]??from.value;
+  const rangeBox=el('div',undefined,'bilingual');field('De',from,rangeBox);field('À',to,rangeBox);fs.append(weightBox,rangeBox);
+  if(value.ref)fs.append(el('p','Référence : '+value.ref,'muted'));
+  fs.append(button('Retirer cette ligne',()=>{lines.splice(lines.indexOf(line),1);fs.remove();number();S.dirty=true;},'danger'));
+  line.show=()=>{const dice=mode.value==='dice';weightBox.hidden=dice;rangeBox.hidden=!dice;};
+  line.get=()=>{if(!value.id){let n=0;const used=new Set(lines.map(l=>l.value.id));do{n++;}while(used.has('ligne-'+n));value.id='ligne-'+n;}const out={id:value.id};const label={};if(fr.value.trim())label.fr=fr.value.trim();if(en.value.trim())label.en=en.value.trim();if(Object.keys(label).length)out.label=label;
+   if(value.ref)out.ref=value.ref;if(link.value)out.table=link.value;if(value.levels)out.levels=value.levels;
+   if(mode.value==='dice')out.range=[Number(from.value),Number(to.value)];else out.weight=Number(weight.value);return out;};
+  lines.push(line);box.append(fs);number();line.show();};
+ const number=()=>lines.forEach((line,i)=>{line.fs.firstChild.textContent='Ligne '+(i+1);});
+ const refresh=()=>{faces.hidden=faces.previousSibling.hidden=mode.value!=='dice';lines.forEach(line=>line.show());};mode.addEventListener('change',refresh);
+ (row?.rows||[]).forEach(addLine);if(!row)addLine();
+ form.append(button('Ajouter une ligne',()=>{addLine();S.dirty=true;}));form.append(errors);refresh();
+ formEnd(form,async()=>{const names=name();const problems=[];if(!names)problems.push('Donnez un nom à la table, en français ou en anglais.');
+  const built=lines.map(line=>line.get());const dice=mode.value==='dice'?{count:1,faces:Number(faces.value)}:null;
+  if(dice&&(!Number.isInteger(dice.faces)||dice.faces<2||dice.faces>1000))problems.push('Le dé doit avoir entre 2 et 1000 faces.');
+  built.forEach((line,i)=>{const at='Ligne '+(i+1)+' : ';if(!line.label&&!line.ref&&!line.table)problems.push(at+'écrivez un texte ou choisissez un renvoi.');
+   if(line.table&&!known.has(line.table))problems.push(at+'la table renvoyée « '+line.table+' » n’existe pas.');
+   if(!dice&&(!Number.isInteger(line.weight)||line.weight<1))problems.push(at+'le poids doit être un entier supérieur à 0.');
+   if(dice&&(!Number.isInteger(line.range[0])||!Number.isInteger(line.range[1])||line.range[0]<1||line.range[1]<line.range[0]||line.range[1]>dice.faces))problems.push(at+'la plage doit aller d’une face à une face supérieure ou égale, dans les '+dice.faces+' faces du dé.');});
+  if(!dice&&built.reduce((sum,line)=>sum+(line.weight||0),0)>1000)problems.push('La somme des poids ne peut pas dépasser 1000.');
+  if(dice&&!problems.length&&built.length){const spans=built.map((line,i)=>({at:i+1,range:line.range})).sort((a,b)=>a.range[0]-b.range[0]);let next=1;
+   for(const span of spans){if(span.range[0]>next)problems.push('Les plages laissent un trou : '+(next===span.range[0]-1?'la face '+next:'les faces '+next+' à '+(span.range[0]-1))+' ne sont couvertes par aucune ligne.');
+    else if(span.range[0]<next)problems.push('Ligne '+span.at+' : la plage chevauche la ligne précédente (face '+span.range[0]+').');next=Math.max(next,span.range[1]+1);}
+   if(next<=dice.faces)problems.push('Les plages s’arrêtent à '+(next-1)+' : les faces '+next+' à '+dice.faces+' ne sont couvertes par aucune ligne.');}
+  errors.replaceChildren(...problems.map(text=>el('li',text)));if(problems.length){status('Corrigez les points signalés sous les lignes.',true);return;}
+  if(row)await api(base()+'/random-tables/'+tableSlug(row.id)+query(),{method:'PATCH',json:{expected_revision:row.revision,name:names,category:category.value,...(dice?{dice}:{no_dice:true}),rows:built}});
+  else{assignId(slug,names.fr||names.en);await api(base()+'/random-tables'+query(),{method:'POST',json:{id:'random-table/'+slug.value,name:names,category:category.value,...(dice?{dice}:{}),rows:built}});}
+  clean();status('Table enregistrée.');await navigate('tables');},'Enregistrer la table');}

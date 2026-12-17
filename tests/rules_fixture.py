@@ -23,6 +23,32 @@ class RulesFixture:
         return {"items": [{"id": "dnd5e-srd-5.2.1", "name": "SRD 5.2.1", "text_only": False},
                           {"id": "text-only", "name": "Texte seul", "text_only": True}]}
 
+    BASE_TABLES = [{"id": "random_table/trinkets", "name": "Trinkets", "category": "other", "origin": "rules", "status": "validated",
+                    "dice": {"count": 1, "faces": 100}, "rows": 100},
+                   {"id": "random_table/treasure", "name": "Treasure", "category": "loot", "origin": "rules", "status": "proposed",
+                    "rows": 6}]
+
+    def base_random_tables(self, edition_id, lang="en"):
+        self.calls.append({"base_tables": edition_id, "lang": lang})
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        return {"items": deepcopy(self.BASE_TABLES), "lang": lang}
+
+    def roll_table(self, edition_id, action, lang="en"):
+        """Tirage factice : la première ligne, ou `table_empty` pour une table sans ligne ; garde l'action reçue."""
+        self.calls.append({"roll_table": edition_id, "action": deepcopy(action), "lang": lang})
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        table = action["table"]
+        if not table["rows"]:
+            return {"outcome": "gm_referral", "referral": {"reason": "table_empty", "table": table["id"], "rules": []}}
+        row = table["rows"][0]
+        step = {"table": table["id"], "name": table["name"].get(lang) or next(iter(table["name"].values())), "category": table["category"],
+                "origin": table["origin"], "status": table["status"], "die": {"faces": 6, "value": 1}, "chosen": False,
+                "eligible": len(table["rows"]), "filtered": [], "row": {"table": table["id"], "row": row["id"], "label": (row.get("label") or {}).get(lang)}}
+        return {"outcome": "effects", "effects": [{"brick": "outcome.table_roll", "table": table["id"], "steps": [step],
+                                                   "result": step["row"], "context": {"party": action.get("party"), "seed": action.get("seed")}}]}
+
     def load(self, reference):
         self.calls.append(deepcopy(reference))
         if self.unavailable:

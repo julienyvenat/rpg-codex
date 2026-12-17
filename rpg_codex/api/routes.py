@@ -11,7 +11,7 @@ from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
-from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
@@ -323,6 +323,19 @@ def random_tables(slug: Slug, who: Actor, service: Access, campaign_ref: Campaig
 @router.post('/universes/{slug}/random-tables', status_code=201)
 def create_random_table(slug: Slug, value: RandomTableCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     return service.create_random_table(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/base-random-tables')
+def base_random_tables(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    return service.base_random_tables(who, uid(slug), campaign_ref=campaign_ref, lang=lang)
+
+
+@router.post('/universes/{slug}/random-tables/{table_slug}/try')
+def try_random_table(slug: Slug, table_slug: Slug, who: Actor, service: Access, value: RandomTableTry | None = None,
+                     campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    value = value or RandomTableTry()
+    return service.try_random_table(who, uid(slug), 'random-table/' + table_slug, campaign_ref=campaign_ref, party=value.party,
+                                    difficulty=value.difficulty, seed=value.seed, lang=lang)
 
 
 @router.get('/universes/{slug}/random-tables/{table_slug}')
