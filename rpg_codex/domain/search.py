@@ -66,7 +66,7 @@ def external_allowed(session, universe_id):
 class IndexWorker:
     """Trusted operator API; never register these raw operations as HTTP/MCP tools."""
     def __init__(self, repository: Repository, provider=None):
-        if current_version(repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20):
+        if current_version(repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21):
             raise DomainError("schema_not_initialized")
         self.repository, self.provider = repository, provider or DisabledEmbeddings()
 
@@ -150,7 +150,7 @@ class IndexWorker:
 
 class SearchService:
     def __init__(self, access, provider=None):
-        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20):
+        if current_version(access.repository.engine) not in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21):
             raise DomainError("schema_not_initialized")
         self.access, self.provider = access, provider or DisabledEmbeddings()
 

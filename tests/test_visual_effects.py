@@ -272,7 +272,7 @@ def test_migration_16_adds_the_effects_tables(engine):  # noqa: F811
     from rpg_codex.domain.database import current_version, migrate
     assert migrate(engine, target_version=15) == 15
     assert not {"codex_visual_effect", "codex_art_direction"} & set(inspect(engine).get_table_names())
-    assert migrate(engine) == 20 and current_version(engine) == 20 and migrate(engine) == 20
+    assert migrate(engine) == 21 and current_version(engine) == 21 and migrate(engine) == 21
     assert {"codex_visual_effect", "codex_art_direction"} <= set(inspect(engine).get_table_names())
 
 

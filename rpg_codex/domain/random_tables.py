@@ -1,0 +1,259 @@
+"""Tables aléatoires d'un univers (CDC « Tables aléatoires », lot 0, §9 ; contrat de tirage : docs/resolution-contract.md
+de rpg-rules, section « Tables aléatoires »).
+
+Une table a un nom FR/EN, une catégorie, un dé facultatif et des lignes : texte ou référence, poids ou plage du dé,
+renvoi vers une autre table de l'univers (`random-table/<slug>`) ou vers une table de base de rpg-rules
+(`rules:random_table/<slug>`), niveaux du groupe. Les tables de base (origine « règles », lecture seule) restent dans
+rpg-rules ; le codex range les tables de l'univers :
+
+- origine `ai` (service ou passerelle Claude) au statut `proposed`, origine `gm` (le créateur, un co-créateur ou un MJ) au
+  statut `corrected` ; toute modification par une personne passe la table à `corrected`, par l'IA à `proposed` ;
+- écrire : ceux qui écrivent dans l'univers (créateur, co-créateurs, MJ délégué `can_edit`, service autorisé) ;
+- lire : la vue MJ seule. Un joueur ne lit jamais une table (TA-11, sécurité §7) ;
+- tirer : le codex ne tire rien. `rules_context` donne la table et ses tables liées au format `action.table` /
+  `action.tables` de l'action `roll_table` ; rpg-rules tire, la table de jeu note le tirage au journal.
+
+Les tables appartiennent à l'univers de base : une campagne qui joue sur sa version de l'univers lit celles de la base.
+"""
+from __future__ import annotations
+
+import re
+from typing import Annotated, Literal, get_args
+
+from pydantic import Field, StringConstraints, model_validator
+from sqlmodel import select
+
+from .house_rules import iso
+from .models import RandomTable, utc_now
+from .repository import DomainError
+from .schemas import SLUG, Localized, StrictModel
+
+TableId = Annotated[str, StringConstraints(pattern=rf"^random-table/{SLUG}$", max_length=150)]  # 160 dans rpg-rules, préfixe compris
+Link = Annotated[str, StringConstraints(pattern=rf"^(?:random-table/{SLUG}|rules:random_table/{SLUG})$", max_length=150)]
+Ref = Annotated[str, StringConstraints(pattern=rf"^(?:codex|rules):[a-z_]+/{SLUG}$", max_length=200)]
+RowId = Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=60)]
+Category = Literal["encounter", "loot", "name", "rumor", "event", "other"]
+STATUSES = ("proposed", "corrected")
+MAX_ROWS = 1000
+MAX_FACES = 1000  # dé d'une table à plages, ou somme des poids (limite de rpg-rules)
+MAX_TABLES = 50  # tables envoyées à rpg-rules pour un tirage, table de départ comprise
+RULES_PREFIX = "codex:"
+MAX_NAME = 200  # par langue, comme rpg-rules
+
+
+class Dice(StrictModel):
+    count: Literal[1] = 1
+    faces: int = Field(ge=2, le=MAX_FACES)
+
+
+class Levels(StrictModel):
+    min: int = Field(1, ge=1, le=20)
+    max: int = Field(20, ge=1, le=20)
+
+
+class Row(StrictModel):
+    id: RowId
+    label: Localized | None = None
+    ref: Ref | None = None
+    weight: int | None = Field(default=None, ge=1, le=MAX_FACES)
+    range: list[Annotated[int, Field(ge=1, le=MAX_FACES)]] | None = Field(default=None, min_length=2, max_length=2)
+    table: Link | None = None
+    levels: Levels | None = None
+
+    @model_validator(mode="after")
+    def content(self):
+        if self.label is None and self.ref is None and self.table is None:
+            raise ValueError("A row needs a label, a reference or a linked table")
+        if self.label is not None and any(len(text) > 2000 for text in (self.label.en, self.label.fr) if text):
+            raise ValueError("Label too long")
+        if self.weight is not None and self.range is not None:
+            raise ValueError("A row has a weight or a range, not both")
+        if self.range is not None and self.range[0] > self.range[1]:
+            raise ValueError("Invalid range")
+        if self.levels is not None and self.levels.min > self.levels.max:
+            raise ValueError("Invalid levels")
+        return self
+
+
+def short_name(name):
+    if name is not None and any(len(text) > MAX_NAME for text in (name.en, name.fr) if text):
+        raise ValueError("Name too long")
+    return name
+
+
+class RandomTableCreate(StrictModel):
+    id: TableId
+    name: Localized
+    category: Category = "other"
+    dice: Dice | None = None
+    rows: list[Row] = Field(default_factory=list, max_length=MAX_ROWS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        short_name(self.name)
+        return self
+
+
+class RandomTablePatch(StrictModel):
+    expected_revision: int = Field(ge=1)
+    name: Localized | None = None
+    category: Category | None = None
+    dice: Dice | None = None
+    no_dice: bool = False  # retire le dé (passage aux poids), `dice` restant vide
+    rows: list[Row] | None = Field(default=None, max_length=MAX_ROWS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        short_name(self.name)
+        return self
+
+
+def checked(table_id, dice, rows):
+    """Mêmes refus que rpg-rules, dès l'écriture : ids de ligne uniques, plages couvrant le dé sans trou ni
+    chevauchement, pas de plage sans dé, somme des poids bornée, pas de renvoi vers soi-même."""
+    if len({row["id"] for row in rows}) != len(rows) or any(row.get("table") == table_id for row in rows):
+        raise DomainError("validation_error")
+    if dice:
+        spans = sorted(tuple(row["range"]) for row in rows if "range" in row)
+        if len(spans) != len(rows) or (rows and (spans[0][0] != 1 or spans[-1][1] != dice["faces"]
+                                                 or any(b[0] != a[1] + 1 for a, b in zip(spans, spans[1:])))):
+            raise DomainError("validation_error")
+    elif any("range" in row for row in rows) or sum(row.get("weight", 1) for row in rows) > MAX_FACES:
+        raise DomainError("validation_error")
+    return rows
+
+
+def dumped(rows):
+    return [row.model_dump(exclude_none=True) for row in rows]
+
+
+def view(table: RandomTable) -> dict:
+    return {"id": table.id, "universe_id": table.universe_id, "name": table.name, "category": table.category,
+            "dice": table.dice, "rows": table.rows, "origin": table.origin, "status": table.status,
+            "author_sub": table.author_sub, "updated_by": table.updated_by, "revision": table.revision,
+            "created_at": iso(table.created_at), "updated_at": iso(table.updated_at)}
+
+
+def for_rules(table: RandomTable) -> dict:
+    """Format d'une table de `action.table` / `action.tables` de rpg-rules : ids préfixés `codex:`, renvois aussi ; origine et
+    statut recopiés au journal du tirage."""
+    rows = [{**row, "table": RULES_PREFIX + row["table"]} if row.get("table", "").startswith("random-table/") else row
+            for row in table.rows]
+    return {"id": RULES_PREFIX + table.id, "name": table.name, "category": table.category, "origin": table.origin,
+            "status": table.status, **({"dice": table.dice} if table.dice else {}), "rows": rows}
+
+
+def ai_actor(actor):
+    """L'IA écrit avec un jeton de service (MJ IA, préparation) ou par la passerelle Claude (jeton limité à un univers)."""
+    return actor.token_use == "service" or actor.universe_scope is not None
+
+
+class RandomTablesMixin:
+    """Méthodes de l'AccessService pour les tables aléatoires (mêmes contrôles d'acteur et de contexte que les entités)."""
+
+    def _gm_tables(self, session, actor, universe_id, campaign_ref, operation):
+        """Vue MJ de l'univers de base ; un joueur est refusé, une version de campagne n'a pas ses propres tables."""
+        universe = self._full(session, actor, universe_id, campaign_ref, operation)
+        if self._version_of(session, universe_id) is not None:
+            raise DomainError("not_found")
+        return universe
+
+    @staticmethod
+    def _random_table(session, universe_id, table_id):
+        if not isinstance(table_id, str) or not re.fullmatch(rf"random-table/{SLUG}", table_id):
+            raise DomainError("validation_error")
+        table = session.get(RandomTable, (table_id, universe_id))
+        if table is None:
+            raise DomainError("not_found")
+        return table
+
+    def list_random_tables(self, actor, universe_id, *, campaign_ref=None, category=None, status=None, limit=50, offset=0,
+                           lang="en"):
+        self._actor(actor, "read")
+        self._lang(lang)
+        if category is not None and category not in get_args(Category) or status is not None and status not in STATUSES:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            self._gm_tables(session, actor, universe_id, campaign_ref, "read")
+            query = select(RandomTable).where(RandomTable.universe_id == universe_id)
+            if category is not None:
+                query = query.where(RandomTable.category == category)
+            if status is not None:
+                query = query.where(RandomTable.status == status)
+            values = [view(table) for table in session.exec(query.order_by(RandomTable.category, RandomTable.id))]
+            return self._page(values, limit, offset, lang)
+
+    def get_random_table(self, actor, universe_id, table_id, *, campaign_ref=None):
+        self._actor(actor, "read")
+        with self.repository.transaction() as session:
+            self._gm_tables(session, actor, universe_id, campaign_ref, "read")
+            return view(self._random_table(session, universe_id, table_id))
+
+    def create_random_table(self, actor, universe_id, value: RandomTableCreate, *, campaign_ref=None):
+        self._actor(actor, "write")
+        dice = value.dice.model_dump() if value.dice else None
+        rows = checked(value.id, dice, dumped(value.rows))
+        with self.repository.transaction() as session:
+            self._gm_tables(session, actor, universe_id, campaign_ref, "write")
+            if session.get(RandomTable, (value.id, universe_id)) is not None:
+                raise DomainError("conflict")
+            ai = ai_actor(actor)
+            table = RandomTable(id=value.id, universe_id=universe_id, name=value.name.model_dump(exclude_none=True),
+                                category=value.category, dice=dice, rows=rows, origin="ai" if ai else "gm",
+                                status="proposed" if ai else "corrected", author_sub=actor.sub, updated_by=actor.sub)
+            session.add(table)
+            session.flush()
+            return view(table)
+
+    def update_random_table(self, actor, universe_id, table_id, patch: RandomTablePatch, *, campaign_ref=None):
+        self._actor(actor, "write")
+        if patch.no_dice and patch.dice is not None:
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            self._gm_tables(session, actor, universe_id, campaign_ref, "write")
+            table = self._random_table(session, universe_id, table_id)
+            if table.revision != patch.expected_revision:
+                raise DomainError("conflict")
+            dice = None if patch.no_dice else patch.dice.model_dump() if patch.dice else table.dice
+            rows = dumped(patch.rows) if patch.rows is not None else table.rows
+            table.dice, table.rows = dice, checked(table.id, dice, rows)
+            if patch.name is not None:
+                table.name = patch.name.model_dump(exclude_none=True)
+            if patch.category is not None:
+                table.category = patch.category
+            # Corrigée par une personne (TA-2) ; une nouvelle proposition de l'IA revient à relire.
+            table.status = "proposed" if ai_actor(actor) else "corrected"
+            table.updated_by = actor.sub
+            table.revision += 1
+            table.updated_at = utc_now()
+            session.add(table)
+            return view(table)
+
+    def delete_random_table(self, actor, universe_id, table_id, *, expected_revision, campaign_ref=None):
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            self._gm_tables(session, actor, universe_id, campaign_ref, "write")
+            table = self._random_table(session, universe_id, table_id)
+            if table.revision != expected_revision:
+                raise DomainError("conflict")
+            session.delete(table)
+
+    def random_table_rules_context(self, actor, universe_id, table_id, *, campaign_ref=None):
+        """La table et les tables de l'univers qu'elle atteint par renvoi, prêtes pour l'action `roll_table` de rpg-rules
+        (`action.table`, `action.tables`). Un renvoi vers une table supprimée : conflit, rien n'est tiré."""
+        self._actor(actor, "read")
+        with self.repository.transaction() as session:
+            universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
+            start = self._random_table(session, universe_id, table_id)
+            linked, todo = {}, [start]
+            while todo:
+                for row in todo.pop().rows:
+                    target = row.get("table", "")
+                    if target.startswith("random-table/") and target != start.id and target not in linked:
+                        found = session.get(RandomTable, (target, universe_id))
+                        if found is None or len(linked) + 1 >= MAX_TABLES:
+                            raise DomainError("conflict")
+                        linked[target] = found
+                        todo.append(found)
+            return {"universe_id": universe_id, "edition_id": universe.edition_id, "table": for_rules(start),
+                    "tables": [for_rules(linked[key]) for key in sorted(linked)]}

@@ -292,7 +292,7 @@ def test_migration_13_adds_maps_and_the_declared_system(engine):
             connection.exec_driver_sql('ALTER TABLE codex_universe DROP COLUMN IF EXISTS rules_system')
         connection.exec_driver_sql("INSERT INTO codex_universe (id, owner_sub, edition_id, name, revision, created_at, updated_at) "
                                    "VALUES ('universe/old', 'user/owner', 'dnd5e-srd-5.2.1', '{\"en\": \"Old\"}', 1, '2026-01-01', '2026-01-01')")
-    assert migrate(engine) == 20 and current_version(engine) == 20 and migrate(engine) == 20
+    assert migrate(engine) == 21 and current_version(engine) == 21 and migrate(engine) == 21
     assert 'rules_system' in {column['name'] for column in inspect(engine).get_columns('codex_universe')}
     assert {'codex_map', 'codex_map_place'} <= set(inspect(engine).get_table_names())
     for table in ('codex_pending_change', 'codex_write_journal'):  # les cartes entrent dans l'avant / après et l'annulation

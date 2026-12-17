@@ -246,6 +246,29 @@ class HouseRule(Versioned, table=True):
     history: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
 
 
+class RandomTable(Versioned, table=True):
+    """Table aléatoire d'un univers (CDC « Tables aléatoires », lot 0, §9) : proposée par l'IA ou écrite par le MJ, tirée
+    par rpg-rules. Les tables de base (origine « règles ») restent dans rpg-rules. Règles dans domain/random_tables.py."""
+    __tablename__ = "codex_random_table"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "id"),
+        CheckConstraint("category IN ('encounter','loot','name','rumor','event','other')", name="codex_random_table_category"),
+        CheckConstraint("origin IN ('ai','gm')", name="codex_random_table_origin"),
+        CheckConstraint("status IN ('proposed','corrected')", name="codex_random_table_status"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    name: dict = Field(sa_column=Column(JSON, nullable=False))
+    category: str = Field(max_length=40)
+    dice: dict | None = Field(default=None, sa_column=Column(JSON))
+    rows: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    origin: str = Field(max_length=10)
+    status: str = Field(max_length=20)
+    author_sub: str = Field(max_length=200)
+    updated_by: str = Field(max_length=200)
+
+
 class UniverseVersion(SQLModel, table=True):
     """Version d'un univers propre à une campagne (mémoire de campagne, MC-12) ; cycle de vie dans domain/versions.py.
 
