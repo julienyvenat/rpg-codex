@@ -28,6 +28,7 @@ import secrets
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StringConstraints, model_validator
+from sqlalchemy import case
 from sqlmodel import select
 
 from .house_rules import iso
@@ -293,7 +294,7 @@ class RandomTablesMixin:
     def _random_tables_material(self, session, universe_id):
         """Lore de l'univers (fiches du monde, extraits bornés) et tables existantes, pour la proposition de l'IA."""
         entities = session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(LORE_TYPES))
-                                .order_by(Entity.id).limit(MAX_LORE))
+                                .order_by(case((Entity.type == "npc", 0), else_=1), Entity.id).limit(MAX_LORE))  # PNJ d'abord
         tables = session.exec(select(RandomTable).where(RandomTable.universe_id == universe_id).order_by(RandomTable.id))
         return {"lore": [{"id": entity.id, "type": entity.type, "name": entity.name, "body": excerpt(entity.body),
                           "tags": entity.tags} for entity in entities],
@@ -313,12 +314,12 @@ class RandomTablesMixin:
             for value in proposal.tables:
                 dice = value.dice.model_dump() if value.dice else None
                 rows = checked(value.id, dice, dumped(value.rows))
-                if value.category == "encounter":
-                    self._known_creatures(session, universe_id, edition_id, rows)
                 table = session.get(RandomTable, (value.id, universe_id))
                 if table is not None and table.status == "corrected":
                     skipped.append(value.id)
                     continue
+                if value.category == "encounter":
+                    self._known_creatures(session, universe_id, edition_id, rows)
                 if table is None:
                     table = RandomTable(id=value.id, universe_id=universe_id, origin="ai", author_sub=actor.sub)
                 else:

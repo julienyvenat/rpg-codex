@@ -252,8 +252,8 @@ def test_the_creator_asks_for_a_proposal_and_the_architect_reads_the_lore(world,
     assert [(item["universe_id"], item["target_id"]) for item in queued] == [(G, G)]
     material = access.task_material(agent, G, "random_tables", G)
     assert material["universe"]["id"] == G and material["target"] is None
-    assert [entity["id"] for entity in material["lore"]] == ["location/port", "npc/ragnhild"]
-    assert len(material["lore"][1]["body"]["fr"]) <= 600  # extrait borné
+    assert [entity["id"] for entity in material["lore"]] == ["npc/ragnhild", "location/port"]  # PNJ d'abord (rencontres)
+    assert len(material["lore"][0]["body"]["fr"]) <= 600  # extrait borné
     (existing,) = material["random_tables"]
     assert (existing["id"], existing["status"]) == ("random-table/port-rumors", "corrected")
     # La tâche se relance depuis la liste une fois traitée.
@@ -283,6 +283,10 @@ def test_a_new_proposal_never_overwrites_a_corrected_table(world, actors):
     access.update_random_table(owner, G, "random-table/swamp", RandomTablePatch(expected_revision=2, name={"fr": "Mon marais"}))
     assert access.store_proposed_random_tables(agent, G, proposal(SWAMP))["skipped_corrected"] == ["random-table/swamp"]
     assert access.get_random_table(owner, G, "random-table/swamp")["name"] == {"fr": "Mon marais"}
+    # Une table corrigée est sautée avant tout contrôle : ses lignes proposées ne font pas échouer la proposition.
+    stale = {**SWAMP, "rows": [{"id": "x", "ref": "codex:npc/nobody", "weight": 1}]}
+    stale.pop("dice", None)
+    assert access.store_proposed_random_tables(agent, G, proposal(stale))["skipped_corrected"] == ["random-table/swamp"]
     # Une proposition invalide n'écrit rien ; seul l'agent (scope codex:prepare) enregistre une proposition.
     bad = {**names, "id": "random-table/bad", "rows": [{"id": "a", "label": {"fr": "a"}, "range": [1, 2]}]}
     fails("validation_error", access.store_proposed_random_tables, agent, G, proposal({**names, "id": "random-table/ok"}, bad))
