@@ -15,6 +15,11 @@ rpg-rules ; le codex range les tables de l'univers :
   `action.tables` de l'action `roll_table` ; rpg-rules tire, la table de jeu note le tirage au journal.
 
 Les tables appartiennent à l'univers de base : une campagne qui joue sur sa version de l'univers lit celles de la base.
+
+Proposition par l'IA (lot 1, TA-2) : le Studio demande une proposition (tâche `random_tables` de la liste de tâches,
+cible = l'univers) ; l'architecte de rpg-gm-agents (scope de service `codex:prepare`) lit le lore et les tables existantes
+(`task_material`), puis enregistre ses tables (`store_proposed_random_tables`) : origine `ai`, statut `proposed`. Une
+table corrigée par une personne n'est jamais réécrite par une proposition.
 """
 from __future__ import annotations
 
@@ -23,12 +28,14 @@ import secrets
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StringConstraints, model_validator
+from sqlalchemy import case
 from sqlmodel import select
 
 from .house_rules import iso
-from .models import RandomTable, utc_now
-from .repository import DomainError
+from .models import Entity, RandomTable, utc_now
+from .repository import DomainError, current_version_in_session
 from .schemas import SENSITIVE_THEMES, SLUG, Localized, SensitiveThemeId, StrictModel
+from .tasks import request_task, task_view, tasks_schema
 
 TableId = Annotated[str, StringConstraints(pattern=rf"^random-table/{SLUG}$", max_length=150)]  # 160 dans rpg-rules, préfixe compris
 Link = Annotated[str, StringConstraints(pattern=rf"^(?:random-table/{SLUG}|rules:random_table/{SLUG})$", max_length=150)]
@@ -41,6 +48,12 @@ MAX_FACES = 1000  # dé d'une table à plages, ou somme des poids (limite de rpg
 MAX_TABLES = 50  # tables envoyées à rpg-rules pour un tirage, table de départ comprise
 RULES_PREFIX = "codex:"
 MAX_NAME = 200  # par langue, comme rpg-rules
+MAX_PROPOSED = 20  # tables par proposition de l'IA
+# Lore lu par l'architecte pour proposer les tables (TA-2) : fiches du monde, sans le scénario ; extraits bornés.
+LORE_TYPES = ("location", "npc", "faction", "race", "lore", "item")
+MAX_LORE = 300
+MAX_LORE_TEXT = 600
+CREATURE_TYPES = ("npc",)  # fiches de l'univers qu'une rencontre proposée peut citer (`codex:npc/<slug>`)
 
 
 class Dice(StrictModel):
@@ -121,6 +134,17 @@ class RandomTableTry(StrictModel):
     party: Party | None = None
     difficulty: Literal["low", "moderate", "high"] | None = None
     seed: int | None = Field(default=None, ge=0, le=2**53)
+
+
+class RandomTableProposal(StrictModel):
+    """Tables proposées par l'architecte (lot 1, TA-2), enregistrées d'un coup ou pas du tout."""
+    tables: list[RandomTableCreate] = Field(min_length=1, max_length=MAX_PROPOSED)
+
+
+def excerpt(value):
+    if isinstance(value, dict):
+        return {key: text[:MAX_LORE_TEXT] if isinstance(text, str) else text for key, text in value.items()}
+    return value
 
 
 def checked(table_id, dice, rows):
@@ -252,6 +276,76 @@ class RandomTablesMixin:
             if table.revision != expected_revision:
                 raise DomainError("conflict")
             session.delete(table)
+
+    # ---------- proposition par l'IA (lot 1, TA-2) ----------
+    def request_random_table_proposal(self, actor, universe_id, *, campaign_ref=None):
+        """Le Studio demande à l'IA de proposer les tables de l'univers : tâche `random_tables` de la liste de tâches.
+        Redemander remet la tâche en file ; les tables corrigées restent intactes."""
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            tasks_schema(session)
+            if current_version_in_session(session) < 22:
+                raise DomainError("schema_not_initialized")
+            self._gm_tables(session, actor, universe_id, campaign_ref, "write")
+            request_task(session, universe_id, "random_tables", universe_id, "requested")
+            session.flush()
+            return task_view(self._task(session, universe_id, "random_tables", universe_id))
+
+    def _random_tables_material(self, session, universe_id):
+        """Lore de l'univers (fiches du monde, extraits bornés) et tables existantes, pour la proposition de l'IA."""
+        entities = session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(LORE_TYPES))
+                                .order_by(case((Entity.type == "npc", 0), else_=1), Entity.id).limit(MAX_LORE))  # PNJ d'abord
+        tables = session.exec(select(RandomTable).where(RandomTable.universe_id == universe_id).order_by(RandomTable.id))
+        return {"lore": [{"id": entity.id, "type": entity.type, "name": entity.name, "body": excerpt(entity.body),
+                          "tags": entity.tags} for entity in entities],
+                "random_tables": [view(table) for table in tables]}
+
+    def store_proposed_random_tables(self, actor, universe_id, proposal: RandomTableProposal):
+        """Enregistre les tables proposées par l'architecte (scope `codex:prepare`) : nouvelles ou remplaçant une
+        proposition, origine `ai`, statut `proposed`. Une table corrigée par une personne n'est jamais réécrite."""
+        self._preparer(actor)
+        proposal = RandomTableProposal.model_validate(proposal.model_dump())
+        written, skipped = [], []
+        with self.repository.transaction() as session:
+            self.repository._universe(session, universe_id)
+            if self._version_of(session, universe_id) is not None:
+                raise DomainError("not_found")
+            edition_id = self.repository._universe(session, universe_id).edition_id
+            for value in proposal.tables:
+                dice = value.dice.model_dump() if value.dice else None
+                rows = checked(value.id, dice, dumped(value.rows))
+                table = session.get(RandomTable, (value.id, universe_id))
+                if table is not None and table.status == "corrected":
+                    skipped.append(value.id)
+                    continue
+                if value.category == "encounter":
+                    self._known_creatures(session, universe_id, edition_id, rows)
+                if table is None:
+                    table = RandomTable(id=value.id, universe_id=universe_id, origin="ai", author_sub=actor.sub)
+                else:
+                    table.revision += 1
+                    table.updated_at = utc_now()
+                table.name, table.category = value.name.model_dump(exclude_none=True), value.category
+                table.dice, table.rows, table.status, table.updated_by = dice, rows, "proposed", actor.sub
+                session.add(table)
+                written.append(value.id)
+            return {"written": written, "skipped_corrected": skipped}
+
+    def _known_creatures(self, session, universe_id, edition_id, rows):
+        """Une rencontre proposée par l'IA ne cite que des créatures des fiches de l'univers (`codex:npc/…`) ou du SRD
+        (`rules:monster/…`, confirmé par rpg-rules) ; une ligne sans référence n'est permise qu'en renvoi vers une table."""
+        for row in rows:
+            ref = row.get("ref")
+            if ref is None and row.get("table"):
+                continue
+            kind, _, local = (ref or "").partition(":")
+            type = local.split("/", 1)[0]
+            if kind == "codex" and type in CREATURE_TYPES and session.get(Entity, {"id": local, "universe_id": universe_id}):
+                continue
+            if kind == "rules" and type == "monster":
+                self.rules.check_ref(edition_id, local, types=("monster",))
+                continue
+            raise DomainError("validation_error")
 
     def random_table_rules_context(self, actor, universe_id, table_id, *, campaign_ref=None):
         """La table et les tables de l'univers qu'elle atteint par renvoi, prêtes pour l'action `roll_table` de rpg-rules

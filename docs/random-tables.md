@@ -8,7 +8,7 @@ la partie.
 
 ## Modèle (§9)
 
-Table `codex_random_table` (schéma **v21**, migration `rpg-codex migrate`), une ligne par table et par univers :
+Table `codex_random_table` (schéma **v21**, migration `rpg-codex migrate` ; v22 admet la tâche `random_tables`), une ligne par table et par univers :
 
 | Champ | Contenu |
 |---|---|
@@ -79,3 +79,23 @@ Un joueur reçoit `forbidden` sur les deux routes (TA-11). Ces routes n'ont pas 
 | `DELETE /universes/{slug}/random-tables/{table}?expected_revision=` (204) | `delete_random_table` |
 
 Toutes acceptent `campaign_ref` (MJ de la campagne, service autorisé).
+
+## Proposition par l'IA (lot 1, TA-2)
+
+1. Le créateur (ou toute personne qui écrit dans l'univers) demande une proposition (bouton « Proposer des tables par
+   l'IA » de la vue Tables du Studio) : `POST
+   /universes/{slug}/random-tables/propose` (202), MCP `request_random_table_proposal` (l'IA du chat univers peut
+   l'appeler). C'est une tâche `random_tables` de la [liste de tâches](universe-chat.md), cible = l'univers ; redemander
+   la remet en file (nouvelle révision). Un joueur : `forbidden`.
+2. L'architecte de rpg-gm-agents (scope `codex:prepare`) la prend dans la file (`task_queue`) et lit `task_material` :
+   l'univers, son lore (fiches `location`, `npc`, `faction`, `race`, `lore`, `item`, 300 au plus, textes coupés à 600
+   caractères) et les tables existantes.
+3. Il enregistre ses tables : `POST /universes/{slug}/random-tables/proposed` `{tables: [...]}` (20 au plus, modèle du
+   lot 0), MCP `store_proposed_random_tables`. Origine `ai`, statut `proposed`. Tout ou rien : une table invalide et rien
+   n'est écrit (`validation_error`). Réponse : `written` (ids écrits) et `skipped_corrected`.
+   - **Une table `corrected` n'est jamais réécrite** : elle est sautée (`skipped_corrected`). Une table `proposed`
+     encore non relue est remplacée (révision + 1).
+   - **Rencontres** (`category: encounter`) : chaque ligne cite une créature des fiches de l'univers (`codex:npc/<slug>`
+     existant) ou du SRD (`rules:monster/<slug>`, existence confirmée par rpg-rules), ou renvoie vers une autre table.
+     Une créature inventée (texte seul, fiche absente, autre type) : `validation_error`.
+4. Il rend compte de la tâche (`report_universe_task`, `ready` ou `error`).

@@ -16,6 +16,8 @@ from pydantic import ValidationError
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import ItemReference, MonsterOverrides, MonsterReference, RulesAction
 
+OPTION_TYPES = ("class", "species", "background")  # options de personnage des prêts-à-jouer
+
 
 class UnavailableRules:
     def editions(self, lang="fr"):
@@ -33,7 +35,7 @@ class UnavailableRules:
     def load(self, reference):
         raise DomainError("service_unavailable")
 
-    def check_ref(self, edition_id, ref):
+    def check_ref(self, edition_id, ref, *, types=OPTION_TYPES):
         raise DomainError("service_unavailable")
 
     def check_house_rule(self, edition_id, rule):
@@ -212,10 +214,12 @@ class RulesProvider:
             raise DomainError("service_unavailable")
         return {"reference": value.model_dump(), "schema": matching[0]["schema"], "entities": entities, "sources": sources}
 
-    def check_ref(self, edition_id, ref):
-        """Existence d'une option de personnage (`class/…`, `species/…`, `background/…`) dans l'édition : 404 → validation_error."""
+    def check_ref(self, edition_id, ref, *, types=OPTION_TYPES):
+        """Existence d'une entité de l'édition, d'un des `types` (par défaut une option de personnage : `class/…`,
+        `species/…`, `background/…` ; `monster/…` pour une table de rencontre) : 404 → validation_error."""
         if (not isinstance(edition_id, str) or len(edition_id) > 100 or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition_id)
-                or not isinstance(ref, str) or not re.fullmatch(r'(class|species|background)/[a-z0-9]+(?:[_-][a-z0-9]+)*', ref) or len(ref) > 128):
+                or not isinstance(ref, str) or not re.fullmatch(r'[a-z_]+/[a-z0-9]+(?:[_-][a-z0-9]+)*', ref)
+                or ref.split('/', 1)[0] not in types or len(ref) > 128):
             raise DomainError('validation_error')
         entity = self._get('/api/v1/editions/' + edition_id + '/entities/' + ref, 'en').get('data')
         if not isinstance(entity, dict):

@@ -11,7 +11,7 @@ from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
-from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableTry
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
@@ -338,6 +338,18 @@ def try_random_table(slug: Slug, table_slug: Slug, who: Actor, service: Access, 
                                     difficulty=value.difficulty, seed=value.seed, lang=lang)
 
 
+@router.post('/universes/{slug}/random-tables/propose', status_code=202)
+def request_random_table_proposal(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """L'IA propose les tables de l'univers à partir du lore (lot 1, TA-2) : tâche `random_tables` de la liste de tâches."""
+    return service.request_random_table_proposal(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/random-tables/proposed')
+def store_proposed_random_tables(slug: Slug, proposal: RandomTableProposal, who: Actor, service: Access) -> dict:
+    """Tables proposées par l'architecte de rpg-gm-agents (scope codex:prepare) ; une table corrigée n'est jamais réécrite."""
+    return service.store_proposed_random_tables(who, uid(slug), proposal)
+
+
 @router.get('/universes/{slug}/random-tables/{table_slug}')
 def random_table(slug: Slug, table_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     return service.get_random_table(who, uid(slug), 'random-table/' + table_slug, campaign_ref=campaign_ref)
@@ -517,7 +529,7 @@ def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[Campai
 
 # ---------- Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5) ----------
 # Voir docs/universe-chat.md.
-TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry']
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables']
 
 
 @router.get('/universes/{slug}/dashboard')

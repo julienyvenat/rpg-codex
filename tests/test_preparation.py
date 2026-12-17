@@ -418,7 +418,7 @@ def test_schema_10_refuses_preparation_and_migration_11_queues_existing_scenes(t
         with pytest.raises(DomainError) as refused:
             call_()
         assert refused.value.code == "schema_not_initialized"
-    assert migrate(engine) == 21
+    assert migrate(engine) == 22
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     assert {owner_id: item["reason"] for owner_id, item in queue(access, agent).items()} == {U: "migration", "scene/dock": "migration"}
     engine.dispose()

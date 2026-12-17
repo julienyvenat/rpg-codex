@@ -23,7 +23,8 @@ from .schemas import SLUG, StrictModel
 TARGET_KINDS = {"npc": ("npc_portrait", "npc_voice"), "location": ("location_image",)}
 # Identité des PNJ (lots 2 et 4) : répliques fétiches après confirmation d'une voix, cri d'une créature qui ne parle pas ;
 # portrait, voix et cri d'un type de créature (`monster/<slug>`). Ces tâches n'existent que demandées (jamais « à faire »).
-TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry")
+# Tables aléatoires (lot 1, TA-2) : proposition des tables de l'univers à partir du lore, cible = l'univers lui-même.
+TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry", "random_tables")
 KIND_TARGET = {kind: target for target, kinds in TARGET_KINDS.items() for kind in kinds}
 LIST_KINDS = (*TASK_KINDS, "scene_preparation")
 STATES = ("todo", "queued", "in_progress", "ready", "error")
@@ -39,7 +40,7 @@ class TaskReport(StrictModel):
 
 class TaskLaunch(StrictModel):
     """Lancer la liste : tout ce qui est à faire ou en erreur, ou seulement certains types / éléments."""
-    kinds: list[Literal["npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry",
+    kinds: list[Literal["npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry", "random_tables",
                         "scene_preparation"]] | None = None
     target_ids: list[Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_length=200)]] | None = Field(
         default=None, max_length=500)
@@ -136,6 +137,8 @@ class TasksMixin:
                 items.append({"kind": "scene_preparation", "target_id": entity.id, "target_type": "scene", "name": name,
                               "state": state, "error_code": None, "result": None,
                               "updated_at": iso(request.requested_at) if request else None})
+        if any(target_id == universe_id for _, target_id in rows):
+            names[universe_id] = self.repository._universe(session, universe_id).name  # propositions de tables
         for (kind, target_id), row in sorted(rows.items(), key=lambda pair: (pair[0][1], pair[0][0])):
             if target_id not in names and not target_id.startswith("monster/"):
                 continue  # tâche d'un élément supprimé
@@ -219,6 +222,10 @@ class TasksMixin:
             related = []
             if target is not None and target.type == "npc" and target.data.get("race_id"):
                 related.append(session.get(Entity, {"id": target.data["race_id"], "universe_id": universe_id}))
+            if kind == "random_tables":
+                return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
+                                     "description": universe.description},
+                        "task": task_view(row), "target": None, **self._random_tables_material(session, universe_id)}
             return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
                                  "description": universe.description},
                     "task": task_view(row), "target": entity_material(target),

@@ -72,6 +72,17 @@ def test_correct_a_proposed_table_write_one_with_a_link_and_try_it(studio, actor
     assert errors == []
 
 
+def test_ask_the_ai_to_propose_tables(studio):  # noqa: F811
+    page, origin, access, owner, errors = studio
+    open_tables(page, origin)
+    with page.expect_response(lambda r: r.request.method == 'POST' and '/random-tables/propose' in r.url) as asked:
+        page.get_by_role('button', name='Proposer des tables par l’IA').click()
+    assert asked.value.status == 202, asked.value.text()
+    assert asked.value.json()['kind'] == 'random_tables' and asked.value.json()['pending'] is True
+    page.get_by_text('Proposition demandée', exact=False).wait_for()
+    assert errors == []
+
+
 def test_clear_validation_errors_and_narrow_screen(studio):  # noqa: F811
     page, origin, access, owner, errors = studio
     page.set_viewport_size({'width': 390, 'height': 800})
