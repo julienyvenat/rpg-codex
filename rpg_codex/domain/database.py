@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -36,6 +36,7 @@ MIGRATION_TABLES = {
     18: (),  # marchand préparé, lot 4 (BU-15) : type d'élément préparé « merchant »
     19: (),  # terrain difficile des cartes, CDC Mesure des distances, lot 4 (MD-15)
     20: (),  # zones d'altitude et hauteur des murs des cartes, CDC Hauteur et altitude, lot 2 (HA-5, HA-7)
+    21: ("codex_random_table",),  # tables aléatoires des univers, CDC Tables aléatoires, lot 0 (TA-2 à TA-4)
 }
 
 

@@ -13,6 +13,7 @@ from rpg_codex.core.membership import UnavailableMembership
 from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
+from .random_tables import RandomTablesMixin
 from .maps import MapsMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
@@ -27,10 +28,10 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
-class AccessService(HouseRulesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
+class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
                     IdentitiesMixin, VisualEffectsMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()

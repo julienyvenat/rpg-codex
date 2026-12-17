@@ -26,6 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
 from rpg_codex.domain.pending import UndoRequest
@@ -90,6 +91,28 @@ class HouseRulePage(BaseModel):
     model_config = ConfigDict(extra='allow')
     items: list[HouseRuleResult]
     total: int
+
+
+class RandomTableResult(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    id: str
+    category: str
+    origin: str
+    status: str
+    revision: int
+
+
+class RandomTablePage(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    items: list[RandomTableResult]
+    total: int
+
+
+class RandomTableRulesContext(BaseModel):
+    universe_id: str
+    edition_id: str
+    table: dict
+    tables: list[dict]
 
 
 class HouseRulesContext(BaseModel):
@@ -662,6 +685,45 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Valider, refuser ou retirer une règle maison. Réservé au MJ de l’univers (propriétaire, jeton utilisateur) ; expected_revision obligatoire.', annotations=UPDATE)
     async def decide_house_rule(universe_id: LocalId, rule_id: HouseRuleId, decision: HouseRuleDecision, ctx: Context) -> HouseRuleResult:
         return await invoke(ctx, lambda service, who: service.decide_house_rule(who, universe_id, rule_id, decision))
+
+    # ---------- Tables aléatoires (CDC Tables aléatoires, lot 0, docs/random-tables.md) : vue MJ seule ----------
+    @server.tool(description='Lister les tables aléatoires d’un univers (rencontres, butin, noms, rumeurs…) : nom, catégorie, lignes, origine ai/gm, statut proposed/corrected. Les tables de base du système sont dans rpg-rules (list_random_tables du moteur). Lecture MJ ou service autorisé, jamais un joueur.', annotations=READ)
+    async def list_random_tables(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                 category: Literal['encounter', 'loot', 'name', 'rumor', 'event', 'other'] | None = None,
+                                 status: Literal['proposed', 'corrected'] | None = None,
+                                 limit: Limit = 50, offset: Offset = 0) -> RandomTablePage:
+        return await invoke(ctx, lambda service, who: service.list_random_tables(who, universe_id, campaign_ref=campaign_ref,
+            category=category, status=status, limit=limit, offset=offset))
+
+    @server.tool(description='Lire une table aléatoire de l’univers (random-table/<slug>) avec ses lignes : texte ou référence, poids ou plage de dés, renvoi, niveaux du groupe. Lecture MJ ou service autorisé.', annotations=READ)
+    async def get_random_table(universe_id: LocalId, table_id: TableId, ctx: Context,
+                               campaign_ref: CampaignRef | None = None) -> RandomTableResult:
+        return await invoke(ctx, lambda service, who: service.get_random_table(who, universe_id, table_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Table de l’univers et tables qu’elle atteint par renvoi, au format action.table / action.tables de l’action roll_table de rpg-rules (resolve_action). Le codex ne tire rien : rpg-rules tire, la table de jeu note le tirage au journal.', annotations=READ)
+    async def get_random_table_rules_context(universe_id: LocalId, table_id: TableId, ctx: Context,
+                                             campaign_ref: CampaignRef | None = None) -> RandomTableRulesContext:
+        return await invoke(ctx, lambda service, who: service.random_table_rules_context(who, universe_id, table_id,
+                                                                                         campaign_ref=campaign_ref))
+
+    @server.tool(description='Créer une table aléatoire dans l’univers. Écrite par l’IA (service, passerelle) : origine ai, statut proposed ; par une personne : origine gm, statut corrected. Lignes : poids OU plage du dé de la table, renvoi random-table/<slug> ou rules:random_table/<slug>. Écriture codex:write.', annotations=WRITE)
+    async def create_random_table(universe_id: LocalId, table: RandomTableCreate, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None) -> RandomTableResult:
+        return await invoke(ctx, lambda service, who: service.create_random_table(who, universe_id, table, campaign_ref=campaign_ref))
+
+    @server.tool(description='Modifier une table aléatoire (expected_revision obligatoire) : nom, catégorie, dé (no_dice pour le retirer), lignes. Corrigée par une personne : statut corrected ; par l’IA : proposed.', annotations=UPDATE)
+    async def update_random_table(universe_id: LocalId, table_id: TableId, patch: RandomTablePatch, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None) -> RandomTableResult:
+        return await invoke(ctx, lambda service, who: service.update_random_table(who, universe_id, table_id, patch,
+                                                                                  campaign_ref=campaign_ref))
+
+    @server.tool(description='Supprimer une table aléatoire de l’univers (expected_revision obligatoire). Une table qui y renvoyait ne se tire plus tant que le renvoi n’est pas corrigé.', annotations=DELETE)
+    async def delete_random_table(universe_id: LocalId, table_id: TableId, expected_revision: Revision, ctx: Context,
+                                  campaign_ref: CampaignRef | None = None) -> DeleteResult:
+        def delete(service, who):
+            service.delete_random_table(who, universe_id, table_id, expected_revision=expected_revision, campaign_ref=campaign_ref)
+            return {'deleted': table_id}
+        return await invoke(ctx, delete)
 
     # ---------- Préparation du scénario en amont (lot 0, docs/preparation.md) ----------
     @server.tool(description='File de préparation : scènes et univers enregistrés à (re)préparer, du plus ancien au plus récent. Agent de préparation seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)

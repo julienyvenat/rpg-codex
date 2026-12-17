@@ -173,7 +173,7 @@ def test_reorder_and_upgrade_bootstrap_jobs_preserve_existing_data(engine, actor
     before = seeded.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)
     transplant(scratch_engine, engine)
     scratch_engine.dispose()
-    assert migrate(engine) == 20
+    assert migrate(engine) == 21
     access = AccessService(Repository(engine), Membership())
     assert same_instants(access.get_entity(owner, "universe/coast", "scene/dock", bilingual=True)) == same_instants(before)
     with Session(engine) as session:

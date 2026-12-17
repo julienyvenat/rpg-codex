@@ -284,7 +284,7 @@ def test_migration_10_adds_race_calendar_and_provenance_and_keeps_data(engine, a
                                                  name={'en': 'coast'}))
     access.create_entity(owner, visible('port', visibility='gm'))
     assert 'codex_provenance' not in inspect(engine).get_table_names()
-    assert migrate(engine) == 20 and migrate(engine) == 20
+    assert migrate(engine) == 21 and migrate(engine) == 21
     assert 'codex_provenance' in inspect(engine).get_table_names()
     access = AccessService(Repository(engine), Membership())
     assert access.get_entity(owner, 'universe/coast', 'location/port')['revision'] == 1
@@ -399,7 +399,7 @@ def test_migration_10_keeps_a_populated_version_9_database(engine, actors):
         with engine.connect() as connection:
             return {name: connection.execute(sql(f'SELECT COUNT(*) FROM {name}')).scalar() for name in tables}
     before = counts()
-    assert migrate(engine) == 20
+    assert migrate(engine) == 21
     assert counts() == before
     if engine.dialect.name == 'sqlite':
         with engine.connect() as connection:

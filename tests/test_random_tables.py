@@ -1,0 +1,200 @@
+"""Tables aléatoires d'un univers (CDC « Tables aléatoires », lot 0, §9) : modèle, droits par rôle, contexte de tirage
+pour rpg-rules, migration 21, REST et MCP. Un joueur ne lit jamais une table (sécurité §7)."""
+import pytest
+
+from rpg_codex.domain.access import AccessService
+from rpg_codex.domain.database import current_version, migrate
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch
+from rpg_codex.domain.repository import DomainError, Repository
+from rpg_codex.domain.schemas import UniverseCreate
+from tests.rules_fixture import RulesFixture
+from tests.test_access import Membership, actors, engine, setup  # noqa: F401 - fixtures partagées
+from tests.test_rest import http  # noqa: F401
+
+RUMORS = {"id": "random-table/port-rumors", "name": {"fr": "Rumeurs du port", "en": "Harbour rumors"}, "category": "rumor",
+          "rows": [{"id": "smugglers", "label": {"fr": "Des contrebandiers au phare"}, "weight": 2},
+                   {"id": "ghost", "label": {"fr": "Un navire fantôme"}},
+                   {"id": "trinket", "table": "rules:random_table/trinkets", "label": {"fr": "Une babiole"}}]}
+SWAMP = {"id": "random-table/swamp", "name": {"fr": "Marais"}, "category": "encounter", "dice": {"count": 1, "faces": 6},
+         "rows": [{"id": "frogs", "ref": "rules:monster/giant-frog", "range": [1, 3], "levels": {"min": 1, "max": 4}},
+                  {"id": "hag", "ref": "rules:monster/green-hag", "range": [4, 5]},
+                  {"id": "rumor", "table": "random-table/port-rumors", "range": [6, 6]}]}
+
+
+def table(data=RUMORS, **changes):
+    return RandomTableCreate.model_validate({**data, **changes})
+
+
+def fails(code, fn, *args, **kwargs):
+    with pytest.raises(DomainError) as error:
+        fn(*args, **kwargs)
+    assert error.value.code == code
+
+
+@pytest.fixture
+def world(engine, actors):  # noqa: F811
+    migrate(engine)
+    membership = Membership()
+    access = AccessService(Repository(engine), membership, RulesFixture())
+    owner = actors()
+    for slug in ("grim", "bright"):
+        access.create_universe(owner, UniverseCreate(id="universe/" + slug, owner_sub=owner.sub, edition_id="dnd5e-srd-5.2.1",
+                                                     name={"en": slug}))
+    access.link_campaign(owner, "universe/grim", "campaign/a")
+    return access, membership, owner
+
+
+def test_table_model_origin_and_status(world, actors):  # noqa: F811
+    access, _, owner = world
+    created = access.create_random_table(owner, "universe/grim", table())
+    assert {k: created[k] for k in ("id", "category", "origin", "status", "revision", "author_sub")} == {
+        "id": "random-table/port-rumors", "category": "rumor", "origin": "gm", "status": "corrected", "revision": 1,
+        "author_sub": owner.sub}
+    assert created["rows"][0] == {"id": "smugglers", "label": {"fr": "Des contrebandiers au phare"}, "weight": 2}
+    assert created["dice"] is None and created["name"] == RUMORS["name"]
+    # Proposée par l'IA (service autorisé ou passerelle Claude), corrigée ensuite par le créateur (TA-2).
+    access.grant_service(owner, "universe/grim", "service/gm-agents", "campaign/a", ["read", "write"])
+    gm_agents = actors("service/gm-agents", campaigns={"campaign/a": "gm"})
+    proposed = access.create_random_table(gm_agents, "universe/grim", table(SWAMP), campaign_ref="campaign/a")
+    assert (proposed["origin"], proposed["status"]) == ("ai", "proposed")
+    gateway = actors("user/owner", campaigns={}, universe="universe/grim")
+    names = access.create_random_table(gateway, "universe/grim", table(id="random-table/names", category="name",
+                                                                       rows=[{"id": "a", "label": {"fr": "Ragnhild"}}]))
+    assert (names["origin"], names["status"]) == ("ai", "proposed")
+    corrected = access.update_random_table(owner, "universe/grim", "random-table/swamp",
+                                           RandomTablePatch(expected_revision=1, name={"fr": "Marais putride"}))
+    assert (corrected["origin"], corrected["status"], corrected["revision"]) == ("ai", "corrected", 2)
+    assert corrected["updated_by"] == owner.sub and corrected["rows"] == proposed["rows"]
+    again = access.update_random_table(gm_agents, "universe/grim", "random-table/swamp",
+                                       RandomTablePatch(expected_revision=2, category="encounter"), campaign_ref="campaign/a")
+    assert again["status"] == "proposed"
+    fails("conflict", access.update_random_table, owner, "universe/grim", "random-table/swamp", RandomTablePatch(expected_revision=2))
+    listed = access.list_random_tables(owner, "universe/grim", category="encounter")
+    assert [t["id"] for t in listed["items"]] == ["random-table/swamp"] and listed["total"] == 1
+    assert access.list_random_tables(owner, "universe/grim", status="proposed")["total"] == 2
+    assert access.list_random_tables(owner, "universe/bright")["total"] == 0  # chaque univers a ses tables
+
+
+def test_rows_are_checked_like_the_rules_engine(world):
+    access, _, owner = world
+    bad = [
+        [{"id": "a", "label": {"fr": "a"}}, {"id": "a", "label": {"fr": "b"}}],  # id de ligne en double
+        [{"id": "a", "label": {"fr": "a"}, "range": [1, 2]}],  # plage sans dé
+        [{"id": "a", "label": {"fr": "a"}, "weight": 1000}, {"id": "b", "label": {"fr": "b"}}],  # somme des poids > 1000
+        [{"id": "self", "table": "random-table/port-rumors"}],  # renvoi vers elle-même
+    ]
+    for rows in bad:
+        fails("validation_error", access.create_random_table, owner, "universe/grim", table(rows=rows))
+    for rows in ([{"id": "a", "label": {"fr": "a"}, "range": [1, 2]}, {"id": "b", "label": {"fr": "b"}, "range": [4, 6]}],
+                 [{"id": "a", "label": {"fr": "a"}, "range": [1, 3]}, {"id": "b", "label": {"fr": "b"}, "range": [3, 6]}],
+                 [{"id": "a", "label": {"fr": "a"}, "range": [1, 6]}, {"id": "b", "label": {"fr": "b"}, "weight": 1}]):
+        fails("validation_error", access.create_random_table, owner, "universe/grim", table(SWAMP, rows=rows))
+    for wrong in ({"rows": [{"id": "a"}]}, {"rows": [{"id": "a", "label": {"fr": "a"}, "weight": 1, "range": [1, 1]}]},
+                  {"rows": [{"id": "a", "table": "npc/bob"}]}, {"rows": [{"id": "a", "ref": "monster/x"}]},
+                  {"category": "weather"}, {"id": "house-rule/x"}, {"dice": {"count": 2, "faces": 6}},
+                  {"rows": [{"id": "a", "label": {"fr": "a"}, "levels": {"min": 5, "max": 2}}]}):
+        with pytest.raises(ValueError):
+            table(**wrong)
+    access.create_random_table(owner, "universe/grim", table(rows=[]))  # brouillon vide : rpg-rules préviendra le MJ au tirage
+    fails("conflict", access.create_random_table, owner, "universe/grim", table())
+    # Passer d'un dé à des poids : retirer le dé et les plages ensemble.
+    access.create_random_table(owner, "universe/grim", table(SWAMP))
+    fails("validation_error", access.update_random_table, owner, "universe/grim", "random-table/swamp",
+          RandomTablePatch(expected_revision=1, no_dice=True))
+    weights = access.update_random_table(owner, "universe/grim", "random-table/swamp", RandomTablePatch(
+        expected_revision=1, no_dice=True, rows=[{"id": "frogs", "ref": "rules:monster/giant-frog", "weight": 3}]))
+    assert weights["dice"] is None and weights["rows"] == [{"id": "frogs", "ref": "rules:monster/giant-frog", "weight": 3}]
+    fails("not_found", access.get_random_table, owner, "universe/grim", "random-table/missing")
+    fails("validation_error", access.get_random_table, owner, "universe/grim", "npc/x")
+
+
+def test_rules_context_sends_the_table_and_its_linked_tables(world):
+    access, _, owner = world
+    access.create_random_table(owner, "universe/grim", table())
+    access.create_random_table(owner, "universe/grim", table(SWAMP))
+    context = access.random_table_rules_context(owner, "universe/grim", "random-table/swamp")
+    assert context["edition_id"] == "dnd5e-srd-5.2.1" and context["universe_id"] == "universe/grim"
+    assert context["table"] == {"id": "codex:random-table/swamp", "name": {"fr": "Marais"}, "category": "encounter",
+                                "dice": {"count": 1, "faces": 6},
+                                "rows": SWAMP["rows"][:2] + [{"id": "rumor", "table": "codex:random-table/port-rumors", "range": [6, 6]}]}
+    [linked] = context["tables"]
+    assert linked["id"] == "codex:random-table/port-rumors" and "dice" not in linked
+    assert linked["rows"][2]["table"] == "rules:random_table/trinkets"  # table de base : tirée par rpg-rules
+    # Une table supprimée laisse un renvoi cassé : rien n'est envoyé à tirer.
+    access.delete_random_table(owner, "universe/grim", "random-table/port-rumors", expected_revision=1)
+    fails("conflict", access.random_table_rules_context, owner, "universe/grim", "random-table/swamp")
+    fails("conflict", access.delete_random_table, owner, "universe/grim", "random-table/swamp", expected_revision=9)
+
+
+def test_a_player_never_reads_a_table(world, actors):  # noqa: F811
+    """Par rôle : créateur, co-créateur, MJ délégué et service autorisé ; joueur et inconnu refusés partout."""
+    access, membership, owner = world
+    access.create_random_table(owner, "universe/grim", table())
+    player = actors("user/player", campaigns={"campaign/a": "player"})
+    for call in (lambda: access.list_random_tables(player, "universe/grim", campaign_ref="campaign/a"),
+                 lambda: access.get_random_table(player, "universe/grim", "random-table/port-rumors", campaign_ref="campaign/a"),
+                 lambda: access.random_table_rules_context(player, "universe/grim", "random-table/port-rumors", campaign_ref="campaign/a"),
+                 lambda: access.create_random_table(player, "universe/grim", table(id="random-table/x"), campaign_ref="campaign/a")):
+        fails("forbidden", call)
+    stranger = actors("user/stranger", campaigns={})
+    fails("not_found", access.get_random_table, stranger, "universe/grim", "random-table/port-rumors")
+    # MJ délégué : lit pour sa campagne ; écrit seulement avec can_edit.
+    helper = actors("user/helper", campaigns={"campaign/a": "gm"})
+    access.grant_gm(owner, "universe/grim", "user/helper")
+    assert access.get_random_table(helper, "universe/grim", "random-table/port-rumors", campaign_ref="campaign/a")["revision"] == 1
+    fails("forbidden", access.create_random_table, helper, "universe/grim", table(id="random-table/h"), campaign_ref="campaign/a")
+    access.grant_gm(owner, "universe/grim", "user/helper", can_edit=True)
+    assert access.create_random_table(helper, "universe/grim", table(id="random-table/h"), campaign_ref="campaign/a")["origin"] == "gm"
+    # Co-créateur invité : mêmes droits que le créateur.
+    membership.co_creators = frozenset({("user/cora", "universe/grim")})
+    cora = actors("user/cora", campaigns={}, universes={"universe/grim": "co_creator"})
+    assert access.update_random_table(cora, "universe/grim", "random-table/h", RandomTablePatch(expected_revision=1))["revision"] == 2
+    # Service sans droit d'écriture : lecture seule.
+    access.grant_service(owner, "universe/grim", "service/gm-agents", "campaign/a", ["read"])
+    gm_agents = actors("service/gm-agents", campaigns={"campaign/a": "gm"})
+    assert access.list_random_tables(gm_agents, "universe/grim", campaign_ref="campaign/a")["total"] == 2
+    fails("not_found", access.create_random_table, gm_agents, "universe/grim", table(id="random-table/s"), campaign_ref="campaign/a")
+
+
+def test_migration_21_adds_the_table(engine):  # noqa: F811
+    from sqlalchemy import inspect
+    assert migrate(engine, target_version=20) == 20
+    assert "codex_random_table" not in inspect(engine).get_table_names()
+    assert migrate(engine) == 21 and current_version(engine) == 21 and migrate(engine) == 21
+    assert "codex_random_table" in inspect(engine).get_table_names()
+
+
+def test_rest_and_mcp_agree_and_hide_tables_from_players(http):  # noqa: F811
+    from tests.test_mcp import call
+    client, token, access, membership, owner = http
+    created = client.post("/api/v1/universes/coast/random-tables", json=RUMORS)
+    assert created.status_code == 201 and created.json()["status"] == "corrected"
+    assert client.post("/api/v1/universes/coast/random-tables", json={**RUMORS, "id": "random-table/x", "category": "weather"}).status_code == 422
+    rest = client.get("/api/v1/universes/coast/random-tables/port-rumors").json()
+    mcp = call(client, "get_random_table", {"universe_id": "universe/coast", "table_id": "random-table/port-rumors"})
+    assert not mcp.get("isError") and mcp["structuredContent"] == rest
+    context = client.get("/api/v1/universes/coast/random-tables/port-rumors/rules-context").json()
+    assert context["table"]["id"] == "codex:random-table/port-rumors" and context["tables"] == []
+    assert call(client, "get_random_table_rules_context", {"universe_id": "universe/coast",
+                                                           "table_id": "random-table/port-rumors"})["structuredContent"] == context
+    listed = call(client, "list_random_tables", {"universe_id": "universe/coast", "category": "rumor"})["structuredContent"]
+    assert listed["total"] == 1 and listed["items"][0]["id"] == "random-table/port-rumors"
+    patched = client.patch("/api/v1/universes/coast/random-tables/port-rumors", json={"expected_revision": 1, "category": "event"})
+    assert patched.status_code == 200 and patched.json()["category"] == "event"
+    changed = call(client, "update_random_table", {"universe_id": "universe/coast", "table_id": "random-table/port-rumors",
+                                                   "patch": {"expected_revision": 2, "category": "rumor"}})
+    assert changed["structuredContent"]["revision"] == 3
+    made = call(client, "create_random_table", {"universe_id": "universe/coast", "table": {**RUMORS, "id": "random-table/two"}})
+    assert not made.get("isError") and made["structuredContent"]["origin"] == "gm"
+    # Joueur de la campagne : ni REST ni MCP.
+    client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/a": "player"})
+    for path in ("", "/port-rumors", "/port-rumors/rules-context"):
+        assert client.get("/api/v1/universes/coast/random-tables" + path, params={"campaign_ref": "campaign/a"}).status_code == 403
+    denied = call(client, "list_random_tables", {"universe_id": "universe/coast", "campaign_ref": "campaign/a"})
+    assert denied["isError"] and denied["structuredContent"]["error"]["code"] == "forbidden"
+    client.headers["Authorization"] = "Bearer " + token(owner.sub)
+    assert client.delete("/api/v1/universes/coast/random-tables/two", params={"expected_revision": 1}).status_code == 204
+    gone = call(client, "delete_random_table", {"universe_id": "universe/coast", "table_id": "random-table/port-rumors",
+                                                "expected_revision": 3})
+    assert gone["structuredContent"]["deleted"] == "random-table/port-rumors"
+    assert client.get("/api/v1/universes/coast/random-tables/port-rumors").status_code == 404

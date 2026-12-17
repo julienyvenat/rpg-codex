@@ -11,6 +11,7 @@ from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
@@ -307,6 +308,46 @@ def update_house_rule(slug: Slug, rule_slug: Slug, patch: HouseRulePatch, who: A
 def decide_house_rule(slug: Slug, rule_slug: Slug, decision: HouseRuleDecision, who: Actor, service: Access) -> dict:
     """Valider, refuser ou retirer : le MJ de l'univers (propriétaire) seul."""
     return service.decide_house_rule(who, uid(slug), 'house-rule/' + rule_slug, decision)
+
+
+# ---------- Tables aléatoires (CDC Tables aléatoires, lot 0) : voir docs/random-tables.md ; vue MJ seule ----------
+@router.get('/universes/{slug}/random-tables')
+def random_tables(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+                  category: Literal['encounter', 'loot', 'name', 'rumor', 'event', 'other'] | None = None,
+                  status: Literal['proposed', 'corrected'] | None = None,
+                  lang: Lang = 'en', limit: Limit = 50, offset: Offset = 0) -> dict:
+    return service.list_random_tables(who, uid(slug), campaign_ref=campaign_ref, category=category, status=status, lang=lang,
+                                      limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/random-tables', status_code=201)
+def create_random_table(slug: Slug, value: RandomTableCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.create_random_table(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/random-tables/{table_slug}')
+def random_table(slug: Slug, table_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    return service.get_random_table(who, uid(slug), 'random-table/' + table_slug, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/random-tables/{table_slug}/rules-context')
+def random_table_rules_context(slug: Slug, table_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """La table et ses tables liées, prêtes pour `action.table` / `action.tables` de l'action `roll_table` de rpg-rules."""
+    return service.random_table_rules_context(who, uid(slug), 'random-table/' + table_slug, campaign_ref=campaign_ref)
+
+
+@router.patch('/universes/{slug}/random-tables/{table_slug}')
+def update_random_table(slug: Slug, table_slug: Slug, patch: RandomTablePatch, who: Actor, service: Access,
+                        campaign_ref: Campaign = None) -> dict:
+    return service.update_random_table(who, uid(slug), 'random-table/' + table_slug, patch, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/random-tables/{table_slug}', status_code=204)
+def delete_random_table(slug: Slug, table_slug: Slug, expected_revision: Revision, who: Actor, service: Access,
+                        campaign_ref: Campaign = None):
+    service.delete_random_table(who, uid(slug), 'random-table/' + table_slug, expected_revision=expected_revision,
+                                campaign_ref=campaign_ref)
+    return Response(status_code=204)
 
 
 # ---------- Préparation du scénario en amont (lot 0) : voir docs/preparation.md ----------

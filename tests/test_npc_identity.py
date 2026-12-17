@@ -273,7 +273,7 @@ def test_migration_14_adds_identities_and_the_new_task_kinds(tmp_path, actors):
     engine = make_engine(Settings(development=True, database_url=f"sqlite:///{tmp_path / 'm.db'}"))
     migrate(engine, target_version=13)
     assert "codex_npc_identity" not in inspect(engine).get_table_names()
-    assert migrate(engine) == 20 == current_version(engine) and migrate(engine) == 20
+    assert migrate(engine) == 21 == current_version(engine) and migrate(engine) == 21
     assert "codex_npc_identity" in inspect(engine).get_table_names()
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     owner = actors()

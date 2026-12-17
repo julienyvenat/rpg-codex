@@ -119,6 +119,12 @@ Chaque univers peut porter des règles maison (`house-rule/<slug>`) qui remplace
 du système. Elles sont proposées par les éditeurs de l'univers et validées par son MJ (propriétaire) seul. Les règles
 validées sont publiées pour `context.house_rules` de rpg-rules. Voir [docs/house-rules.md](docs/house-rules.md).
 
+## Tables aléatoires (CDC Tables aléatoires, lot 0)
+
+Chaque univers range ses tables aléatoires (`random-table/<slug>` : noms, rumeurs, rencontres, butin), proposées par l'IA
+ou écrites par le MJ, lisibles par le MJ seul. rpg-rules les tire, avec ses tables de base. Voir
+[docs/random-tables.md](docs/random-tables.md).
+
 ## Versions d'univers par campagne (mémoire de campagne, lot 4)
 
 Chaque campagne joue sur sa version de l'univers, copiée de la base ou de la version d'une campagne précédente. Ce qui
