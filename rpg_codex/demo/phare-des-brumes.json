@@ -169,7 +169,7 @@
      "title": {"fr": "Le butin de Gwen", "en": "Gwen's loot"},
      "feature": {"fr": "Objets remis par le MJ et ajoutés à la fiche d'un personnage", "en": "Items handed out by the GM and added to a character sheet"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
-    {"id": "fin", "scene_id": "scene/le-phare", "enabled": true, "minutes": 4,
+    {"id": "fin", "scene_id": "scene/le-phare", "enabled": true, "minutes": 3,
      "title": {"fr": "La lanterne rallumée", "en": "The lantern relit"},
      "feature": {"fr": "Fin de séance : récapitulatif et mémoire de campagne", "en": "End of session: recap and campaign memory"},
      "cdc": ["JDR 4.0 - CDC Mémoire de campagne"]},
@@ -200,7 +200,11 @@
     {"id": "tables-aleatoires", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
      "title": {"fr": "Une rumeur au hasard", "en": "A rumour at random"},
      "feature": {"fr": "Le MJ tire une table d'un clic, en privé, et la relance ; il montre une rumeur sur la télé ; un thème refusé par un joueur n'est jamais tiré", "en": "The GM rolls a table in one click, privately, and rolls again; they show a rumour on the TV; a theme a player refused is never drawn"},
-     "cdc": ["JDR 4.0 - CDC Tables aléatoires"]}
+     "cdc": ["JDR 4.0 - CDC Tables aléatoires"]},
+    {"id": "carnet", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "Le carnet du joueur", "en": "The player's notebook"},
+     "feature": {"fr": "Les PNJ rencontrés s'ajoutent seuls au carnet, sans secret ; une note dictée se retrouve par la recherche ; une lettre remise par le MJ se partage au groupe ; le MJ IA cite le carnet de groupe, jamais un carnet privé", "en": "The NPCs met are added to the notebook on their own, with no secret; a dictated note is found by search; a letter handed out by the GM is shared with the party; the AI GM quotes the party notebook, never a private one"},
+     "cdc": ["JDR 4.0 - CDC Carnet du joueur"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",

@@ -39,7 +39,8 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `inventaire-de-groupe` | La lanterne (`scene/le-phare`) | Partage du butin, un dé en cas de conflit, la bourse dans la caisse commune | 1 |
-| `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 4 |
+| `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 3 |
+| `carnet` | La lanterne (`scene/le-phare`) | Carnet du joueur : PNJ rencontrés ajoutés seuls et sans secret, note dictée retrouvée par la recherche, lettre du MJ partagée au groupe, carnet de groupe cité par le MJ IA, carnets privés fermés au MJ, au MJ IA et aux autres joueurs | 1 |
 | `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
 | `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
 
