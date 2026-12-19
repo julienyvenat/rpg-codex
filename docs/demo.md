@@ -35,7 +35,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 4 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
-| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz) | 6 |
+| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 6 |
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `inventaire-de-groupe` | La lanterne (`scene/le-phare`) | Partage du butin, un dé en cas de conflit, la bourse dans la caisse commune | 1 |
