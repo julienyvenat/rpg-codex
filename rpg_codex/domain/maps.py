@@ -635,7 +635,7 @@ def match_notes(notes, locations):
     return placed, unplaced
 
 
-_RENDERED = {}  # images réduites ou voilées déjà calculées (les plus anciennes sortent d'abord)
+_RENDERED: dict[tuple, tuple[bytes, str, str]] = {}  # images réduites ou voilées déjà calculées (les plus anciennes sortent d'abord)
 _RENDERED_LOCK = threading.Lock()
 
 
