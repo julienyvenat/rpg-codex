@@ -129,7 +129,7 @@ def uuid_of(value, prefix):
 
 
 class UnavailableMedia:
-    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en"):
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en", style_id="style/world-map"):
         raise DomainError("service_unavailable")
 
     def detect_walls(self, owner_sub, universe_id, image):
@@ -191,9 +191,12 @@ class MediaMaps:
         except Exception:
             raise DomainError("service_unavailable") from None
 
-    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en"):
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en", style_id="style/world-map"):
+        """``style_id`` : préréglage de rpg-media selon le niveau de la carte (monde vu de dessus, région en vue oblique
+        peinte, plan de lieu)."""
         identity = {"owner_sub": owner_sub, "universe_ref": "codex:" + universe_id}
-        body = {**identity, "image": {"type": "map", "prompt": prompt, "width": width, "height": height, "lang": lang}}
+        body = {**identity, "style_id": style_id,
+                "image": {"type": "map", "prompt": prompt, "width": width, "height": height, "lang": lang}}
         with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
             job = self._call(client, "/api/v1/universe-maps/jobs", body)
             deadline = self.clock() + self.wait_seconds

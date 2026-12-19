@@ -21,7 +21,7 @@ from pydantic import StringConstraints
 
 from sqlmodel import select
 
-from .maps import MapPatch, PlacesUpdate, WallsUpdate
+from .maps import AreasUpdate, MapPatch, PlacesUpdate, WallsUpdate
 from .models import (Entity, PendingChange, Provenance, Relation, ScenarioPosition, Universe, UniverseMap, UniverseVersion,
                      WriteJournal, utc_now)
 from .preparation import iso
@@ -32,7 +32,7 @@ from .schemas import EntityPatch, RelationPatch, StrictModel, UniversePatch
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "map": UniverseMap}
 # Champs modifiables (avant / après) : ce que l'IA et le Studio écrivent.
 EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system"),
-            "map": ("name", "visibility", "world", "places", "walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"),
+            "map": ("name", "visibility", "world", "level", "areas", "places", "walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"),
             "entity": tuple(name for name in ENTITY_FIELDS if name not in ("id", "universe_id", "type")),
             "relation": tuple(name for name in RELATION_FIELDS if name not in ("id", "universe_id"))}
 MAX_GROUPS = 100
@@ -202,6 +202,9 @@ class PendingMixin:
                     delete(actor, universe_id, row.resource_id, row.base_revision, **where)
                 elif row.resource_kind == "map" and "places" in row.patch:
                     author.set_map_places(actor, universe_id, row.resource_id, PlacesUpdate.model_validate(
+                        {**row.patch, "expected_revision": row.base_revision}), **where)
+                elif row.resource_kind == "map" and "areas" in row.patch:
+                    author.set_map_areas(actor, universe_id, row.resource_id, AreasUpdate.model_validate(
                         {**row.patch, "expected_revision": row.base_revision}), **where)
                 elif row.resource_kind == "map" and {"walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"} & set(row.patch):
                     author.set_map_walls(actor, universe_id, row.resource_id, WallsUpdate.model_validate(

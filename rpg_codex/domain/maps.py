@@ -13,6 +13,12 @@ l'univers sont placés en fraction de la largeur et de la hauteur de l'image (0 
 - Murs et lumières : segments et positions en fractions de l'image, rayons de lumière en pieds ; importés d'une scène
   Foundry VTT ou d'un fichier Universal VTT (import tolérant : les éléments non pris en charge sont rapportés), ou
   dessinés dans le Studio. Un joueur ne les reçoit jamais du codex : la table calcule ce que voit son personnage.
+
+Carte du monde et voyages, lot 0 (MO-1 à MO-3, MO-5, MO-12, MO-13) : chaque carte a un niveau (monde, région, lieu) ; ses
+zones (contours) peuvent ouvrir une carte plus détaillée et être des terres connues de tous dès le départ ; un lieu placé
+peut être connu au départ, entendu (nom et emplacement approximatif) ou visité dans une campagne. Un joueur ne reçoit ni
+les terres inconnues (zones absentes, image voilée hors des terres connues) ni les lieux secrets (ni nom, ni position, ni
+lien).
 """
 from __future__ import annotations
 
@@ -22,13 +28,14 @@ import hashlib
 import io
 import math
 import re
+import threading
 import unicodedata
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
-from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, UniverseMap, utc_now
+from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, PlaceKnowledge, UniverseMap, utc_now
 from .repository import DomainError, current_version_in_session, detail
 from .schemas import SLUG, LocalId, Localized, StrictModel, Visibility
 
@@ -49,12 +56,20 @@ FEET_PER_CELL = 5  # une case = 5 ft (SRD) ; les rayons importés sont ramenés 
 FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 Base64Image = Annotated[str, StringConstraints(min_length=8, max_length=(MAX_IMAGE_BYTES * 4) // 3 + 8)]
 Fraction = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Level = Literal["world", "region", "place"]
+RANK = {"world": 0, "region": 1, "place": 2}  # une zone n'ouvre qu'une carte de rang supérieur (monde → région → lieu)
+MAX_AREAS = 200
+HEARD_GRID = 10  # lieu entendu : position ramenée au centre d'une case de 1/10 de l'image (MO-13)
+MAP_STYLES = {"world": "style/world-map", "region": "style/region-map", "place": "style/place-map"}  # rpg-media
+IMAGE_SIZES = (512, 1024, 2048)  # côté le plus long des images réduites (téléphone)
+FOG = (214, 219, 226)  # voile des terres inconnues
 
 
 class PlaceInput(StrictModel):
     location_id: LocalId
     x: Fraction
     y: Fraction
+    known: bool | None = None  # connu de tous dès le départ (MO-1) ; absent : inchangé (faux pour un nouveau lieu)
 
     @model_validator(mode="before")
     @classmethod
@@ -132,6 +147,32 @@ class ElevationZone(StrictModel):
     _numbers = model_validator(mode="before")(classmethod(lambda cls, value: floats(value, ())))
 
 
+class Area(StrictModel):
+    """Zone d'une carte (MO-1 à MO-3) : contour fermé ``[x0, y0, x1, y1, …]`` en fractions de l'image, nom, lieu de l'univers
+    qu'elle représente (une région, un royaume…), carte plus détaillée qu'elle ouvre d'un clic et terre connue de tous dès
+    le départ (``known``) ; une zone inconnue est voilée et absente pour les joueurs tant que le groupe ne la connaît pas."""
+    id: ElementId
+    c: Annotated[list[Fraction], Field(min_length=6, max_length=2 * MAX_TERRAIN_POINTS)]
+    name: Localized | None = None
+    location_id: LocalId | None = None
+    map_id: MapId | None = None
+    known: bool = False
+
+    _numbers = model_validator(mode="before")(classmethod(lambda cls, value: floats(value, ())))
+
+
+class AreasUpdate(StrictModel):
+    """Remplace les zones d'une carte d'un bloc."""
+    expected_revision: int = Field(ge=1)
+    areas: list[Area] = Field(max_length=MAX_AREAS)
+
+
+class KnowledgeSet(StrictModel):
+    """Ce que le groupe d'une campagne sait d'un lieu (MO-9, MO-13) : ``heard`` (entendu), ``visited`` (visité) ou
+    ``none`` (oublie l'état ; reste connu un lieu connu au départ ou révélé)."""
+    state: Literal["heard", "visited", "none"]
+
+
 class WallsUpdate(StrictModel):
     """Remplace les murs, les lumières et/ou le terrain difficile d'une carte (le Studio enregistre son dessin d'un bloc) ;
     un champ omis ne change pas."""
@@ -185,6 +226,7 @@ class MapFields(StrictModel):
     name: Localized
     visibility: Visibility = "gm"
     world: bool = False
+    level: Level | None = None  # absent : « world » pour la carte du monde, sinon « place »
     places: list[PlaceInput] = Field(default_factory=list, max_length=MAX_PLACES)
 
 
@@ -200,6 +242,7 @@ class FoundryImport(StrictModel):
     name: Localized | None = None
     visibility: Visibility = "gm"
     world: bool = False
+    level: Level | None = None
     scene: dict[str, Any]
     image_base64: Base64Image
     places: list[PlaceInput] = Field(default_factory=list, max_length=MAX_PLACES)
@@ -212,6 +255,7 @@ class UvttImport(StrictModel):
     name: Localized
     visibility: Visibility = "gm"
     world: bool = False
+    level: Level | None = None
     uvtt: dict[str, Any]
     image_base64: Base64Image | None = None
     places: list[PlaceInput] = Field(default_factory=list, max_length=MAX_PLACES)
@@ -229,6 +273,7 @@ class MapPatch(StrictModel):
     name: Localized | None = None
     visibility: Visibility | None = None
     world: bool | None = None
+    level: Level | None = None
 
 
 class PlacesUpdate(StrictModel):
@@ -236,6 +281,46 @@ class PlacesUpdate(StrictModel):
     expected_revision: int = Field(ge=1)
     places: list[PlaceInput] = Field(default_factory=list, max_length=MAX_PLACES)
     remove: list[LocalId] = Field(default_factory=list, max_length=MAX_PLACES)
+
+
+def map_level(level, world):
+    """Niveau d'une nouvelle carte : ``world: true`` est le niveau « world » (une seule carte du monde par univers)."""
+    level = level or ("world" if world else "place")
+    if world and level != "world":
+        raise DomainError("validation_error", [detail("level", "world_level", "The world map (world: true) has level world.")])
+    return level
+
+
+def heard_position(value):
+    """Emplacement approximatif d'un lieu entendu (MO-13) : centre de sa case de 1/HEARD_GRID de l'image."""
+    return round((min(math.floor(value * HEARD_GRID), HEARD_GRID - 1) + 0.5) / HEARD_GRID, 6)
+
+
+def render_image(content, *, clear=None, max_side=None):
+    """Image servie : réduite (``max_side``) et/ou voilée hors des contours ``clear`` (terres inconnues, MO-2) : le détail
+    y est détruit côté serveur, jamais seulement masqué par le client. Rend (contenu, type MIME)."""
+    from PIL import Image, ImageDraw
+    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    with Image.open(io.BytesIO(content)) as image:
+        kind = image.format
+        image.load()
+        if max_side and max(image.size) > max_side:
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        if clear is not None:
+            image = image.convert("RGB")
+            width, height = image.size
+            mask = Image.new("L", image.size, 0)
+            draw = ImageDraw.Draw(mask)
+            for c in clear:
+                draw.polygon([(x * width, y * height) for x, y in zip(c[::2], c[1::2])], fill=255)
+            small = image.resize((max(1, width // 48), max(1, height // 48)), Image.Resampling.BILINEAR)
+            fog = Image.blend(small.resize(image.size, Image.Resampling.BILINEAR), Image.new("RGB", image.size, FOG), 0.6)
+            image = Image.composite(image, fog, mask)
+        elif kind == "JPEG" and image.mode not in ("RGB", "L"):
+            image = image.convert("RGB")
+        out = io.BytesIO()
+        image.save(out, format=kind, **{"PNG": {}, "JPEG": {"quality": 85}, "WEBP": {"quality": 85}}[kind])
+    return out.getvalue(), FORMATS[kind]
 
 
 def invalid(path, issue, message):
@@ -550,6 +635,10 @@ def match_notes(notes, locations):
     return placed, unplaced
 
 
+_RENDERED = {}  # images réduites ou voilées déjà calculées (les plus anciennes sortent d'abord)
+_RENDERED_LOCK = threading.Lock()
+
+
 def iso(value):
     from .house_rules import iso as house_iso
     return house_iso(value)
@@ -577,42 +666,134 @@ class MapsMixin:
         self._maps_ready(session)
         return universe
 
-    def _map_view(self, session, card, mode, campaign_ref, lang):
+    # ---- Carte du monde (lot 0) : liens entre cartes et connaissance du groupe ----
+
+    @staticmethod
+    def _links(session, universe_id):
+        """Zones de toutes les cartes de l'univers qui ouvrent une autre carte : {carte ouverte: (carte, zone)}. Lit les
+        seules colonnes utiles (jamais les images)."""
+        links = {}
+        for map_id, level, areas in session.exec(select(UniverseMap.id, UniverseMap.level, UniverseMap.areas)
+                                                 .where(UniverseMap.universe_id == universe_id)):
+            for area in areas or ():
+                if area.get("map_id"):
+                    links[area["map_id"]] = (map_id, area)
+        return links
+
+    @staticmethod
+    def _knowledge(session, universe_id, campaign_ref):
+        if campaign_ref is None:
+            return {}
+        return {row.location_id: row.state for row in session.exec(select(PlaceKnowledge).where(
+            PlaceKnowledge.universe_id == universe_id, PlaceKnowledge.campaign_ref == campaign_ref))}
+
+    def _place_state(self, session, source, campaign_ref, location_id, known, knowledge):
+        """État d'un lieu pour le groupe d'une campagne : ``visited``, ``known`` (connu au départ ou révélé), ``heard`` ou
+        ``secret`` ; rend aussi les révélations (None sans révélation) et le lieu. Comme pour les révélations, un lieu
+        réservé au MJ (visibilité « gm ») reste secret quoi qu'en disent la carte et la campagne."""
+        location = session.get(Entity, {"id": location_id, "universe_id": source})
+        if location is None or location.visibility != "players":
+            return "secret", None, None
+        revealed = self._revealed(session, source, campaign_ref, location) if campaign_ref else None
+        state = knowledge.get(location_id)
+        if state == "visited":
+            return "visited", revealed, location
+        if known or revealed is not None:
+            return "known", revealed, location
+        return ("heard" if state == "heard" else "secret"), revealed, location
+
+    def _area_state(self, session, source, campaign_ref, area, knowledge):
+        """Une zone est connue au départ, ou suit l'état du lieu qu'elle représente."""
+        if area.get("known"):
+            return "known"
+        if not area.get("location_id"):
+            return "secret"
+        return self._place_state(session, source, campaign_ref, area["location_id"], False, knowledge)[0]
+
+    def _player_visible(self, session, card_id, visibility, universe_id, source, campaign_ref, knowledge, links):
+        """Un joueur voit une carte ``visibility: players`` dont la zone qui l'ouvre (s'il y en a une) lui est connue, sur
+        une carte qu'il voit (MO-3, MO-12)."""
+        if visibility != "players":
+            return False
+        if card_id not in links:
+            return True
+        parent_id, area = links[card_id]
+        parent = session.exec(select(UniverseMap.visibility).where(UniverseMap.universe_id == universe_id,
+                                                                   UniverseMap.id == parent_id)).first()
+        return (self._area_state(session, source, campaign_ref, area, knowledge) in ("known", "visited")
+                and self._player_visible(session, parent_id, parent, universe_id, source, campaign_ref, knowledge, links))
+
+    def _map_view(self, session, card, mode, campaign_ref, lang, links=None):
+        """Vue d'une carte : complète pour le créateur et le MJ (avec l'état de chaque lieu et zone dans la campagne
+        demandée), projection joueur sinon (``None`` si le joueur ne voit pas la carte)."""
+        links = self._links(session, card.universe_id) if links is None else links
         places = session.exec(select(MapPlace).where(MapPlace.universe_id == card.universe_id, MapPlace.map_id == card.id)
                               .order_by(MapPlace.location_id)).all()
         # La carte vit dans l'univers de base ; un joueur voit ses lieux tels que la version de sa campagne les montre
         # (visibilité et révélations de la version), comme pour les entités.
-        source = card.universe_id if mode == "full" else self._route(card.universe_id, campaign_ref)
-        if mode != "full":
-            if card.visibility != "players":
-                return None
-            visible = []
-            for place in places:
-                location = session.get(Entity, {"id": place.location_id, "universe_id": source})
-                if location is not None and self._revealed(session, source, campaign_ref, location) is not None:
-                    visible.append(place)
-            places = visible
-        names = {}
-        for place in places:
-            location = session.get(Entity, {"id": place.location_id, "universe_id": source})
-            names[place.location_id] = location.name if mode == "full" else self._fields(
-                session, location, self._revealed(session, source, campaign_ref, location), campaign_ref).get("name")
+        source = self._route(card.universe_id, campaign_ref) if campaign_ref else card.universe_id
+        knowledge = self._knowledge(session, card.universe_id, campaign_ref)
+        if mode != "full" and not self._player_visible(session, card.id, card.visibility, card.universe_id, source,
+                                                       campaign_ref, knowledge, links):
+            return None
         slug = card.universe_id.split("/", 1)[1], card.id.split("/", 1)[1]
+        parent = links.get(card.id)
         view = {"id": card.id, "universe_id": card.universe_id, "name": card.name, "source": card.source,
-                "visibility": card.visibility, "world": card.world, "mime": card.mime, "width": card.width,
-                "height": card.height, "sha256": card.sha256, "revision": card.revision,
+                "visibility": card.visibility, "world": card.world, "level": card.level, "mime": card.mime,
+                "width": card.width, "height": card.height, "sha256": card.sha256, "revision": card.revision,
                 "image_url": "/api/v1/universes/%s/maps/%s/image" % slug,
-                "places": [{"location_id": place.location_id, "x": place.x, "y": place.y, "name": names[place.location_id]}
-                           for place in places],
+                "parent": {"map_id": parent[0], "area_id": parent[1]["id"]} if parent else None,
                 "created_at": iso(card.created_at), "updated_at": iso(card.updated_at)}
-        if mode != "full":
-            return {**self._localize(view, lang), "lang": lang}
-        view["origin"] = card.origin  # prompt, fichier, notes non placées, rapport d'import : vue créateur/MJ seulement
-        # Murs, lumières (secrets et difficultés compris) et terrain difficile : jamais à un joueur ; la table lui envoie
-        # ce qu'il voit.
-        return {**self._localize(view, lang), "walls": card.walls, "lights": card.lights,
-                "difficult_terrain": card.difficult_terrain, "elevation_zones": card.elevation_zones,
-                "wall_height": card.wall_height, "lang": lang}
+        if mode == "full":
+            view["places"] = []
+            for place in places:
+                location = session.get(Entity, {"id": place.location_id, "universe_id": card.universe_id})
+                item = {"location_id": place.location_id, "x": place.x, "y": place.y, "known": place.known,
+                        "name": location.name}
+                if campaign_ref:
+                    item["state"] = self._place_state(session, source, campaign_ref, place.location_id, place.known,
+                                                      knowledge)[0]
+                view["places"].append(item)
+            view["areas"] = [{**area, **({"state": self._area_state(session, source, campaign_ref, area, knowledge)}
+                                         if campaign_ref else {})} for area in card.areas]
+            view["origin"] = card.origin  # prompt, fichier, notes non placées, rapport d'import : vue créateur/MJ seulement
+            # Murs, lumières (secrets et difficultés compris) et terrain difficile : jamais à un joueur ; la table lui envoie
+            # ce qu'il voit.
+            return {**self._localize(view, lang), "walls": card.walls, "lights": card.lights,
+                    "difficult_terrain": card.difficult_terrain, "elevation_zones": card.elevation_zones,
+                    "wall_height": card.wall_height, "lang": lang}
+        # Projection joueur : un lieu secret ou une terre inconnue n'apparaît pas du tout (ni nom, ni position, ni lien).
+        view["places"] = []
+        for place in places:
+            state, revealed, location = self._place_state(session, source, campaign_ref, place.location_id, place.known,
+                                                          knowledge)
+            if state == "secret":
+                continue
+            name = self._fields(session, location, revealed, campaign_ref).get("name") if revealed is not None else None
+            if name is None and (place.known or state in ("heard", "visited")):
+                name = location.name  # connu au départ, entendu ou visité : le groupe en connaît le nom
+            item = {"location_id": place.location_id, "x": place.x, "y": place.y, "name": name, "state": state}
+            if state == "heard":
+                item.update(x=heard_position(place.x), y=heard_position(place.y), approximate=True)
+            view["places"].append(item)
+        view["areas"] = []
+        for area in card.areas:
+            state = self._area_state(session, source, campaign_ref, area, knowledge)
+            if state == "secret":
+                continue
+            name = area.get("name")
+            if name is None and area.get("location_id"):
+                location = session.get(Entity, {"id": area["location_id"], "universe_id": source})
+                name = location.name if location is not None and location.visibility == "players" else None
+            item = {"id": area["id"], "c": area["c"], "name": name, "state": state}
+            child = area.get("map_id")
+            if child and state in ("known", "visited"):
+                visibility = session.exec(select(UniverseMap.visibility).where(
+                    UniverseMap.universe_id == card.universe_id, UniverseMap.id == child)).first()
+                if visibility == "players":
+                    item["map_id"] = child
+            view["areas"].append(item)
+        return {**self._localize(view, lang), "lang": lang}
 
     @staticmethod
     def _map_state(session, card, *, image=False):
@@ -620,9 +801,11 @@ class MapsMixin:
         places = session.exec(select(MapPlace).where(MapPlace.universe_id == card.universe_id, MapPlace.map_id == card.id)
                               .order_by(MapPlace.location_id)).all()
         state = {"id": card.id, "universe_id": card.universe_id, "name": card.name, "source": card.source,
-                 "visibility": card.visibility, "world": card.world, "mime": card.mime, "width": card.width,
+                 "visibility": card.visibility, "world": card.world, "level": card.level, "areas": card.areas,
+                 "mime": card.mime, "width": card.width,
                  "height": card.height, "sha256": card.sha256, "origin": card.origin, "revision": card.revision,
-                 "places": [{"location_id": place.location_id, "x": place.x, "y": place.y} for place in places],
+                 "places": [{"location_id": place.location_id, "x": place.x, "y": place.y, "known": place.known}
+                            for place in places],
                  "walls": card.walls, "lights": card.lights, "difficult_terrain": card.difficult_terrain,
                  "elevation_zones": card.elevation_zones, "wall_height": card.wall_height}
         if image:
@@ -652,6 +835,8 @@ class MapsMixin:
             if current is None or current.revision != expected:
                 raise changed
             current.name, current.visibility, current.world = before["name"], before["visibility"], before["world"]
+            current.level = before.get("level", "world" if before["world"] else "place")
+            current.areas = self._valid_links(session, current, before.get("areas", []))
             current.origin, current.revision, current.updated_at = before["origin"], current.revision + 1, utc_now()
             current.walls, current.lights = before.get("walls", []), before.get("lights", [])
             current.difficult_terrain = before.get("difficult_terrain", [])
@@ -666,11 +851,13 @@ class MapsMixin:
             reserved.deleted = False
             current = UniverseMap(**{key: before[key] for key in ("id", "universe_id", "name", "source", "visibility", "world",
                                                                     "mime", "width", "height", "sha256", "origin")},
+                                  level=before.get("level", "world" if before["world"] else "place"),
                                   image=base64.b64decode(before["image_base64"]), revision=before["revision"] + 1,
                                   walls=before.get("walls", []), lights=before.get("lights", []),
                                   difficult_terrain=before.get("difficult_terrain", []),
                                   elevation_zones=before.get("elevation_zones", []),
                                   wall_height=before.get("wall_height", DEFAULT_WALL_HEIGHT))
+            current.areas = self._valid_links(session, current, before.get("areas", []))
         session.add(current)
         session.flush()
         self._restore_places(session, current, before["places"])
@@ -699,23 +886,93 @@ class MapsMixin:
             row = session.get(MapPlace, {"universe_id": card.universe_id, "map_id": card.id, "location_id": place.location_id})
             row = row or MapPlace(universe_id=card.universe_id, map_id=card.id, location_id=place.location_id, x=0, y=0)
             row.x, row.y = place.x, place.y
+            if place.known is not None:
+                row.known = place.known
             session.add(row)
         session.flush()
 
     def _world(self, session, card):
-        """Une seule carte du monde par univers."""
+        """Une seule carte du monde par univers : l'ancienne devient une carte de région, sauf si ses zones ouvrent déjà
+        d'autres cartes (on ne casse pas l'enchaînement monde → région → lieu sans le dire)."""
         if not card.world:
             return
         for other in session.exec(select(UniverseMap).where(UniverseMap.universe_id == card.universe_id,
                                                             UniverseMap.id != card.id, UniverseMap.world == True)):  # noqa: E712
-            other.world, other.revision, other.updated_at = False, other.revision + 1, utc_now()
+            if any(area.get("map_id") for area in other.areas):
+                raise DomainError("conflict", [detail("world", "world_map_linked", f"The world map {other.id} has areas "
+                    "that open other maps; remove those links (or make this map the world map by editing it) first.")])
+            other.world, other.level, other.revision, other.updated_at = False, "region", other.revision + 1, utc_now()
             session.add(other)
+
+    def _check_level(self, session, card):
+        """Monde → région → lieu : une zone n'ouvre qu'une carte de rang supérieur à la sienne."""
+        links = self._links(session, card.universe_id)
+        levels = dict(session.exec(select(UniverseMap.id, UniverseMap.level).where(UniverseMap.universe_id == card.universe_id)).all())
+        levels[card.id] = card.level
+        parent = links.get(card.id)
+        children = [area["map_id"] for area in card.areas if area.get("map_id")]
+        if (parent and RANK[levels[parent[0]]] >= RANK[card.level]
+                or any(RANK[levels[child]] <= RANK[card.level] for child in children if child in levels)):
+            raise DomainError("validation_error", [detail("level", "level_order", "A map area opens a more detailed map: "
+                "world → region → place. Change the levels or the links first.")])
+
+    def _check_areas(self, session, card, areas):
+        """Zones d'une carte : ids uniques, contours non plats, lieux existants, cartes ouvertes existantes, plus détaillées
+        et ouvertes par une seule zone de l'univers."""
+        def fail(path, code, issue, message):
+            raise DomainError(code, [detail(path, issue, message)])
+        links = {child: owner for child, owner in self._links(session, card.universe_id).items() if owner[0] != card.id}
+        levels = dict(session.exec(select(UniverseMap.id, UniverseMap.level).where(UniverseMap.universe_id == card.universe_id)).all())
+        seen, opened = set(), set()
+        for index, zone in enumerate(areas):
+            if zone.id in seen:
+                fail(f"areas.{index}.id", "validation_error", "duplicate_id", "Each area id is used once on a map.")
+            seen.add(zone.id)
+            if len(zone.c) % 2:
+                fail(f"areas.{index}.c", "validation_error", "odd", "A contour is a list of x, y pairs.")
+            if area(zone.c) < 1e-6:
+                fail(f"areas.{index}.c", "validation_error", "degenerate", "A contour needs three points that are not aligned.")
+            if zone.location_id is not None:
+                location = session.get(Entity, {"id": zone.location_id, "universe_id": card.universe_id})
+                if location is None or location.type != "location":
+                    fail(f"areas.{index}.location_id", "not_found", "unknown_location",
+                         "Name an existing location (location/...) of this universe, or leave location_id empty.")
+            if zone.map_id is not None:
+                if zone.map_id not in levels or zone.map_id == card.id:
+                    fail(f"areas.{index}.map_id", "not_found", "unknown_map", "Open another existing map of this universe.")
+                if RANK[levels[zone.map_id]] <= RANK[card.level]:
+                    fail(f"areas.{index}.map_id", "validation_error", "level_order", "An area opens a more detailed map: "
+                         "world → region → place.")
+                if zone.map_id in opened or zone.map_id in links:
+                    fail(f"areas.{index}.map_id", "conflict", "already_linked",
+                         "This map is already opened by another area; a map has one parent zone.")
+                opened.add(zone.map_id)
+
+    def _valid_links(self, session, card, areas):
+        """Zones rétablies par une annulation : un lien vers une carte disparue, déjà ouverte ailleurs ou moins détaillée,
+        ou vers un lieu supprimé, est retiré (la zone reste)."""
+        links = {child: owner for child, owner in self._links(session, card.universe_id).items() if owner[0] != card.id}
+        levels = dict(session.exec(select(UniverseMap.id, UniverseMap.level).where(UniverseMap.universe_id == card.universe_id)).all())
+        result = []
+        for area in areas:
+            area = dict(area)
+            child = area.get("map_id")
+            if child and (child not in levels or child in links or RANK[levels[child]] <= RANK[card.level]):
+                area["map_id"] = None
+            if area.get("map_id"):
+                links[child] = (card.id, area)
+            if area.get("location_id") and session.get(Entity, {"id": area["location_id"], "universe_id": card.universe_id}) is None:
+                area["location_id"] = None
+            result.append(area)
+        return result
 
     def _store_map(self, session, universe_id, value, *, source, content, mime, width, height, origin, places, walls=(),
                    lights=()):
+        level = map_level(value.level, value.world)
         self.repository._reserve(session, universe_id, value.id)
         card = UniverseMap(id=value.id, universe_id=universe_id, name=value.name.model_dump(), source=source,
-                           visibility=value.visibility, world=value.world, mime=mime, width=width, height=height,
+                           visibility=value.visibility, world=level == "world", level=level, mime=mime, width=width,
+                           height=height,
                            sha256=hashlib.sha256(content).hexdigest(), image=content, origin=origin, walls=list(walls),
                            lights=list(lights))
         session.add(card)
@@ -728,36 +985,66 @@ class MapsMixin:
 
     # ---- Lecture ----
 
-    def list_maps(self, actor, universe_id, *, campaign_ref=None, lang="en", limit=50, offset=0):
+    def _map_mode(self, session, actor, universe_id, campaign_ref, projection):
+        """Mode de lecture ; ``projection="players"`` donne au MJ (et à la table, pour la télé) la vue exacte des joueurs
+        de sa campagne."""
+        _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+        self._maps_ready(session)
+        if projection not in (None, "players") or projection and campaign_ref is None:
+            raise DomainError("validation_error", [detail("projection", "projection", "projection=players needs a campaign.")])
+        return "player" if projection else mode
+
+    def list_maps(self, actor, universe_id, *, campaign_ref=None, lang="en", limit=50, offset=0, projection=None):
         self._actor(actor, "read")
         self._lang(lang)
         with self.repository.transaction() as session:
-            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
-            self._maps_ready(session)
+            mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
+            links = self._links(session, universe_id)
             cards = session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id))
-            values = [view for card in cards if (view := self._map_view(session, card, mode, campaign_ref, lang)) is not None]
+            values = [view for card in cards
+                      if (view := self._map_view(session, card, mode, campaign_ref, lang, links)) is not None]
             return self._page(values, limit, offset, lang)
 
-    def get_map(self, actor, universe_id, map_id, *, campaign_ref=None, lang="en"):
+    def get_map(self, actor, universe_id, map_id, *, campaign_ref=None, lang="en", projection=None):
         self._actor(actor, "read")
         self._lang(lang)
         with self.repository.transaction() as session:
-            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
-            self._maps_ready(session)
+            mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
             view = self._map_view(session, self._map(session, universe_id, map_id), mode, campaign_ref, lang)
             if view is None:
                 raise DomainError("not_found")
             return view
 
-    def map_image(self, actor, universe_id, map_id, *, campaign_ref=None):
+    def map_image(self, actor, universe_id, map_id, *, campaign_ref=None, projection=None, size=None):
+        """Image d'une carte, éventuellement réduite (``size`` : côté le plus long, 512, 1024 ou 2048 px). Un joueur reçoit
+        l'image voilée hors des terres qu'il connaît quand la carte a des zones (MO-2). Rend (contenu, type, empreinte)."""
         self._actor(actor, "read")
+        if size is not None and size not in IMAGE_SIZES:
+            raise DomainError("validation_error", [detail("size", "size", "size is 512, 1024 or 2048.")])
         with self.repository.transaction() as session:
-            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
-            self._maps_ready(session)
+            mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
             card = self._map(session, universe_id, map_id)
-            if mode != "full" and card.visibility != "players":
-                raise DomainError("not_found")
-            return card.image, card.mime, card.sha256
+            clear = None
+            if mode != "full":
+                view = self._map_view(session, card, mode, campaign_ref, "en")
+                if view is None:
+                    raise DomainError("not_found")
+                if card.areas:
+                    clear = [area["c"] for area in view["areas"] if area["state"] in ("known", "visited")]
+            image, mime, sha = card.image, card.mime, card.sha256
+        if clear is None and size is None:
+            return image, mime, sha
+        key = (sha, size, None if clear is None else tuple(tuple(c) for c in clear))
+        with _RENDERED_LOCK:
+            cached = _RENDERED.get(key)
+        if cached is None:
+            content, kind = render_image(image, clear=clear, max_side=size)
+            cached = (content, kind, hashlib.sha256(content).hexdigest())
+            with _RENDERED_LOCK:
+                _RENDERED[key] = cached
+                while len(_RENDERED) > 32:
+                    _RENDERED.pop(next(iter(_RENDERED)))
+        return cached
 
     # ---- Écriture ----
 
@@ -791,7 +1078,7 @@ class MapsMixin:
             origin = {"tool": "foundry-vtt", "scene": scene["name"], "background": scene["background"],
                       "scene_size": [scene["width"], scene["height"]], "padding": scene["padding"], "grid": scene["grid"],
                       "notes": len(scene["notes"]), "unplaced_notes": unplaced, "import_report": elements["report"]}
-            fields = MapFields(id=value.id, name=name, visibility=value.visibility, world=value.world)
+            fields = MapFields(id=value.id, name=name, visibility=value.visibility, world=value.world, level=value.level)
             card = self._store_map(session, universe_id, fields, source="foundry", content=content, mime=mime,
                                    width=width, height=height, origin=origin, places=places, walls=elements["walls"],
                                    lights=elements["lights"])
@@ -814,7 +1101,8 @@ class MapsMixin:
                   "import_report": elements["report"]}
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
-            fields = MapFields(id=value.id, name=value.name, visibility=value.visibility, world=value.world)
+            fields = MapFields(id=value.id, name=value.name, visibility=value.visibility, world=value.world,
+                               level=value.level)
             card = self._store_map(session, universe_id, fields, source="uvtt", content=content, mime=mime, width=width,
                                    height=height, origin=origin, places=value.places, walls=elements["walls"],
                                    lights=elements["lights"])
@@ -830,8 +1118,9 @@ class MapsMixin:
             if self.repository._reserved(session, universe_id, value.id) is not None:
                 raise DomainError("conflict", [detail("id", "id_taken", "This id is already used (or was used by a "
                     "deleted element) in this universe; ids are never reused. Choose another id.")])
+        level = map_level(value.level, value.world)
         generated = self.media.generate_map(actor.sub, universe_id, value.prompt, width=value.width, height=value.height,
-                                            lang=value.lang)
+                                            lang=value.lang, style_id=MAP_STYLES[level])
         content, mime, width, height = normalize_image(generated["content"], "generated")
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
@@ -884,6 +1173,42 @@ class MapsMixin:
             lambda: self._set_map_walls(actor, universe_id, map_id, update, campaign_ref, lang),
             update.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"})))
 
+    def set_map_areas(self, actor, universe_id, map_id, update: AreasUpdate, *, campaign_ref=None, lang="en"):
+        """Zones d'une carte (terres, régions, carte qu'elles ouvrent, connues au départ), remplacées d'un bloc."""
+        self._actor(actor, "write")
+        return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "update",
+            lambda: self._set_map_areas(actor, universe_id, map_id, update, campaign_ref, lang),
+            update.model_dump(mode="json", exclude={"expected_revision"})))
+
+    def set_place_knowledge(self, actor, universe_id, location_id, value: KnowledgeSet, *, campaign_ref):
+        """Le MJ de la campagne note qu'un lieu est entendu ou visité par le groupe (MO-9, MO-13) ; ``none`` l'oublie."""
+        self._actor(actor, "reveal")
+        self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            if mode != "full" or actor.campaigns.get(campaign_ref) != "gm" or self._version_of(session, universe_id):
+                raise DomainError("forbidden")
+            self._current(actor, campaign_ref, role="gm")
+            self._maps_ready(session)
+            location = session.get(Entity, {"id": location_id, "universe_id": universe_id}) \
+                if isinstance(location_id, str) else None
+            if location is None or location.type != "location":
+                raise DomainError("not_found")
+            if location.visibility != "players":  # plafond de visibilité, comme pour une révélation
+                raise DomainError("validation_error", [detail("location_id", "gm_only",
+                    "This location is visible to the GM only; set its visibility to players first.")])
+            row = session.get(PlaceKnowledge, (campaign_ref, universe_id, location_id))
+            if value.state == "none":
+                if row is not None:
+                    session.delete(row)
+            else:
+                row = row or PlaceKnowledge(campaign_ref=campaign_ref, universe_id=universe_id, location_id=location_id,
+                                            state=value.state, updated_by=actor.sub)
+                row.state, row.updated_by, row.updated_at = value.state, actor.sub, utc_now()
+                session.add(row)
+            return {"universe_id": universe_id, "campaign_ref": campaign_ref, "location_id": location_id,
+                    "state": value.state}
+
     def delete_map(self, actor, universe_id, map_id, expected_revision, *, campaign_ref=None):
         self._actor(actor, "write")
         return self._with_pending(*self._guard(actor, "map", universe_id, map_id, campaign_ref, "delete",
@@ -897,9 +1222,17 @@ class MapsMixin:
             self.repository._revision(card, patch.expected_revision)
             if patch.name is not None:
                 card.name = patch.name.model_dump()
-            for field in ("visibility", "world"):
-                if getattr(patch, field) is not None:
-                    setattr(card, field, getattr(patch, field))
+            if patch.visibility is not None:
+                card.visibility = patch.visibility
+            if patch.level is not None:
+                if patch.world is not None and patch.world != (patch.level == "world"):
+                    raise DomainError("validation_error", [detail("level", "world_level",
+                                                                  "The world map (world: true) has level world.")])
+                card.level, card.world = patch.level, patch.level == "world"
+            elif patch.world is not None:
+                card.world = patch.world
+                card.level = "world" if patch.world else "region" if card.level == "world" else card.level
+            self._check_level(session, card)
             session.add(card)
             session.flush()
             self._world(session, card)
@@ -923,6 +1256,20 @@ class MapsMixin:
                 notes = card.origin.get("unplaced_notes")
                 if isinstance(notes, list):
                     card.origin = {**card.origin, "unplaced_notes": [note for note in notes if folded(note.get("label")) not in labels]}
+            session.add(card)
+            session.flush()
+            self.repository._journal(session, universe_id, card, "update", before)
+            self.repository._authored(session, universe_id, map_id)
+            return self._map_view(session, card, "full", campaign_ref, lang)
+
+    def _set_map_areas(self, actor, universe_id, map_id, update, campaign_ref, lang):
+        with self.repository.transaction() as session:
+            self._map_writer(session, actor, universe_id, campaign_ref)
+            card = self._map(session, universe_id, map_id)
+            before = self._map_state(session, card)
+            self.repository._revision(card, update.expected_revision)
+            self._check_areas(session, card, update.areas)
+            card.areas = [area.model_dump(mode="json") for area in update.areas]
             session.add(card)
             session.flush()
             self.repository._journal(session, universe_id, card, "update", before)
@@ -957,6 +1304,10 @@ class MapsMixin:
             card = self._map(session, universe_id, map_id)
             before = self._map_state(session, card, image=True)
             self.repository._revision(card, expected_revision)
+            parent = self._links(session, universe_id).get(map_id)
+            if parent is not None:
+                raise DomainError("conflict", [detail("map_id", "map_linked", f"The area {parent[1]['id']} of {parent[0]} "
+                    "opens this map; remove that link first.")])
             for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.map_id == map_id)):
                 session.delete(place)
             session.flush()

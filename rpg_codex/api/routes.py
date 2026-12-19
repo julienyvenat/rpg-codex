@@ -14,7 +14,8 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
-from rpg_codex.domain.maps import FoundryImport, MapGenerate, MapImport, MapPatch, PlacesUpdate, UvttImport, WallsUpdate
+from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
+                                   UvttImport, WallsUpdate)
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
@@ -880,6 +881,11 @@ def map_id(map_slug):
     return 'map/' + map_slug
 
 
+# Carte du monde, lot 0 : vue exacte des joueurs de la campagne pour le MJ et la table (télé), image réduite (téléphone).
+Projection = Annotated[Literal['players'] | None, Query()]
+ImageSize = Annotated[int | None, Query(ge=1)]  # 512, 1024 ou 2048 (contrôlé par le domaine)
+
+
 class AttachRules(StrictModel):
     edition_id: EditionId
     expected_revision: int = Field(ge=1)
@@ -899,8 +905,9 @@ def attach_rules(slug: Slug, value: AttachRules, who: Actor, service: Access, ca
 
 @router.get('/universes/{slug}/maps')
 def list_maps(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
-              limit: Limit = 50, offset: Offset = 0) -> dict:
-    return service.list_maps(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset)
+              limit: Limit = 50, offset: Offset = 0, projection: Projection = None) -> dict:
+    return service.list_maps(who, uid(slug), campaign_ref=campaign_ref, lang=lang, limit=limit, offset=offset,
+                             projection=projection)
 
 
 @router.post('/universes/{slug}/maps/import', status_code=201)
@@ -928,13 +935,16 @@ def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, ca
 
 
 @router.get('/universes/{slug}/maps/{map_slug}')
-def get_map(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
-    return service.get_map(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref, lang=lang)
+def get_map(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en',
+            projection: Projection = None) -> dict:
+    return service.get_map(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref, lang=lang, projection=projection)
 
 
 @router.get('/universes/{slug}/maps/{map_slug}/image', response_class=Response)
-def map_image(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None):
-    content, mime, digest = service.map_image(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref)
+def map_image(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
+              projection: Projection = None, size: ImageSize = None):
+    content, mime, digest = service.map_image(who, uid(slug), map_id(map_slug), campaign_ref=campaign_ref,
+                                              projection=projection, size=size)
     return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store', 'ETag': '"' + digest + '"',
                                                       'X-Content-Type-Options': 'nosniff', 'Vary': 'Authorization, Cookie'})
 
@@ -949,6 +959,20 @@ def update_map(slug: Slug, map_slug: Slug, value: MapPatch, who: Actor, service:
 def set_map_places(slug: Slug, map_slug: Slug, value: PlacesUpdate, who: Actor, service: Access, campaign_ref: Campaign = None,
                    lang: Lang = 'en') -> dict:
     return service.set_map_places(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/maps/{map_slug}/areas')
+def set_map_areas(slug: Slug, map_slug: Slug, value: AreasUpdate, who: Actor, service: Access, campaign_ref: Campaign = None,
+                  lang: Lang = 'en') -> dict:
+    """Zones de la carte (terres, régions, carte qu'elles ouvrent, connues au départ), remplacées d'un bloc (Carte du monde, lot 0)."""
+    return service.set_map_areas(who, uid(slug), map_id(map_slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/place-knowledge/{location_slug}')
+def set_place_knowledge(slug: Slug, location_slug: Slug, value: KnowledgeSet, who: Actor, service: Access,
+                        campaign_ref: Annotated[CampaignRef, Query()]) -> dict:
+    """Lieu entendu ou visité par le groupe de la campagne (MJ seul ; Carte du monde, MO-9, MO-13)."""
+    return service.set_place_knowledge(who, uid(slug), 'location/' + location_slug, value, campaign_ref=campaign_ref)
 
 
 @router.put('/universes/{slug}/maps/{map_slug}/walls')

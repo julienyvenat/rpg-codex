@@ -202,11 +202,12 @@ def test_foundry_scene_import_places_notes_and_keeps_the_others(http):
 
 class FakeMedia:
     def __init__(self):
-        self.calls = []
+        self.calls, self.styles = [], []
         self.pending = False
 
-    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang='en'):
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang='en', style_id='style/world-map'):
         self.calls.append((owner_sub, universe_id, prompt, width, height))
+        self.styles.append(style_id)
         if self.pending:
             raise DomainError('map_generation_pending')
         return {'content': png(width, height), 'mime': 'image/png', 'asset_ref': 'media:asset/' + '1' * 8 + '-1111-1111-1111-' + '1' * 12,
@@ -257,9 +258,9 @@ def test_media_client_polls_the_delegated_job_then_fetches_the_image():
             return httpx.Response(200, content=png(64, 32), headers={'content-type': 'image/png'})
         return httpx.Response(404)
     client = MediaMaps('https://media.example', lambda: 'service-token', transport=httpx.MockTransport(handler), sleep=lambda _: None)
-    result = client.generate_map('user/owner', U, 'Côte', width=512, height=256, lang='fr')
+    result = client.generate_map('user/owner', U, 'Côte', width=512, height=256, lang='fr', style_id='style/region-map')
     assert result['asset_ref'] == 'media:asset/' + asset and result['mime'] == 'image/png'
-    assert seen[0][3] == {'owner_sub': 'user/owner', 'universe_ref': 'codex:' + U,
+    assert seen[0][3] == {'owner_sub': 'user/owner', 'universe_ref': 'codex:' + U, 'style_id': 'style/region-map',
                           'image': {'type': 'map', 'prompt': 'Côte', 'width': 512, 'height': 256, 'lang': 'fr'}}
     assert all(row[2] == 'Bearer service-token' for row in seen)
     # Délai dépassé : `map_generation_pending` ; identifiant rpg-media non canonique : refusé.
