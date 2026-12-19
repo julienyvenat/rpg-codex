@@ -35,7 +35,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
-from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, PlaceKnowledge, UniverseMap, utc_now
+from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, PlaceKnowledge, UniverseMap, UniverseServiceGrant, utc_now
 from .repository import DomainError, current_version_in_session, detail
 from .schemas import SLUG, LocalId, Localized, StrictModel, Visibility
 
@@ -313,8 +313,8 @@ def render_image(content, *, clear=None, max_side=None):
             draw = ImageDraw.Draw(mask)
             for c in clear:
                 draw.polygon([(x * width, y * height) for x, y in zip(c[::2], c[1::2])], fill=255)
-            small = image.resize((max(1, width // 48), max(1, height // 48)), Image.Resampling.BILINEAR)
-            fog = Image.blend(small.resize(image.size, Image.Resampling.BILINEAR), Image.new("RGB", image.size, FOG), 0.6)
+            small = image.resize((max(1, width // 128), max(1, height // 128)), Image.Resampling.BOX)
+            fog = Image.blend(small.resize(image.size, Image.Resampling.BILINEAR), Image.new("RGB", image.size, FOG), 0.75)
             image = Image.composite(image, fog, mask)
         elif kind == "JPEG" and image.mode not in ("RGB", "L"):
             image = image.convert("RGB")
@@ -635,8 +635,13 @@ def match_notes(notes, locations):
     return placed, unplaced
 
 
-_RENDERED: dict[tuple, tuple[bytes, str, str]] = {}  # images réduites ou voilées déjà calculées (les plus anciennes sortent d'abord)
+# Images réduites ou voilées déjà calculées (les plus anciennes sortent d'abord), 64 Mio au plus ; deux calculs à la fois
+# au plus (une image de 40 Mpx occupe plusieurs centaines de Mio pendant le calcul).
+_RENDERED: dict[tuple, tuple[bytes, str, str]] = {}
 _RENDERED_LOCK = threading.Lock()
+_RENDERING = threading.BoundedSemaphore(2)
+RENDERED_BYTES = 64 * 1024 * 1024
+PLAYER_MAX_SIDE = 2048  # image voilée d'un joueur : côté le plus long borné même sans ``size``
 
 
 def iso(value):
@@ -771,8 +776,8 @@ class MapsMixin:
             if state == "secret":
                 continue
             name = self._fields(session, location, revealed, campaign_ref).get("name") if revealed is not None else None
-            if name is None and (place.known or state in ("heard", "visited")):
-                name = location.name  # connu au départ, entendu ou visité : le groupe en connaît le nom
+            if name is None and (place.known or state in ("heard", "visited")) and self._visible_path(location, "name"):
+                name = location.name  # connu au départ, entendu ou visité : le groupe en connaît le nom (si montrable)
             item = {"location_id": place.location_id, "x": place.x, "y": place.y, "name": name, "state": state}
             if state == "heard":
                 item.update(x=heard_position(place.x), y=heard_position(place.y), approximate=True)
@@ -785,8 +790,14 @@ class MapsMixin:
             name = area.get("name")
             if name is None and area.get("location_id"):
                 location = session.get(Entity, {"id": area["location_id"], "universe_id": source})
-                name = location.name if location is not None and location.visibility == "players" else None
-            item = {"id": area["id"], "c": area["c"], "name": name, "state": state}
+                name = location.name if location is not None and location.visibility == "players" and \
+                    self._visible_path(location, "name") else None
+            if state == "heard":  # terre entendue : nom et emplacement approximatif, jamais son contour exact (MO-13)
+                xs, ys = area["c"][::2], area["c"][1::2]
+                item = {"id": area["id"], "x": heard_position(sum(xs) / len(xs)), "y": heard_position(sum(ys) / len(ys)),
+                        "approximate": True, "name": name, "state": state}
+            else:
+                item = {"id": area["id"], "c": area["c"], "name": name, "state": state}
             child = area.get("map_id")
             if child and state in ("known", "visited"):
                 visibility = session.exec(select(UniverseMap.visibility).where(
@@ -861,6 +872,10 @@ class MapsMixin:
             current.areas = self._valid_links(session, current, before.get("areas", []))
         session.add(current)
         session.flush()
+        try:
+            self._check_level(session, current)  # la carte parente a pu changer depuis : on n'inverse jamais l'ordre
+        except DomainError:
+            raise changed from None
         self._restore_places(session, current, before["places"])
         self._world(session, current)
         return current.revision
@@ -1035,16 +1050,22 @@ class MapsMixin:
             image, mime, sha = card.image, card.mime, card.sha256
         if clear is None and size is None:
             return image, mime, sha
+        if clear is not None:
+            size = min(size or PLAYER_MAX_SIDE, PLAYER_MAX_SIDE)
         key = (sha, size, None if clear is None else tuple(tuple(c) for c in clear))
         with _RENDERED_LOCK:
             cached = _RENDERED.get(key)
         if cached is None:
-            content, kind = render_image(image, clear=clear, max_side=size)
-            cached = (content, kind, hashlib.sha256(content).hexdigest())
-            with _RENDERED_LOCK:
-                _RENDERED[key] = cached
-                while len(_RENDERED) > 32:
-                    _RENDERED.pop(next(iter(_RENDERED)))
+            with _RENDERING:
+                with _RENDERED_LOCK:
+                    cached = _RENDERED.get(key)  # calculée pendant l'attente
+                if cached is None:
+                    content, kind = render_image(image, clear=clear, max_side=size)
+                    cached = (content, kind, hashlib.sha256(content).hexdigest())
+                    with _RENDERED_LOCK:
+                        _RENDERED[key] = cached
+                        while sum(len(value[0]) for value in _RENDERED.values()) > RENDERED_BYTES and len(_RENDERED) > 1:
+                            _RENDERED.pop(next(iter(_RENDERED)))
         return cached
 
     # ---- Écriture ----
@@ -1189,6 +1210,10 @@ class MapsMixin:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             if mode != "full" or actor.campaigns.get(campaign_ref) != "gm" or self._version_of(session, universe_id):
                 raise DomainError("forbidden")
+            if actor.token_use == "service":  # une délégation de lecture ne dévoile rien : il faut « reveal »
+                grant = session.get(UniverseServiceGrant, (universe_id, actor.sub, campaign_ref))
+                if grant is None or "reveal" not in grant.operations:
+                    raise DomainError("forbidden")
             self._current(actor, campaign_ref, role="gm")
             self._maps_ready(session)
             location = session.get(Entity, {"id": location_id, "universe_id": universe_id}) \

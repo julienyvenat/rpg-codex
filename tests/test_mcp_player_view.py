@@ -14,7 +14,8 @@ from tests.test_scenarios import hierarchy
 
 CAMPAIGN = 'campaign/a'
 READ_TOOLS = ('search_lore', 'get_location', 'get_npc', 'get_ability', 'get_scene', 'list_scenes',
-              'get_npc_identity')  # identité des PNJ : aperçu joueur (has_portrait seulement)
+              'get_npc_identity',  # identité des PNJ : aperçu joueur (has_portrait seulement)
+              'list_maps', 'get_map')  # carte du monde, lot 0 : projection joueur des cartes
 
 
 @pytest.fixture

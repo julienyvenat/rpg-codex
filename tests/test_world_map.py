@@ -86,7 +86,9 @@ def test_world_map_links_regions_and_players_see_only_known_lands(http, actors):
     access.grant_gm(owner, U, 'user/gm', can_edit=False)
     access.set_place_knowledge(gm, U, 'location/nord', KnowledgeSet(state='heard'), campaign_ref='campaign/a')
     north = access.get_map(reader, U, 'map/monde', campaign_ref='campaign/a', lang='fr')['areas'][1]
-    assert north == {'id': 'nord', 'c': EAST, 'name': {'text': 'Le Nord', 'content_lang': 'fr'}, 'state': 'heard'}
+    # Terre entendue : nom et emplacement approximatif, jamais son contour exact.
+    assert north == {'id': 'nord', 'x': 0.75, 'y': 0.55, 'approximate': True,
+                     'name': {'text': 'Le Nord', 'content_lang': 'fr'}, 'state': 'heard'}
     assert spread(access.map_image(reader, U, 'map/monde', campaign_ref='campaign/a')[0], (0.55, 0.05, 0.95, 0.95)) < 5
     # Une autre campagne n'en sait rien.
     other = actors('user/other', campaigns={'campaign/b': 'player'})
@@ -139,6 +141,15 @@ def test_secret_places_are_never_sent_and_heard_places_are_approximate(http, act
         access.set_place_knowledge(reader, U, 'location/ruine', KnowledgeSet(state='heard'), campaign_ref='campaign/a')
     with failure('not_found'):
         access.set_place_knowledge(gm, U, 'location/absent', KnowledgeSet(state='heard'), campaign_ref='campaign/a')
+    # Un service délégué en lecture seule ne dévoile rien ; avec « reveal », il note comme le MJ.
+    machine = actors('service/gm-agents', campaigns={'campaign/a': 'gm'})
+    access.grant_service(owner, U, 'service/gm-agents', 'campaign/a', ['read'])
+    with failure('forbidden'):
+        access.set_place_knowledge(machine, U, 'location/ruine', KnowledgeSet(state='visited'), campaign_ref='campaign/a')
+    access.revoke_service(owner, U, 'service/gm-agents', 'campaign/a')
+    access.grant_service(owner, U, 'service/gm-agents', 'campaign/a', ['read', 'reveal'])
+    assert access.set_place_knowledge(machine, U, 'location/ruine', KnowledgeSet(state='heard'),
+                                      campaign_ref='campaign/a')['state'] == 'heard'
 
 
 def test_rest_and_mcp_serve_the_same_projection_by_role(http, actors):

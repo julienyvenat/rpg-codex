@@ -76,7 +76,8 @@ nouveau lieu).
 
 **Connaissance du groupe** (par campagne, sous l'univers de base de la carte) : `set_place_knowledge` /
 `PUT /universes/{slug}/place-knowledge/{location_slug}?campaign_ref=` avec `state` `heard` (entendu), `visited` (visité)
-ou `none` (oublie l'état). MJ de la campagne seul (scope `codex:reveal`, même avec un droit de MJ sans édition) ; un lieu
+ou `none` (oublie l'état). MJ de la campagne seul (scope `codex:reveal`, même avec un droit de MJ sans édition ; un compte
+de service doit avoir l'opération `reveal` dans sa délégation, une délégation de lecture seule est refusée) ; un lieu
 de visibilité « gm » est refusé (`validation_error`), comme pour une révélation. Détacher la campagne de l'univers ou
 supprimer le lieu efface ces états.
 
@@ -86,11 +87,15 @@ supprimer le lieu efface ces états.
 |---|---|---|
 | `visited` | noté visité par le MJ | nom et position exacte |
 | `known` | connu au départ (`known`) ou présence révélée dans la campagne | position exacte ; nom (celui de la révélation s'il est révélé) |
+
+Le nom d'un lieu connu au départ, entendu ou visité est celui du lieu, sauf si son champ `name` est réservé au MJ
+(`field_visibility`) : il est alors absent, comme pour une révélation.
 | `heard` | noté entendu par le MJ | nom et emplacement approximatif : centre de sa case de 1/10 de l'image, `approximate: true` (MO-13) |
 | `secret` | sinon, et toujours pour un lieu de visibilité « gm » | rien : ni nom, ni id, ni position (MO-12) |
 
 **État d'une zone** : `known` si `known` au départ, sinon l'état de son `location_id` (`secret` sans lieu). Un joueur ne
-reçoit pas une zone `secret` ; une zone `heard` vient avec son contour et son nom, sans `map_id` ; une zone `known` ou
+reçoit pas une zone `secret` ; une zone `heard` vient avec son nom et un emplacement approximatif (`x`, `y` : centre de la
+case de 1/10 qui contient le centre de la zone, `approximate: true`), sans contour ni `map_id` ; une zone `known` ou
 `visited` vient avec `map_id` si la carte ouverte est `visibility: players`.
 
 **Projection joueur d'une carte** : une carte `visibility: players` sans carte parente, ou dont la zone qui l'ouvre est
@@ -101,10 +106,10 @@ porte son `state` pour la campagne (les zones gardent leur nom `{en, fr}` pour l
 télé) obtient la vue exacte des joueurs avec `projection=players` (REST) ou `view: "player"` (MCP).
 
 **Image** : un joueur reçoit, pour une carte qui a des zones, l'image **voilée côté serveur** hors des zones `known` et
-`visited` (réduction à 1/48 puis voile clair : le détail des terres inconnues et entendues n'est jamais envoyé ; MO-2) ;
-une carte sans zone est servie entière. `?size=512|1024|2048` réduit le côté le plus long pour le téléphone (taille
-gardée si l'image est plus petite) ; l'`ETag` suit l'image servie. Les images calculées sont gardées en mémoire (32 au
-plus).
+`visited` (réduction à 1/128 puis voile clair à 75 % : le détail des terres inconnues et entendues n'est jamais envoyé ;
+MO-2), côté le plus long borné à 2048 px ; une carte sans zone est servie entière. `?size=512|1024|2048` réduit le côté le plus long pour le téléphone (taille
+gardée si l'image est plus petite) ; l'`ETag` suit l'image servie. Les images calculées sont gardées en mémoire (64 Mio
+au plus), deux calculs à la fois au plus.
 
 **Génération** (MO-5) : `generate_map` demande à rpg-media le préréglage du niveau (`style/world-map`,
 `style/region-map`, `style/place-map`). Le style propre à l'univers (direction artistique par univers, P13) n'est pas

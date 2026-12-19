@@ -84,9 +84,9 @@ def test_configuration_and_explicit_cli_migration(tmp_path, monkeypatch, capsys)
     assert main(["db-status"]) == 0
     assert "version: 0" in capsys.readouterr().out
     assert main(["migrate"]) == 0
-    assert "version: 22" in capsys.readouterr().out
+    assert "version: 23" in capsys.readouterr().out
     assert main(["db-status"]) == 0
-    assert "version: 22" in capsys.readouterr().out
+    assert "version: 23" in capsys.readouterr().out
     monkeypatch.setenv("CODEX_DATABASE_URL", "postgresql+psycopg://user:secret@127.0.0.1:1/db?connect_timeout=1")
     with pytest.raises(SystemExit) as error:
         main(["db-status"])
