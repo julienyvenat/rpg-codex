@@ -202,11 +202,12 @@ def test_foundry_scene_import_places_notes_and_keeps_the_others(http):
 
 class FakeMedia:
     def __init__(self):
-        self.calls = []
+        self.calls, self.styles = [], []
         self.pending = False
 
-    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang='en'):
+    def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang='en', style_id='style/world-map'):
         self.calls.append((owner_sub, universe_id, prompt, width, height))
+        self.styles.append(style_id)
         if self.pending:
             raise DomainError('map_generation_pending')
         return {'content': png(width, height), 'mime': 'image/png', 'asset_ref': 'media:asset/' + '1' * 8 + '-1111-1111-1111-' + '1' * 12,
@@ -257,9 +258,9 @@ def test_media_client_polls_the_delegated_job_then_fetches_the_image():
             return httpx.Response(200, content=png(64, 32), headers={'content-type': 'image/png'})
         return httpx.Response(404)
     client = MediaMaps('https://media.example', lambda: 'service-token', transport=httpx.MockTransport(handler), sleep=lambda _: None)
-    result = client.generate_map('user/owner', U, 'Côte', width=512, height=256, lang='fr')
+    result = client.generate_map('user/owner', U, 'Côte', width=512, height=256, lang='fr', style_id='style/region-map')
     assert result['asset_ref'] == 'media:asset/' + asset and result['mime'] == 'image/png'
-    assert seen[0][3] == {'owner_sub': 'user/owner', 'universe_ref': 'codex:' + U,
+    assert seen[0][3] == {'owner_sub': 'user/owner', 'universe_ref': 'codex:' + U, 'style_id': 'style/region-map',
                           'image': {'type': 'map', 'prompt': 'Côte', 'width': 512, 'height': 256, 'lang': 'fr'}}
     assert all(row[2] == 'Bearer service-token' for row in seen)
     # Délai dépassé : `map_generation_pending` ; identifiant rpg-media non canonique : refusé.
@@ -292,7 +293,7 @@ def test_migration_13_adds_maps_and_the_declared_system(engine):
             connection.exec_driver_sql('ALTER TABLE codex_universe DROP COLUMN IF EXISTS rules_system')
         connection.exec_driver_sql("INSERT INTO codex_universe (id, owner_sub, edition_id, name, revision, created_at, updated_at) "
                                    "VALUES ('universe/old', 'user/owner', 'dnd5e-srd-5.2.1', '{\"en\": \"Old\"}', 1, '2026-01-01', '2026-01-01')")
-    assert migrate(engine) == 22 and current_version(engine) == 22 and migrate(engine) == 22
+    assert migrate(engine) == 23 and current_version(engine) == 23 and migrate(engine) == 23
     assert 'rules_system' in {column['name'] for column in inspect(engine).get_columns('codex_universe')}
     assert {'codex_map', 'codex_map_place'} <= set(inspect(engine).get_table_names())
     for table in ('codex_pending_change', 'codex_write_journal'):  # les cartes entrent dans l'avant / après et l'annulation

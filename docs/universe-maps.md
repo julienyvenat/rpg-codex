@@ -29,7 +29,8 @@ sinon `map_image_invalid`.
 
 Lieux placés : `x`, `y` dans [0, 1], origine en haut à gauche. `place_locations` place, déplace ou retire (`remove`)
 d'un bloc ; les autres lieux ne bougent pas. Supprimer un lieu retire ses placements. Une carte au plus est la carte du
-monde (`world: true`) affichée par la table.
+monde (`world: true`) affichée par la table. Niveaux, zones et connaissance du groupe : voir
+[carte du monde et voyages](#carte-du-monde-et-voyages-lot-0).
 
 Droits : écriture par le créateur et ses co-créateurs (mêmes contrôles que les éléments), `expected_revision` à chaque
 modification. Lecture complète pour qui lit tout l'univers ; un joueur ne voit qu'une carte `visibility: players` et,
@@ -43,11 +44,82 @@ lieu glissé dans le Studio) reçoit `pending_change` : rien n'est écrit tant q
 carte du monde et lieux d'avant, ou recrée la carte supprimée avec son image (un lieu supprimé depuis ne revient pas).
 
 Archives : les cartes ne sont pas encore exportées dans l'archive d'un univers (v1) ; exporter puis importer un univers
-ne les reprend pas.
+ne les reprend pas (images jusqu'à 16 Mio chacune pour une archive bornée à 20 Mio : à traiter à part).
 
 Studio : vue « Cartes » (import PNG, Foundry ou Universal VTT, génération, lieux déplaçables à la souris ou au clavier).
 
 Murs, portes, fenêtres et lumières de chaque carte (import, dessin, droits) : voir [murs](walls.md).
+
+## Carte du monde et voyages (lot 0)
+
+CDC « Carte du monde et voyages », lot 0 (MO-1 à MO-3, MO-5, MO-12, MO-13 côté données). Migration 23 : colonnes `level`
+et `areas` de `codex_map` (la carte du monde existante devient `world`, les autres `place`, zones vides), `known` de
+`codex_map_place` (faux), table `codex_place_knowledge`. Lancer `rpg-codex migrate` avant de démarrer la nouvelle version.
+
+**Niveau** (`level`) : `world` (mappemonde vue de dessus, la carte du monde de la table : `world: true` et `level:
+"world"` vont ensemble), `region` (carte de région en vue oblique peinte) ou `place` (plan de lieu, battlemap). À la
+création, absent = `world` pour la carte du monde, `place` sinon. Rendre une autre carte « monde » fait de l'ancienne une
+carte de région, sauf si ses zones ouvrent déjà des cartes (`conflict` `world_map_linked` : retirer les liens d'abord).
+
+**Zones** (`areas`, `set_map_areas` / `PUT …/areas`, remplacées d'un bloc, 200 au plus) :
+`{id, c, name?, location_id?, map_id?, known}`. `c` est un contour fermé `[x0, y0, x1, y1, …]` (3 points au moins) en
+fractions de l'image ; `location_id` est le lieu de l'univers que la zone représente (région, royaume) ; `map_id` est la
+carte plus détaillée qu'ouvre un clic sur la zone (zone cliquable) ; `known: true` en fait une terre connue de tous dès
+le départ (MO-1). Règles : une zone n'ouvre qu'une carte de niveau plus détaillé (monde → région → lieu,
+`validation_error` `level_order`) ; une carte est ouverte par une seule zone de l'univers (`conflict` `already_linked`),
+qui est sa **carte parente** (`parent: {map_id, area_id}` dans la vue, pour le fil d'Ariane) ; une carte ouverte par une
+zone ne se supprime pas (`conflict` `map_linked`) ; changer un niveau ne casse jamais cet ordre. Supprimer un lieu retire
+son `location_id` des zones. L'annulation d'une écriture de l'IA rétablit les zones, sans les liens devenus impossibles.
+
+**Lieux connus au départ** : `place_locations` accepte `known: true` par lieu placé (absent : inchangé, faux pour un
+nouveau lieu).
+
+**Connaissance du groupe** (par campagne, sous l'univers de base de la carte) : `set_place_knowledge` /
+`PUT /universes/{slug}/place-knowledge/{location_slug}?campaign_ref=` avec `state` `heard` (entendu), `visited` (visité)
+ou `none` (oublie l'état). MJ de la campagne seul (scope `codex:reveal`, même avec un droit de MJ sans édition ; un compte
+de service doit avoir l'opération `reveal` dans sa délégation, une délégation de lecture seule est refusée) ; un lieu
+de visibilité « gm » est refusé (`validation_error`), comme pour une révélation. Détacher la campagne de l'univers ou
+supprimer le lieu efface ces états.
+
+**État d'un lieu placé pour le groupe** (`state`, du plus fort au plus faible) :
+
+| État | Quand | Ce que reçoit un joueur |
+|---|---|---|
+| `visited` | noté visité par le MJ | nom et position exacte |
+| `known` | connu au départ (`known`) ou présence révélée dans la campagne | position exacte ; nom (celui de la révélation s'il est révélé) |
+
+Le nom d'un lieu connu au départ, entendu ou visité est celui du lieu, sauf si son champ `name` est réservé au MJ
+(`field_visibility`) : il est alors absent, comme pour une révélation.
+| `heard` | noté entendu par le MJ | nom et emplacement approximatif : centre de sa case de 1/10 de l'image, `approximate: true` (MO-13) |
+| `secret` | sinon, et toujours pour un lieu de visibilité « gm » | rien : ni nom, ni id, ni position (MO-12) |
+
+**État d'une zone** : `known` si `known` au départ, sinon l'état de son `location_id` (`secret` sans lieu). Un joueur ne
+reçoit pas une zone `secret` ; une zone `heard` vient avec son nom et un emplacement approximatif (`x`, `y` : centre de la
+case de 1/10 qui contient le centre de la zone, `approximate: true`), sans contour ni `map_id` ; une zone `known` ou
+`visited` vient avec `map_id` si la carte ouverte est `visibility: players`.
+
+**Projection joueur d'une carte** : une carte `visibility: players` sans carte parente, ou dont la zone qui l'ouvre est
+`known` ou `visited` sur une carte que le joueur voit ; sinon `not_found` (carte et image). Champs : `level`, `parent`,
+`places` (`location_id`, `x`, `y`, `name`, `state`, `approximate`), `areas` (`id`, `c`, `name`, `state`, `map_id`) ; jamais
+`origin`, murs, lumières ni zones secrètes. Le MJ et le créateur voient tout ; avec `campaign_ref`, chaque lieu et zone
+porte son `state` pour la campagne (les zones gardent leur nom `{en, fr}` pour l'édition). Le MJ (ou la table, pour la
+télé) obtient la vue exacte des joueurs avec `projection=players` (REST) ou `view: "player"` (MCP).
+
+**Image** : un joueur reçoit, pour une carte qui a des zones, l'image **voilée côté serveur** hors des zones `known` et
+`visited` (réduction à 1/128 puis voile clair à 75 % : le détail des terres inconnues et entendues n'est jamais envoyé ;
+MO-2), côté le plus long borné à 2048 px ; une carte sans zone est servie entière. `?size=512|1024|2048` réduit le côté le plus long pour le téléphone (taille
+gardée si l'image est plus petite) ; l'`ETag` suit l'image servie. Les images calculées sont gardées en mémoire (64 Mio
+au plus), deux calculs à la fois au plus.
+
+**Génération** (MO-5) : `generate_map` demande à rpg-media le préréglage du niveau (`style/world-map`,
+`style/region-map`, `style/place-map`). Le style propre à l'univers (direction artistique par univers, P13) n'est pas
+encore pris en compte. **Import** : Inkarnate, Wonderdraft ou un dessin du créateur s'importent en PNG, JPEG ou WebP
+(`import_map`) ; le Studio dessine ensuite les zones et les liens.
+
+**Studio** (vue « Cartes ») : niveau de la carte, lieux connus de tous au départ, zones (rectangle glissé sur la carte,
+nom, lieu représenté, carte ouverte d'un clic, terre connue), lien vers la carte parente.
+
+Univers sans carte : la liste des cartes est vide ; la table montre alors la liste des lieux connus (lot 1).
 
 ## Univers en texte seul (lot 8)
 
@@ -66,7 +138,8 @@ Murs, portes, fenêtres et lumières de chaque carte (import, dessin, droits) : 
 
 REST : voir [rest.md](rest.md#univers-par-chat--cartes-et-texte-seul-lots-6-et-8). MCP (outils d'écriture du
 créateur) : `list_rule_editions`, `attach_rules_system`, `list_maps`, `get_map`, `generate_map`, `import_map`,
-`import_foundry_scene`, `place_locations`, `update_map`, `delete_map`. Le profil « créateur d'univers » de la
+`import_foundry_scene`, `place_locations`, `update_map`, `delete_map`, `set_map_areas` ; outil du MJ :
+`set_place_knowledge`. Le profil « créateur d'univers » de la
 passerelle rpg-gm-agents doit les exposer.
 
 Déploiement : le compte de service `codex` du hub doit recevoir `rpg-media: media:generate, media:read` en plus de ses

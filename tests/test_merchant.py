@@ -99,7 +99,7 @@ def test_migration_18_accepts_merchants(tmp_path, actors):
     access.store_prepared_elements(agent, U, "scene/dock", submit(0, *five()))
     with failure("schema_not_initialized"):
         access.store_prepared_elements(agent, U, "scene/dock", submit(0, merchant()))
-    assert migrate(engine) == 22
+    assert migrate(engine) == 23
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     access.store_prepared_elements(agent, U, "scene/dock", submit(0, merchant()))
     assert access.list_prepared_elements(owner, U, owner_id="scene/dock")["total"] == 6

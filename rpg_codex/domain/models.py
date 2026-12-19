@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Float, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, String, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 DEFAULT_WALL_HEIGHT = 3.0  # mètres : hauteur d'un mur sans réglage (CDC « Hauteur et altitude », HA-7)
@@ -181,6 +181,7 @@ class UniverseMap(Versioned, table=True):
         CheckConstraint("visibility IN ('gm','players')", name="codex_map_visibility"),
         CheckConstraint("mime IN ('image/png','image/jpeg','image/webp')", name="codex_map_mime"),
         CheckConstraint("width > 0 AND height > 0", name="codex_map_size"),
+        CheckConstraint("level IN ('world','region','place')", name="codex_map_level"),
         CheckConstraint("revision >= 1"),
     )
     id: str = Field(primary_key=True, max_length=200)
@@ -189,6 +190,10 @@ class UniverseMap(Versioned, table=True):
     source: str
     visibility: str = "gm"
     world: bool = False
+    # Carte du monde et voyages, lot 0 (MO-1, MO-3) : niveau ``world`` (la carte du monde, ``world`` vrai), ``region`` ou
+    # ``place`` ; zones de la carte (``maps.Area`` : contour, terre connue au départ, carte plus détaillée qu'elle ouvre).
+    level: str = Field(default="place", sa_column=Column(String(10), nullable=False, server_default="place"))
+    areas: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False, server_default="[]"))
     mime: str = Field(max_length=20)
     width: int
     height: int
@@ -221,6 +226,24 @@ class MapPlace(SQLModel, table=True):
     location_id: str = Field(primary_key=True, max_length=200, index=True)
     x: float
     y: float
+    # Connu de tous dès le départ de chaque campagne (Carte du monde, lot 0, MO-1) ; sinon secret jusqu'à sa découverte.
+    known: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default=text("false")))
+
+
+class PlaceKnowledge(SQLModel, table=True):
+    """Ce que le groupe d'une campagne sait d'un lieu en plus des révélations (Carte du monde, MO-9, MO-13) : ``heard``
+    (entendu : nom et emplacement approximatif) ou ``visited`` (visité : nom et position exacte). Rangé sous l'univers de
+    base de la carte, comme ses lieux placés ; effacé avec le lieu ou avec le rattachement de la campagne."""
+    __tablename__ = "codex_place_knowledge"
+    __table_args__ = (
+        CheckConstraint("state IN ('heard','visited')", name="codex_place_knowledge_state"),
+    )
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, max_length=200)
+    location_id: str = Field(primary_key=True, max_length=200)
+    state: str = Field(max_length=10)
+    updated_by: str = Field(max_length=200)
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
 class HouseRule(Versioned, table=True):
