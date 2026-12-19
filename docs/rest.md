@@ -125,7 +125,7 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `POST /universes/{slug}/maps/foundry` | Scène Foundry VTT (`scene`) et son image de fond (`image_base64`). 201. |
 | `POST /universes/{slug}/maps/generate` | Carte générée par rpg-media (`prompt`, `width`, `height`) ; 503 `map_generation_pending` : rappeler à l'identique. 201. |
 | `GET /universes/{slug}/maps/{map_slug}`, `GET …/image` | Carte et son image. |
-| `PATCH /universes/{slug}/maps/{map_slug}` | `{expected_revision, name?, visibility?, world?}`. |
+| `PATCH /universes/{slug}/maps/{map_slug}` | `{expected_revision, name?, visibility?, world?, level?}`. |
 | `PUT /universes/{slug}/maps/{map_slug}/places` | `{expected_revision, places, remove}` : place, déplace ou retire des lieux. |
 | `DELETE /universes/{slug}/maps/{map_slug}?expected_revision=` | Supprime la carte et ses placements. 204. |
 | `GET`, `POST /universes/{slug}/random-tables`, `GET`, `PATCH`, `DELETE …/random-tables/{table}`, `GET …/{table}/rules-context` | Tables aléatoires de l'univers, vue MJ seule (un joueur : 403) ; voir [tables aléatoires](random-tables.md). |
@@ -134,6 +134,9 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `POST /universes/{slug}/maps/uvtt` | Fichier Universal VTT (`uvtt`, image incluse ou `image_base64`) avec murs, portes et lumières. 201. |
 | `PUT /universes/{slug}/maps/{map_slug}/walls` | `{expected_revision, walls?, lights?, difficult_terrain?, elevation_zones?, wall_height?}` : remplace les murs, les lumières, le terrain difficile, les zones d'altitude et/ou la hauteur par défaut des murs (outil de dessin du Studio). |
 | `POST /universes/{slug}/maps/{map_slug}/walls/detect` | Murs et portes proposés par l'IA (lot 2) ; rien n'est enregistré. 503 `wall_detection_unavailable` / `wall_detection_busy` sans le PC de calcul. |
+| `PUT /universes/{slug}/maps/{map_slug}/areas` | `{expected_revision, areas}` : zones de la carte (terres, régions, carte qu'elles ouvrent, connues au départ), d'un bloc (CDC Carte du monde, lot 0). |
+| `PUT /universes/{slug}/place-knowledge/{location_slug}?campaign_ref=` | `{state: heard \| visited \| none}` : lieu entendu ou visité par le groupe ; MJ de la campagne seul. |
+| `GET …/maps`, `GET …/maps/{map_slug}`, `GET …/image` avec `projection=players&campaign_ref=` | Vue exacte des joueurs de la campagne pour le MJ et la table (télé) ; `GET …/image?size=512\|1024\|2048` : image réduite pour le téléphone. |
 
 Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md).
 

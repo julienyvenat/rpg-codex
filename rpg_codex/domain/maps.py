@@ -754,12 +754,13 @@ class MapsMixin:
                     item["state"] = self._place_state(session, source, campaign_ref, place.location_id, place.known,
                                                       knowledge)[0]
                 view["places"].append(item)
-            view["areas"] = [{**area, **({"state": self._area_state(session, source, campaign_ref, area, knowledge)}
-                                         if campaign_ref else {})} for area in card.areas]
             view["origin"] = card.origin  # prompt, fichier, notes non placées, rapport d'import : vue créateur/MJ seulement
+            # Zones telles qu'enregistrées (noms en/fr, pour l'édition d'un bloc), avec leur état dans la campagne demandée.
+            areas = [{**area, **({"state": self._area_state(session, source, campaign_ref, area, knowledge)}
+                                 if campaign_ref else {})} for area in card.areas]
             # Murs, lumières (secrets et difficultés compris) et terrain difficile : jamais à un joueur ; la table lui envoie
             # ce qu'il voit.
-            return {**self._localize(view, lang), "walls": card.walls, "lights": card.lights,
+            return {**self._localize(view, lang), "areas": areas, "walls": card.walls, "lights": card.lights,
                     "difficult_terrain": card.difficult_terrain, "elevation_zones": card.elevation_zones,
                     "wall_height": card.wall_height, "lang": lang}
         # Projection joueur : un lieu secret ou une terre inconnue n'apparaît pas du tout (ni nom, ni position, ni lien).
@@ -945,7 +946,7 @@ class MapsMixin:
                          "world → region → place.")
                 if zone.map_id in opened or zone.map_id in links:
                     fail(f"areas.{index}.map_id", "conflict", "already_linked",
-                         "This map is already opened by another area; a map has one parent zone.")
+                         "This map is already opened by another area; a map has one parent area.")
                 opened.add(zone.map_id)
 
     def _valid_links(self, session, card, areas):

@@ -107,6 +107,7 @@ def test_import_png_place_drag_and_nudge_a_location(studio, tmp_path):
     assert placed.value.status == 200
     pin = page.get_by_role('button', name='Trouville : glisser, ou flèches du clavier, pour déplacer')
     pin.wait_for()
+    page.locator('.map-stage').scroll_into_view_if_needed()  # le bouton « Placer au centre » est sous la carte
     stage = page.locator('.map-stage').bounding_box()
     box = pin.bounding_box()
     page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] - 2)
@@ -124,10 +125,52 @@ def test_import_png_place_drag_and_nudge_a_location(studio, tmp_path):
         page.keyboard.press('ArrowRight')
     moved = access.get_map(owner, U, card['id'])
     assert abs(moved['places'][0]['x'] - (place['x'] + 0.01)) < 1e-6 and moved['revision'] == 4
+    page.get_by_label('Niveau de la carte').select_option('world')
     with page.expect_response(lambda r: r.request.method == 'PATCH' and '/maps/' in r.url):
-        page.get_by_role('button', name='En faire la carte du monde', exact=True).click()
-    page.get_by_text('carte du monde de la table', exact=False).wait_for()
+        page.get_by_role('button', name='Changer le niveau', exact=True).click()
+    page.get_by_text('Carte du monde de la table', exact=False).wait_for()
     assert access.get_map(owner, U, card['id'])['world'] is True
+    assert errors == []
+
+
+def test_draw_a_known_area_that_opens_a_region_map(studio, tmp_path):
+    """Carte du monde et voyages, lot 0 : le créateur dessine une zone sur la mappemonde, la dit connue de tous et la relie
+    à la carte de la région ; un clic sur la zone ouvre ensuite la région, qui remonte au monde."""
+    page, origin, access, owner, errors = studio
+    from rpg_codex.domain.maps import MapImport
+    image = png_file(tmp_path).read_bytes()
+    import base64
+    for slug, level, world in (('monde', 'world', True), ('royaume', 'region', False)):
+        access.import_map(owner, U, MapImport(id='map/' + slug, name={'en': slug.title(), 'fr': slug.title()}, level=level,
+                                              world=world, image_base64=base64.b64encode(image).decode()))
+    open_studio(page, origin)
+    page.get_by_role('button', name='Cartes', exact=True).click()
+    page.get_by_role('button', name='Monde · carte du monde', exact=True).wait_for()
+    page.wait_for_load_state('networkidle')  # la liste des cartes n'est plus redessinée
+    page.get_by_role('button', name='Monde · carte du monde', exact=True).click()
+    page.get_by_role('button', name='Dessiner une zone', exact=True).click()
+    page.get_by_role('button', name='Glissez sur la carte…', exact=True).wait_for()
+    page.locator('.map-stage').scroll_into_view_if_needed()
+    stage = page.locator('.map-stage').bounding_box()
+    page.mouse.move(stage['x'] + stage['width'] * 0.1, stage['y'] + stage['height'] * 0.1)
+    page.mouse.down()
+    page.mouse.move(stage['x'] + stage['width'] * 0.5, stage['y'] + stage['height'] * 0.9, steps=6)
+    page.mouse.up()
+    page.get_by_label('Nom (en)').fill('Kingdom')
+    page.get_by_label('Connue de tous dès le départ').check()
+    page.get_by_label('Carte ouverte d’un clic').select_option('map/royaume')
+    with page.expect_response(lambda r: r.request.method == 'PUT' and r.url.split('?')[0].endswith('/areas')) as saved:
+        page.get_by_role('button', name='Enregistrer les zones', exact=True).click()
+    assert saved.value.status == 200, saved.value.text()
+    area = access.get_map(owner, U, 'map/monde')['areas'][0]
+    assert (area['name']['en'], area['known'], area['map_id']) == ('Kingdom', True, 'map/royaume')
+    assert abs(area['c'][0] - 0.1) < 0.02 and abs(area['c'][5] - 0.9) < 0.02
+    page.get_by_text('Zones enregistrées.', exact=False).wait_for()
+    page.locator('.map-areas polygon').first.click()  # le créateur choisit la zone, puis ouvre sa carte
+    page.get_by_role('button', name='Ouvrir la carte liée', exact=True).click()
+    page.get_by_role('heading', name='Royaume', exact=True).wait_for()
+    page.get_by_role('button', name='↑ Carte parente', exact=True).click()
+    page.get_by_role('heading', name='Monde', exact=True).wait_for()
     assert errors == []
 
 

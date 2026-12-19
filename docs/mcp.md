@@ -113,6 +113,9 @@ et du membership MJ actuel. Aucune autorité implicite attachée au nom d'un out
 `import_foundry_scene`, `place_locations`, `update_map`, `delete_map` : mêmes droits et validations que REST,
 provenance « ai » avec `conversation_id`. Règles : [cartes et texte seul](universe-maps.md).
 `import_universal_vtt` et `set_map_walls` (murs, portes, fenêtres, lumières, terrain difficile, zones d'altitude et hauteur des murs d'une carte) : voir [murs](walls.md).
+Carte du monde et voyages, lot 0 : `set_map_areas` (zones d'une carte, outil du créateur) et `set_place_knowledge`
+(lieu entendu ou visité par le groupe, MJ de la campagne, scope `codex:reveal`) ; `list_maps` et `get_map` acceptent
+`view: "player"` (projection joueur de la campagne). Voir [cartes](universe-maps.md#carte-du-monde-et-voyages-lot-0).
 
 ### Vue joueur (`view`)
 
