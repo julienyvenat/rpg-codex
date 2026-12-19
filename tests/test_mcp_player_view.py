@@ -115,13 +115,18 @@ def test_view_never_elevates_a_player(lore):
     assert searched['structuredContent']['items'] == []
 
 
+def contract(schema):
+    # `title` est ajouté (mcp < 2.4) ou non (mcp >= 2.4) par la bibliothèque : il ne fait pas partie du contrat.
+    return {key: value for key, value in schema.items() if key != 'title'}
+
+
 def test_view_is_a_closed_enum_on_read_tools_only(lore):
     client, token, access, membership, owner = lore
     tools = {row['name']: row for row in rpc(client, 'tools/list')['tools']}
     for name, row in tools.items():
         assert ('view' in row['inputSchema']['properties']) == (name in READ_TOOLS), name
         assert row['inputSchema']['additionalProperties'] is False
-    assert tools['get_location']['inputSchema']['properties']['view'] == {'default': 'gm', 'enum': ['gm', 'player'], 'title': 'View', 'type': 'string'}
+    assert contract(tools['get_location']['inputSchema']['properties']['view']) == {'default': 'gm', 'enum': ['gm', 'player'], 'type': 'string'}
     for bad in ('admin', 'PLAYER', '', None, True):
         error = location(client, 'port', view=bad)
         assert code(error) == 'validation_error' and 'admin' not in json.dumps(error['structuredContent'])
@@ -224,7 +229,7 @@ def test_get_ability_view_schema_is_closed_and_still_checks_delegation(abilities
     client, token, access, membership, owner = abilities
     tools = {row['name']: row for row in rpc(client, 'tools/list')['tools']}
     props = tools['get_ability']['inputSchema']
-    assert props['properties']['view'] == {'default': 'gm', 'enum': ['gm', 'player'], 'title': 'View', 'type': 'string'}
+    assert contract(props['properties']['view']) == {'default': 'gm', 'enum': ['gm', 'player'], 'type': 'string'}
     assert props['additionalProperties'] is False and 'view' in tools['get_ability']['description']
     for bad in ('admin', 'PLAYER', '', None, True):
         assert code(get_ability(client, 'open', view=bad)) == 'validation_error'
