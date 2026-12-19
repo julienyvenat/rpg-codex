@@ -559,7 +559,7 @@ class MapsMixin:
     """Méthodes de l'AccessService pour les cartes (mêmes contrôles d'acteur et de contexte que les entités)."""
 
     def _maps_ready(self, session):
-        if current_version_in_session(session) < 20:  # murs et lumières : migration 15 ; terrain : 19 ; altitude : 20
+        if current_version_in_session(session) < 23:  # murs : migration 15 ; terrain : 19 ; altitude : 20 ; niveaux, zones : 23
             raise DomainError("schema_not_initialized")
 
     def _map(self, session, universe_id, map_id):

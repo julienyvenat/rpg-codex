@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PreparationRequest, PreparedElement, Provenance, Relation,
+from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -38,6 +38,7 @@ MIGRATION_TABLES = {
     20: (),  # zones d'altitude et hauteur des murs des cartes, CDC Hauteur et altitude, lot 2 (HA-5, HA-7)
     21: ("codex_random_table",),  # tables aléatoires des univers, CDC Tables aléatoires, lot 0 (TA-2 à TA-4)
     22: (),  # proposition des tables par l'IA, CDC Tables aléatoires, lot 1 (TA-2) : tâche « random_tables »
+    23: ("codex_place_knowledge",),  # niveaux, zones, lieux connus et entendus, CDC Carte du monde et voyages, lot 0
 }
 
 
@@ -451,8 +452,10 @@ def _map_walls_v15(connection):
     quote = connection.dialect.identifier_preparer.quote
     # Les colonnes des migrations 19 et 20 manquent aussi à une table antérieure aux murs : la reconstruction les ajoute
     # vides (hauteur de mur par défaut : 3 m).
-    columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain", "elevation_zones")
-                        else str(DEFAULT_WALL_HEIGHT) if value.name == "wall_height" else quote(value.name)
+    # Idem pour le niveau et les zones de la migration 23 (la carte du monde est de niveau « world »).
+    columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain", "elevation_zones", "areas")
+                        else str(DEFAULT_WALL_HEIGHT) if value.name == "wall_height"
+                        else "CASE WHEN world THEN 'world' ELSE 'place' END" if value.name == "level" else quote(value.name)
                         for value in table.columns)
     _sqlite_rebuild(connection, table, columns)
     connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
@@ -489,6 +492,29 @@ def _map_elevation_v20(connection):
         connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {name} {definition}")
         if postgresql:
             connection.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN {name} DROP DEFAULT")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 23 (CDC « Carte du monde et voyages », lot 0) : niveau de chaque carte (la carte du monde existante devient
+# « world », les autres « place »), zones des cartes (vides), lieux placés connus au départ (aucun) et connaissance des
+# lieux par campagne (table neuve).
+# ---------------------------------------------------------------------------------------------------------------------
+def _world_maps_v23(connection):
+    # Une base créée d'un coup porte déjà les colonnes : la migration 13 crée les tables depuis le modèle courant.
+    PlaceKnowledge.__table__.create(connection)
+    postgresql = connection.dialect.name == "postgresql"
+    present = {value["name"] for value in inspect(connection).get_columns("codex_map")}
+    if "level" not in present:
+        check = "" if postgresql else " CHECK (level IN ('world','region','place'))"
+        connection.exec_driver_sql(f"ALTER TABLE codex_map ADD COLUMN level VARCHAR(10) NOT NULL DEFAULT 'place'{check}")
+        if postgresql:
+            connection.exec_driver_sql("ALTER TABLE codex_map ADD CONSTRAINT codex_map_level "
+                                       "CHECK (level IN ('world','region','place'))")
+        connection.exec_driver_sql("UPDATE codex_map SET level = 'world' WHERE world")
+    if "areas" not in present:
+        connection.exec_driver_sql("ALTER TABLE codex_map ADD COLUMN areas JSON NOT NULL DEFAULT '[]'")
+    if "known" not in {value["name"] for value in inspect(connection).get_columns("codex_map_place")}:
+        connection.exec_driver_sql("ALTER TABLE codex_map_place ADD COLUMN known BOOLEAN NOT NULL DEFAULT false")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -550,6 +576,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _map_terrain_v19(connection)
             elif version == 20:
                 _map_elevation_v20(connection)
+            elif version == 23:
+                _world_maps_v23(connection)
             elif version == 22:
                 _task_kinds(connection)  # tâche « random_tables » (CDC Tables aléatoires, lot 1)
             else:

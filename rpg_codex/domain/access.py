@@ -22,7 +22,7 @@ from .pending import PendingMixin
 from .tasks import TasksMixin
 from .identities import IdentitiesMixin
 from .visual_effects import VisualEffectsMixin
-from .models import CampaignUniverse, Entity, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
+from .models import CampaignUniverse, Entity, PlaceKnowledge, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
@@ -31,7 +31,7 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
                     IdentitiesMixin, VisualEffectsMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -860,6 +860,10 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref)):
                 self._delete_revelation(session, revelation)
+            if current_version_in_session(session) >= 23:  # lieux entendus ou visités (Carte du monde, lot 0)
+                for row in session.exec(select(PlaceKnowledge).where(
+                        PlaceKnowledge.universe_id == universe_id, PlaceKnowledge.campaign_ref == campaign_ref)):
+                    session.delete(row)
             for grant in session.exec(select(UniverseServiceGrant).where(
                     UniverseServiceGrant.universe_id == universe_id, UniverseServiceGrant.campaign_ref == campaign_ref)):
                 self.repository._reserved(session, universe_id, grant.id).deleted = True

@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
-from .models import (Entity, MapPlace, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+from .models import (Entity, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
                      Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
                       UniverseCreate, UniversePatch, rules_system_issue)
@@ -79,7 +79,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -466,15 +466,26 @@ class Repository:
 
     @staticmethod
     def _unplace(session, universe_id, location_id):
-        """A deleted location leaves every map it was placed on; each such map gets a new revision."""
-        if current_version_in_session(session) < 15:  # table des cartes au modèle courant (murs, migration 15)
+        """A deleted location leaves every map it was placed on, and the map areas it named; each such map gets a new
+        revision. What campaigns knew of it (heard, visited) goes with it."""
+        if current_version_in_session(session) < 23:  # table des cartes au modèle courant (niveaux et zones, migration 23)
             return
+        changed = {}
         for place in session.exec(select(MapPlace).where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id)):
-            card = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})
+            changed[place.map_id] = session.get(UniverseMap, {"id": place.map_id, "universe_id": universe_id})
+            session.delete(place)
+        for card in session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id)):
+            if any(area.get("location_id") == location_id for area in card.areas):
+                card.areas = [{**area, "location_id": None} if area.get("location_id") == location_id else area
+                              for area in card.areas]
+                changed[card.id] = card
+        for card in changed.values():
             card.revision += 1
             card.updated_at = utc_now()
             session.add(card)
-            session.delete(place)
+        for row in session.exec(select(PlaceKnowledge).where(PlaceKnowledge.universe_id == universe_id,
+                                                             PlaceKnowledge.location_id == location_id)):
+            session.delete(row)
         session.flush()
 
     def delete_relation(self, universe_id: str, relation_id: str, expected_revision: int):

@@ -112,7 +112,7 @@ def test_migration_19_adds_difficult_terrain_to_existing_maps(engine):
                                    "sha256, image, origin, revision, created_at, updated_at, walls, lights) VALUES ('map/old', "
                                    "'universe/old', '{\"en\": \"Old\"}', 'png', 'gm', false, 'image/png', 10, 10, 'x', X'00', "
                                    "'{}', 1, '2026-01-01', '2026-01-01', '[]', '[]')")
-        connection.exec_driver_sql("INSERT INTO codex_map_place VALUES ('universe/old', 'map/old', 'location/inn', 0.5, 0.5)")
+        connection.exec_driver_sql("INSERT INTO codex_map_place (universe_id, map_id, location_id, x, y) VALUES ('universe/old', 'map/old', 'location/inn', 0.5, 0.5)")
     assert migrate(engine, target_version=19) == 19 and current_version(engine) == 19 and migrate(engine, target_version=19) == 19
     assert 'difficult_terrain' in {column['name'] for column in inspect(engine).get_columns('codex_map')}
     with engine.connect() as connection:
