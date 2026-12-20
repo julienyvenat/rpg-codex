@@ -8,6 +8,7 @@ import tomllib
 import pytest
 
 from rpg_codex.demo import package
+from rpg_codex.domain.maps import AreasUpdate, MapImport
 from rpg_codex.domain.random_tables import RandomTableCreate
 from rpg_codex.domain.schemas import EntityCreate, Localized, UniverseCreate
 from tests.test_rest import http  # noqa: F401  (fixture)
@@ -43,12 +44,38 @@ def test_random_tables_are_accepted_by_the_codex():
     /universes/{slug}/random-tables` ; une ligne porte un thème sensible, pour montrer qu'une ligne refusée n'est jamais
     tirée (TA-9)."""
     tables = DEMO['random_tables']
-    assert [t['id'] for t in tables] == ['random-table/rumeurs-du-noroit']
+    assert [(t['id'], t['category']) for t in tables] == [('random-table/rumeurs-du-noroit', 'rumor'),
+                                                          ('random-table/routes-du-royaume', 'encounter')]
     for table in tables:
         RandomTableCreate.model_validate(table)
-        assert table['category'] == 'rumor' and len(table['rows']) >= 3
+        assert len(table['rows']) >= 3
     themed = [row for table in tables for row in table['rows'] if row.get('themes')]
     assert [row['themes'] for row in themed] == [['spiders-insects']]
+
+
+def test_maps_are_accepted_by_the_codex():
+    """Carte du monde, lot 5 : la mappemonde (carte du monde de la table) et la carte de la baie, au format de `POST
+    /universes/{slug}/maps/import`, puis les zones de `PUT …/areas`. La Côte des Brumes, connue de tous, ouvre la baie ;
+    le nord reste sous les nuages (zone inconnue, sans lieu). Sur la baie, la ruine du Cairn n'est connue de personne au
+    départ (entendue puis découverte pendant la démo) et le repaire des naufrageurs reste au MJ."""
+    maps = DEMO['maps']
+    assert [(m['id'], m['level']) for m in maps] == [('map/baie-des-brumes', 'region'), ('map/mappemonde', 'world')]
+    earlier = set()
+    for card in maps:
+        MapImport.model_validate({k: v for k, v in card.items() if k != 'areas'})
+        AreasUpdate.model_validate({'expected_revision': 1, 'areas': card.get('areas', [])})
+        assert card['visibility'] == 'players'
+        assert {p['location_id'] for p in card.get('places', [])} <= {i for i, e in ENTITIES.items() if e['type'] == 'location'}
+        assert {a['map_id'] for a in card.get('areas', []) if a.get('map_id')} <= earlier  # semées dans l'ordre
+        earlier.add(card['id'])
+    assert [m['id'] for m in maps if m.get('world')] == ['map/mappemonde']
+    areas = {a['id']: a for a in maps[1]['areas']}
+    assert areas['cote-des-brumes']['known'] and areas['cote-des-brumes']['map_id'] == 'map/baie-des-brumes'
+    assert not areas['nord'].get('known') and not areas['nord'].get('location_id')
+    places = {p['location_id']: p for p in maps[0]['places']}
+    assert places['location/port-granit']['known'] and not places['location/ruine-du-cairn'].get('known')
+    assert ENTITIES['location/ruine-du-cairn']['visibility'] == 'players'  # MJ peut la noter entendue puis visitée
+    assert ENTITIES['location/repaire-des-naufrageurs']['visibility'] == 'gm'
 
 
 def test_references_point_to_earlier_entities_of_the_package():

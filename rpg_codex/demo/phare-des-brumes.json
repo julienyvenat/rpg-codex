@@ -24,6 +24,15 @@
      "name": {"fr": "Phare des Brumes", "en": "Mist Lighthouse"},
      "body": {"fr": "Une tour de pierre noire au bout de la jetée ; sa lanterne est éteinte depuis trois nuits.", "en": "A black stone tower at the end of the pier; its lantern has been dark for three nights."}},
 
+    {"id": "location/port-granit", "type": "location", "visibility": "players", "field_visibility": {"name": "players", "body": "players"},
+     "name": {"fr": "Port-Granit", "en": "Granite Harbour"},
+     "body": {"fr": "La cité portuaire du sud de la baie, à trois jours de marche du quai, où la Morgane devait décharger.", "en": "The harbour city south of the bay, three days' walk from the quay, where the Morgane was to unload."}},
+    {"id": "location/ruine-du-cairn", "type": "location", "visibility": "players", "field_visibility": {"name": "players", "body": "players"},
+     "name": {"fr": "Ruine du Cairn", "en": "Cairn Ruin"},
+     "body": {"fr": "Un cercle de pierres effondrées sur la lande du nord ; les anciens y allumaient le premier feu du phare.", "en": "A ring of fallen stones on the northern moor; the elders lit the lighthouse's first fire there."}},
+    {"id": "location/repaire-des-naufrageurs", "type": "location", "visibility": "gm",
+     "name": {"fr": "Repaire des naufrageurs", "en": "Wreckers' den"},
+     "body": {"fr": "Une grotte sous la falaise, d'où Gwen guette les navires perdus. Les joueurs ne doivent jamais la voir sur la carte.", "en": "A cave under the cliff, where Gwen watches for lost ships. The players must never see it on the map."}},
     {"id": "npc/yann-le-passeur", "type": "npc", "visibility": "players", "field_visibility": {"name": "players", "body": "players"},
      "name": {"fr": "Yann le passeur", "en": "Yann the ferryman"},
      "body": {"fr": "Vieux marin bourru, il connaît chaque écueil de la baie.", "en": "A gruff old sailor who knows every reef in the bay."},
@@ -142,7 +151,35 @@
        {"id": "cloche-greve", "label": {"fr": "On a retrouvé la cloche de la Morgane sur la grève, sans une égratignure.", "en": "The Morgane's bell washed up on the shore without a scratch."}},
        {"id": "araignees-cave", "label": {"fr": "Des araignées grosses comme des chats tissent leurs toiles dans la cave du phare.", "en": "Spiders as big as cats spin their webs in the lighthouse cellar."},
         "themes": ["spiders-insects"]}
+     ]},
+    {"id": "random-table/routes-du-royaume", "category": "encounter",
+     "name": {"fr": "Routes du royaume", "en": "Roads of the kingdom"},
+     "rows": [
+       {"id": "naufrageurs-en-maraude", "label": {"fr": "Trois naufrageurs en maraude barrent la route au détour d'un calvaire.", "en": "Three marauding wreckers block the road at a wayside cross."}},
+       {"id": "colporteur-egare", "label": {"fr": "Un colporteur égaré demande le chemin de Port-Granit et propose ses rubans.", "en": "A lost pedlar asks the way to Granite Harbour and offers his ribbons."}},
+       {"id": "brume-epaisse", "label": {"fr": "Une brume épaisse tombe sur la lande : on n'y voit plus à dix pas.", "en": "A thick fog falls on the moor: you cannot see ten steps ahead."}},
+       {"id": "pelerins-du-phare", "label": {"fr": "Des pèlerins rentrent du phare en chantant ; ils parlent d'une lumière revenue.", "en": "Pilgrims come back from the lighthouse singing; they speak of a light come back."}}
      ]}
+  ],
+  "maps": [
+    {"id": "map/baie-des-brumes", "level": "region", "visibility": "players",
+     "name": {"fr": "La baie des Brumes", "en": "The Mist Bay"},
+     "places": [{"location_id": "location/quai-des-brumes", "x": 0.3, "y": 0.8, "known": true},
+                {"location_id": "location/phare-des-brumes", "x": 0.5, "y": 0.62, "known": true},
+                {"location_id": "location/port-granit", "x": 0.8, "y": 0.4, "known": true},
+                {"location_id": "location/ruine-du-cairn", "x": 0.43, "y": 0.13},
+                {"location_id": "location/repaire-des-naufrageurs", "x": 0.62, "y": 0.72}],
+     "image_base64": "iVBORw0KGgoAAAANSUhEUgAAAeAAAAFAAgMAAAAZpkfoAAAADFBMVEXIqm6Minh2hFg6YHZAY7tZAAAEPElEQVR42u2csW4iMRCG7ZGRUCoXS095uqfwI1CQ05U8yWofhToPdErJU5yo0BUJJOLAHtszttc7kSIFCeXj+z0z8a4h+lXV+QIlYAELWMACFrCABSxgAQtYwAIWsIAFLGABC1jAAhawgAUsYAHPGGwK817LgvW+rPFqVzbqjSu7xq9li+vB8rGCU3mpYF+5cIBR5UII5jzGNwzLFwmmWz4cmGH5cH+dKnFlIyBgAQtYwAIWsIAFLOAlgy9TJfD5z+864IO6/JoqgC/q51GRSEeCzzC9vJFIR4IPa6XUG4U0RCa9VUopCuk48Dt84vKl48DT+vpTtjTEJX38epApDXFJf3+UJw1pSedLQ2rSudKQnHSmNGQknSUNOUnnSENe0unSkJl0sjRkJ50oDflJp0kDRdIp0mjwX1/SCdJo8AnxzBhpNHj6gXkWXhrQSeNM0NJAmHSUNJAmHSENtEnjpYE6aaw0kCeNlAaGpFHSwJE0Rhp4kg5LA1PSN+ks49NL6u755S0HfJm26VcMOVGfU5PObaf0pPPAWUnngFmSxoBZkkaAeZJGgHmSRoB5kg6DmZIOg5mSDoMPPEkHwZ+31MqDzzDVAR/WqgqYLekQmC3pEJgt6QCYL+kAmC/pAJgvaT+YMWk/mDFpP5gxaS+YM2kv+J0xaS94YkzaB76Eb6nxgN9Zz5ahUtLeNT5WAvOe4nt++1gLrGqBt9PSjKuB16elGcNZiqsUeFycMevoatK42kZAnZYWNevoanNyjYszrgbmHF1tGnNufqS4io2uRqMepbhKgRlHV6PGjKNLiitmdGV9RjvnHxjsGKP2ja6NUvsaa6zdx3dx8F4ppQYu8PPRtblplzW+Egcm8NPRdS0rvStrvPlqZh4w+IPO6Obgibk36AzlpKhXBAMsBH40uu4KauVKGd8PyoED/GCCrHylxmj8oHOHIuDB311U4P9G18NSGviNH4/IhMEZAt9vfgZMZzMYP+3ZHS/4eaQrcvCILKIdp7FvOMYOziD4++jaRfY3lfEGtRkqfwljacHfRpdThF+ExoYW/DW6dKuXqboWmNp4RK+h68T4NrosaSN3cfPF0IJvo8s1a6xpwdfRpdtd46jFQICnWlV9Qdes7aSPP0eXpW3klo3xd8s1i7FruI9jXhwC/DG6tGrZ2NKCx0pVHdGjpo8+jjjo0wzGtoJxxEGfozd2FYzhyNDIze+rNWG3z8PYUDdyNwfXjhpsWze21GDXurHpparR/al7MTbkjdzPW24sLdi2b2xowa59Y91HVcdco7oujA19I3f0ZkFDCbZzMNaUYDcHY+SrbLuq426u2Q6MDUMj9/Q2Z00HtvMwxjUy0I2E+sZ29lUdeypgltbHuISAKroWjFHtB1Tt0YSxnXtVR09MM3NjzdLInX3QypGAzYyMLQnYzsjYzLuqE7Z6etbGmqeR/wE6bs0CSnlfOgAAAABJRU5ErkJggg=="},
+    {"id": "map/mappemonde", "level": "world", "world": true, "visibility": "players",
+     "name": {"fr": "Le monde des Brumes", "en": "The world of the Mists"},
+     "image_base64": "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",
+     "areas": [{"id": "cote-des-brumes", "known": true, "map_id": "map/baie-des-brumes", "name": {"fr": "La Côte des Brumes", "en": "The Mist Coast"},
+                "c": [0.04, 0.3, 0.2, 0.22, 0.38, 0.3, 0.42, 0.55, 0.34, 0.85, 0.14, 0.92, 0.05, 0.7]},
+               {"id": "terres-de-l-est", "known": true, "name": {"fr": "Les Terres de l'Est", "en": "The Eastern Lands"},
+                "c": [0.58, 0.32, 0.8, 0.24, 0.96, 0.34, 0.95, 0.78, 0.74, 0.9, 0.6, 0.7]},
+               {"id": "mer-interieure", "known": true, "name": {"fr": "La mer intérieure", "en": "The Inner Sea"},
+                "c": [0.42, 0.3, 0.58, 0.3, 0.6, 0.9, 0.36, 0.9]},
+               {"id": "nord", "c": [0.1, 0.02, 0.9, 0.02, 0.92, 0.22, 0.6, 0.26, 0.4, 0.24, 0.08, 0.24]}]}
   ],
   "passages": [
     {"id": "arrivee", "scene_id": "scene/le-quai", "enabled": true, "minutes": 4,
@@ -157,7 +194,7 @@
      "title": {"fr": "Le sentier dans la brume", "en": "The path in the fog"},
      "feature": {"fr": "Exploration : brouillard de guerre levé au fil des déplacements", "en": "Exploration: fog of war lifted as the tokens move"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
-    {"id": "porte", "scene_id": "scene/la-porte", "enabled": true, "minutes": 3,
+    {"id": "porte", "scene_id": "scene/la-porte", "enabled": true, "minutes": 2,
      "title": {"fr": "La porte verrouillée", "en": "The locked door"},
      "feature": {"fr": "Jet du joueur contre une difficulté cachée", "en": "Player roll against a hidden difficulty"},
      "cdc": ["JDR 4.0 - CDC Jets cachés"]},
@@ -216,7 +253,11 @@
     {"id": "jets-un-clic", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
      "title": {"fr": "Les jets en un clic", "en": "One-click rolls"},
      "feature": {"fr": "Attaque depuis la fiche au vrai dé : avantage proposé par le moteur avec sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique qui double les dés ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA au joueur qui tend l'oreille ; faute de frappe corrigée par le joueur avant la fin du tour, puis par le MJ ; jet secret jamais chez un joueur ni sur la télé", "en": "Attack from the sheet with a real die: advantage proposed by the engine with its reason, “Hit” without the target's defense, damage typed; critical hit that doubles the dice; “Perception for everyone” requested by the GM, Perception requested by the AI GM from the player who listens closely; typo corrected by the player before the turn ends, then by the GM; secret roll never on a player's screen nor on the TV"},
-     "cdc": ["JDR 4.0 - CDC Jets en un clic"]}
+     "cdc": ["JDR 4.0 - CDC Jets en un clic"]},
+    {"id": "carte-du-monde", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "Le voyage vers Port-Granit", "en": "The journey to Granite Harbour"},
+     "feature": {"fr": "Mappemonde connue de tous dès le départ, le nord sous les nuages ; un clic sur la Côte des Brumes ouvre la carte de la baie en moins d'une seconde ; voyage de trois jours vers Port-Granit, arrêté le deuxième jour par une rencontre tirée dans « Routes du royaume », puis repris, l'horloge avancée d'autant ; la ruine du Cairn entendue, floue et nommée, puis découverte ; épingle d'un joueur retrouvée dans son carnet ; aucun lieu secret chez un joueur ni sur la télé", "en": "World map known to everyone from the start, the north under clouds; a click on the Mist Coast opens the bay map in under a second; three-day journey to Granite Harbour, stopped on the second day by an encounter drawn from “Roads of the kingdom”, then resumed, the clock moved forward accordingly; the Cairn ruin heard of, blurred and named, then discovered; a player's pin found again in their notebook; no secret place on a player's screen nor on the TV"},
+     "cdc": ["JDR 4.0 - CDC Carte du monde et voyages"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
