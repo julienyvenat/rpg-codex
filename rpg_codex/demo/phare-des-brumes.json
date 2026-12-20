@@ -186,7 +186,7 @@
      "title": {"fr": "Arrivée au quai", "en": "Arrival at the quay"},
      "feature": {"fr": "Narration du MJ IA, scène préparée et ambiance sonore", "en": "AI GM narration, prepared scene and sound ambiance"},
      "cdc": ["JDR 4.0 - CDC Claude comme MJ IA", "JDR 4.0 - CDC Préparation du scénario en amont"]},
-    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 4,
+    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 3,
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
@@ -257,7 +257,11 @@
     {"id": "carte-du-monde", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Le voyage vers Port-Granit", "en": "The journey to Granite Harbour"},
      "feature": {"fr": "Mappemonde connue de tous dès le départ, le nord sous les nuages ; un clic sur la Côte des Brumes ouvre la carte de la baie en moins d'une seconde ; voyage de trois jours vers Port-Granit, arrêté le deuxième jour par une rencontre tirée dans « Routes du royaume », puis repris, l'horloge avancée d'autant ; la ruine du Cairn entendue, floue et nommée, puis découverte ; épingle d'un joueur retrouvée dans son carnet ; aucun lieu secret chez un joueur ni sur la télé", "en": "World map known to everyone from the start, the north under clouds; a click on the Mist Coast opens the bay map in under a second; three-day journey to Granite Harbour, stopped on the second day by an encounter drawn from “Roads of the kingdom”, then resumed, the clock moved forward accordingly; the Cairn ruin heard of, blurred and named, then discovered; a player's pin found again in their notebook; no secret place on a player's screen nor on the TV"},
-     "cdc": ["JDR 4.0 - CDC Carte du monde et voyages"]}
+     "cdc": ["JDR 4.0 - CDC Carte du monde et voyages"]},
+    {"id": "ecran-salle", "scene_id": "scene/le-quai", "enabled": true, "minutes": 1,
+     "title": {"fr": "L'écran salle", "en": "The room screen"},
+     "feature": {"fr": "La télé s'appaire par un code de six caractères et sert de point de ralliement ; elle suit la partie et le MJ la pilote depuis son téléphone (lettre en plein écran, zoom, pause) ; un vidéoprojecteur en plus affiche la même chose ; après une coupure, la télé revient sans nouvel appairage ; elle ne montre que ce que le groupe voit", "en": "The TV pairs with a six-character code and serves as the rallying point; it follows the game and the GM drives it from their phone (full-screen letter, zoom, pause); an extra projector shows the same thing; after a network cut, the TV comes back without pairing again; it only shows what the party sees"},
+     "cdc": ["JDR 4.0 - CDC Écran salle"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
