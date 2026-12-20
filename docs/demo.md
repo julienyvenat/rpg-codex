@@ -32,7 +32,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 |---|---|---|---|
 | `arrivee` | Le quai | Narration du MJ IA, scène préparée, ambiance sonore | 4 |
 | `garde-fous` | Le quai | Limites privées, avertissement anonyme, « Corriger » et « Annuler le dernier tour » | 1 |
-| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 4 |
+| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 3 |
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 3 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 2 |
@@ -44,6 +44,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 3 |
 | `carnet` | La lanterne (`scene/le-phare`) | Carnet du joueur : PNJ rencontrés ajoutés seuls et sans secret, note dictée retrouvée par la recherche, lettre du MJ partagée au groupe, carnet de groupe cité par le MJ IA, carnets privés fermés au MJ, au MJ IA et aux autres joueurs | 1 |
 | `exports-pdf` | La lanterne (`scene/le-phare`) | Exports PDF : fiche et carnet dans le style de l'univers, encre légère sans fond sombre, fiche et carnet d'un autre joueur refusés ; journal de campagne sans secret pour les joueurs, complet et « MJ seul » pour le MJ ; journal souvenir proposé à tous en fin de campagne | 1 |
+| `ecran-salle` | Le quai | Écran salle : appairage par code et point de ralliement (QR, joueurs connectés), suivi de la partie et pilotage par le MJ (lettre en plein écran, zoom, pause), vidéoprojecteur en plus, retour sans nouvel appairage après une coupure, rien que ce que le groupe voit | 1 |
 | `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
 | `hauteur` | L'embuscade | Hauteur et altitude : un naufrageur vole (règle et sphère avec la hauteur), tombe ; d'un toit, on voit par-dessus la palissade | 1 |
 | `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
