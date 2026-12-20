@@ -161,7 +161,7 @@
      "title": {"fr": "La porte verrouillée", "en": "The locked door"},
      "feature": {"fr": "Jet du joueur contre une difficulté cachée", "en": "Player roll against a hidden difficulty"},
      "cdc": ["JDR 4.0 - CDC Jets cachés"]},
-    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 6,
+    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 5,
      "title": {"fr": "L'embuscade des naufrageurs", "en": "The wreckers' ambush"},
      "feature": {"fr": "Combat : initiative, jets d'attaque et de dégâts, état « empoisonné », zone d'effet, mesure des distances, portée et déplacement dans la boue", "en": "Combat: initiative, attack and damage rolls, poisoned condition, area of effect, distance measuring, range and movement through mud"},
      "cdc": ["JDR 4.0 - CDC Moteur de règles exploitable par des routines", "JDR 4.0 - CDC Zones d'effet", "JDR 4.0 - CDC Mesure des distances"]},
@@ -212,7 +212,11 @@
     {"id": "exports-pdf", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Les exports PDF", "en": "PDF exports"},
      "feature": {"fr": "Fiche et carnet exportés en PDF dans le style de l'univers, en encre légère sans fond sombre ; journal de campagne sans secret pour les joueurs, complet et marqué « MJ seul » pour le MJ ; journal souvenir proposé à tous en fin de campagne", "en": "Sheet and notebook exported as PDF in the universe's style, in light ink with no dark background; campaign journal with no secret for the players, complete and marked “GM only” for the GM; keepsake journal offered to everyone when the campaign ends"},
-     "cdc": ["JDR 4.0 - CDC Exports PDF"]}
+     "cdc": ["JDR 4.0 - CDC Exports PDF"]},
+    {"id": "jets-un-clic", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
+     "title": {"fr": "Les jets en un clic", "en": "One-click rolls"},
+     "feature": {"fr": "Attaque depuis la fiche au vrai dé : avantage proposé par le moteur avec sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique qui double les dés ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA au joueur qui tend l'oreille ; faute de frappe corrigée par le joueur avant la fin du tour, puis par le MJ ; jet secret jamais chez un joueur ni sur la télé", "en": "Attack from the sheet with a real die: advantage proposed by the engine with its reason, “Hit” without the target's defense, damage typed; critical hit that doubles the dice; “Perception for everyone” requested by the GM, Perception requested by the AI GM from the player who listens closely; typo corrected by the player before the turn ends, then by the GM; secret roll never on a player's screen nor on the TV"},
+     "cdc": ["JDR 4.0 - CDC Jets en un clic"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
