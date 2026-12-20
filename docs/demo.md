@@ -18,7 +18,8 @@ utilisateur connecté : c'est assumé pour une démo fictive, les écrans de jeu
 | `universe` | `id` (`universe/cote-des-brumes`), `edition_id`, `name`, `description`, de quoi faire un `POST /universes`. |
 | `scenario` | Identifiant du scénario (`scenario/phare-des-brumes`). |
 | `entities` | Fiches au format de `POST /universes/{slug}/entities` (sans `universe_id`) : lieux, PNJ, objets, scénario, deux actes, six scènes, indices et rencontre. |
-| `random_tables` | Tables aléatoires de l'univers au format de `POST /universes/{slug}/random-tables` : « Rumeurs du Noroît », dont une ligne porte le thème `spiders-insects` (passage `tables-aleatoires`). |
+| `random_tables` | Tables aléatoires de l'univers au format de `POST /universes/{slug}/random-tables` : « Rumeurs du Noroît », dont une ligne porte le thème `spiders-insects` (passage `tables-aleatoires`), et « Routes du royaume », rencontres en route (passage `carte-du-monde`). |
+| `maps` | Cartes au format de `POST /universes/{slug}/maps/import` (image PNG en base64, lieux placés), à importer dans l'ordre, puis leurs `areas` par `PUT …/maps/{map_slug}/areas` : la carte de la baie (région ; quai, phare et Port-Granit connus au départ, ruine du Cairn inconnue, repaire des naufrageurs « MJ seul ») puis la mappemonde (carte du monde ; Côte des Brumes connue qui ouvre la baie, Terres de l'Est et mer intérieure connues, nord inconnu sous les nuages). |
 | `passages` | Un passage par fonctionnalité : `id`, `scene_id`, `title`, `feature`, `cdc` (CDC d'origine), `enabled`, `minutes`. |
 | `characters` | Quatre personnages prêts : `id`, `name`, `label`, `pitch`, `build` (`class_ref`, `species_ref`, `background_ref`), créés par rpg-characters (`POST /api/v1/characters/pregen`). |
 
@@ -34,7 +35,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 4 |
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 3 |
-| `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 3 |
+| `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 2 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 5 |
 | `jets-un-clic` | L'embuscade | Jets en un clic : attaque au vrai dé avec l'avantage proposé et sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA ; faute de frappe corrigée ; jet secret jamais chez un joueur | 1 |
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
@@ -46,6 +47,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
 | `hauteur` | L'embuscade | Hauteur et altitude : un naufrageur vole (règle et sphère avec la hauteur), tombe ; d'un toit, on voit par-dessus la palissade | 1 |
 | `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
+| `carte-du-monde` | La lanterne (`scene/le-phare`) | Carte du monde et voyages : mappemonde connue dès le départ, nord sous les nuages ; monde → baie en moins d'une seconde ; voyage de trois jours vers Port-Granit arrêté le deuxième jour par une rencontre (« Routes du royaume »), puis repris, horloge juste ; ruine du Cairn entendue puis découverte ; épingle retrouvée dans le carnet ; aucun lieu secret chez un joueur ni sur la télé | 1 |
 
 Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 
