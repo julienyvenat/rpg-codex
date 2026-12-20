@@ -153,7 +153,7 @@
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
-    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 4,
+    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 3,
      "title": {"fr": "Le sentier dans la brume", "en": "The path in the fog"},
      "feature": {"fr": "Exploration : brouillard de guerre levé au fil des déplacements", "en": "Exploration: fog of war lifted as the tokens move"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
@@ -208,7 +208,11 @@
     {"id": "carnet", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Le carnet du joueur", "en": "The player's notebook"},
      "feature": {"fr": "Les PNJ rencontrés s'ajoutent seuls au carnet, sans secret ; une note dictée se retrouve par la recherche ; une lettre remise par le MJ se partage au groupe ; le MJ IA cite le carnet de groupe, jamais un carnet privé", "en": "The NPCs met are added to the notebook on their own, with no secret; a dictated note is found by search; a letter handed out by the GM is shared with the party; the AI GM quotes the party notebook, never a private one"},
-     "cdc": ["JDR 4.0 - CDC Carnet du joueur"]}
+     "cdc": ["JDR 4.0 - CDC Carnet du joueur"]},
+    {"id": "exports-pdf", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "Les exports PDF", "en": "PDF exports"},
+     "feature": {"fr": "Fiche et carnet exportés en PDF dans le style de l'univers, en encre légère sans fond sombre ; journal de campagne sans secret pour les joueurs, complet et marqué « MJ seul » pour le MJ ; journal souvenir proposé à tous en fin de campagne", "en": "Sheet and notebook exported as PDF in the universe's style, in light ink with no dark background; campaign journal with no secret for the players, complete and marked “GM only” for the GM; keepsake journal offered to everyone when the campaign ends"},
+     "cdc": ["JDR 4.0 - CDC Exports PDF"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
