@@ -359,6 +359,8 @@ class IdentitiesMixin:
 
     def portrait_token_source(self, actor, universe_id, owner_id, *, campaign_ref=None) -> str:
         """Avant de demander ou d'envoyer un jeton (ID-12) : droit d'écriture humain, portrait confirmé de ce PNJ ou type."""
+        if not human_creator(actor):
+            raise DomainError("forbidden")  # ni un service ni la passerelle Claude
         self.identity_upload_target(actor, universe_id, owner_id, campaign_ref=campaign_ref)
         with self.repository.transaction() as session:
             row = session.get(NpcIdentity, (universe_id, owner_id))
@@ -371,7 +373,7 @@ class IdentitiesMixin:
         """Range le jeton du portrait confirmé ; `conflict` si ce portrait a été remplacé entre-temps."""
         self._actor(actor, "write")
         token = PortraitToken.model_validate(token.model_dump())
-        if actor.token_use != "user":
+        if not human_creator(actor):
             raise DomainError("forbidden")
         with self.repository.transaction() as session:
             identity_schema(session)

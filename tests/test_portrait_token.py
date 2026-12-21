@@ -107,6 +107,9 @@ def test_only_a_human_writer_touches_the_token(cutout):
         assert client.post(BASE + "/token" + query, headers=headers).status_code == 403
         assert client.post(BASE + "/token/upload" + query, content=b"\x89PNG",
                            headers=headers | {"Content-Type": "image/png"}).status_code == 403
+    # La passerelle Claude (jeton limité à l'univers) ne touche pas non plus au jeton.
+    gateway = {"Authorization": "Bearer " + token(universe=U)}
+    assert client.post(BASE + "/token", headers=gateway).status_code == 403
     assert len(media.tokens) == calls and len(media.uploads) == 0
 
 
