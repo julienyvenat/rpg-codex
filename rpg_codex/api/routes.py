@@ -12,7 +12,7 @@ from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
-from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
@@ -599,10 +599,60 @@ def propose_identity(slug: Slug, kind: OwnerKind, name: Slug, proposal: Identity
 
 
 @router.post('/universes/{slug}/identities/{kind}/{name}/confirm')
-def confirm_identity(slug: Slug, kind: OwnerKind, name: Slug, confirm: IdentityConfirm, who: Actor, service: Access,
-                     campaign_ref: Campaign = None) -> dict:
-    """Le créateur humain retient un candidat dans le Studio (ID-3) ; il n'existe aucun outil MCP équivalent."""
-    return service.confirm_identity(who, uid(slug), f'{kind}/{name}', confirm, campaign_ref=campaign_ref)
+def confirm_identity(slug: Slug, kind: OwnerKind, name: Slug, confirm: IdentityConfirm, request: Request, who: Actor,
+                     service: Access, campaign_ref: Campaign = None) -> dict:
+    """Le créateur humain retient un candidat dans le Studio (ID-3) ; il n'existe aucun outil MCP équivalent. Un portrait
+    confirmé reçoit son jeton détouré (ID-12) ; PC de calcul éteint, la confirmation reste et le Studio propose de le
+    régénérer."""
+    view = service.confirm_identity(who, uid(slug), f'{kind}/{name}', confirm, campaign_ref=campaign_ref)
+    if confirm.facet == 'portrait':
+        try:
+            view = cutout_token(slug, kind, name, request, who, service, campaign_ref)
+        except DomainError:
+            pass
+    return view
+
+
+def cutout_token(slug, kind, name, request, who, service, campaign_ref):
+    portrait = service.portrait_token_source(who, uid(slug), f'{kind}/{name}', campaign_ref=campaign_ref)
+    made = prepared_media(request).cutout_token(portrait, uid(slug))
+    token = PortraitToken(asset_ref=made['asset_ref'], of=portrait, source='cutout', model=made['model'])
+    return service.set_portrait_token(who, uid(slug), f'{kind}/{name}', token, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/token')
+def regenerate_portrait_token(slug: Slug, kind: OwnerKind, name: Slug, request: Request, who: Actor, service: Access,
+                              campaign_ref: Campaign = None) -> dict:
+    """Le créateur redemande le jeton détouré du portrait confirmé (ID-12), par exemple après un PC éteint."""
+    return cutout_token(slug, kind, name, request, who, service, campaign_ref)
+
+
+@router.post('/universes/{slug}/identities/{kind}/{name}/token/upload', openapi_extra=MEDIA_BODY)
+async def upload_portrait_token(slug: Slug, kind: OwnerKind, name: Slug, request: Request, who: Actor, service: Access,
+                                campaign_ref: Campaign = None) -> dict:
+    """Le créateur remplace le jeton détouré par son propre fichier (PNG ou JPEG), pour le portrait confirmé (ID-12)."""
+    import hashlib
+    from uuid import NAMESPACE_URL, uuid5
+    media = prepared_media(request)
+    mime = request.headers.get('Content-Type', '').split(';')[0].strip().lower()
+    mime = MIME_ALIASES.get(mime, mime)
+    if mime not in ('image/png', 'image/jpeg'):
+        raise DomainError('validation_error')
+    portrait = await run_in_threadpool(service.portrait_token_source, who, uid(slug), f'{kind}/{name}',
+                                       campaign_ref=campaign_ref)
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload.extend(chunk)
+        if len(payload) > MAX_REPLACEMENT_BYTES:
+            raise DomainError('validation_error')
+    if not payload:
+        raise DomainError('validation_error')
+    operation = uuid5(NAMESPACE_URL, f'codex-token/{uid(slug)}/{kind}/{name}/' + hashlib.sha256(payload).hexdigest())
+    ref = await run_in_threadpool(media.upload, uid(slug), 'scene', bytes(payload), mime, f'{kind}/{name} · jeton',
+                                  str(operation))
+    token = PortraitToken(asset_ref=ref, of=portrait, source='upload')
+    return await run_in_threadpool(service.set_portrait_token, who, uid(slug), f'{kind}/{name}', token,
+                                   campaign_ref=campaign_ref)
 
 
 @router.put('/universes/{slug}/identities/{kind}/{name}/lines')

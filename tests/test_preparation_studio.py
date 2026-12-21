@@ -47,6 +47,9 @@ class FakeMedia:
         self.files[ref] = (content, mime)
         return ref
 
+    def cutout_token(self, ref, universe_id):
+        raise DomainError("token_unavailable")  # PC de calcul éteint (jeton détouré, ID-12)
+
 
 def prepared(access, actors, owner):
     world(access, owner)
