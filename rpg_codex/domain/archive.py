@@ -371,7 +371,7 @@ class ArchiveService:
 
     @staticmethod
     def _validate_identity(resource):
-        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineIn
+        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineIn, PortraitToken
         try:
             if (not isinstance(resource["owner_id"], str) or not OWNER.fullmatch(resource["owner_id"])
                     or resource["speaks"] not in (None, True, False) or not isinstance(resource["lines"], list)):
@@ -381,7 +381,11 @@ class ArchiveService:
                 if facet is None:
                     continue
                 if not isinstance(facet, dict) or not set(facet) <= {"description", "serial", "candidates", "confirmed",
-                                                                      "confirmed_by", "confirmed_at"}:
+                                                                      "confirmed_by", "confirmed_at", "token"}:
+                    raise ValueError()
+                if facet.get("token") is not None and (
+                        PortraitToken.model_validate(facet["token"]).of != (facet.get("confirmed") or {}).get("asset_ref")
+                        or name != "portrait"):
                     raise ValueError()
                 candidates = facet.get("candidates", [])
                 if (type(facet.get("serial", 0)) is not int or not isinstance(candidates, list)

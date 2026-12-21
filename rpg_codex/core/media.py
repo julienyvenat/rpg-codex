@@ -5,6 +5,10 @@ jeton : le codex vérifie la vue MJ complète du lecteur, puis relaie le fichier
 `media:read media:prepare` (CODEX_MEDIA_ORIGIN, secret du hub CODEX_HUB_SECRET_FILE). Le créateur qui remplace un fichier
 passe par la même voie : `POST /api/v1/preparation-assets` de rpg-media, puis correction de l'élément.
 
+Jeton détouré d'un portrait confirmé (CDC « Identité visuelle et sonore des PNJ » v1.2, ID-12) : `PreparedMedia.cutout_token`
+demande à rpg-media (`POST /api/v1/preparation-assets/{id}/token`) la version sans fond du portrait, faite par le PC de
+calcul local ; PC éteint ou à mettre à jour, ``token_unavailable``.
+
 Cartes d'univers générées (CDC « Créer un univers par chat », lot 6, UC-19) : `MediaMaps` appelle les routes déléguées
 ``/api/v1/universe-maps/*`` de rpg-media avec un jeton de service `media:generate media:read`, pour le membre que le codex
 vient d'autoriser à écrire dans l'univers. L'image produite est rapatriée dans le codex ; rpg-media garde le job et l'asset
@@ -38,7 +42,7 @@ def asset_uuid(ref) -> str:
 
 
 class PreparedMedia:
-    def __init__(self, origin, token_provider, *, development=False, transport=None, timeout=15.0):
+    def __init__(self, origin, token_provider, *, development=False, transport=None, timeout=15.0, cutout_timeout=180.0):
         parts = urlsplit(origin or "")
         loopback = parts.hostname in ("localhost", "127.0.0.1", "::1")
         if (parts.scheme not in ("https", "http") or (parts.scheme == "http" and not (development and loopback))
@@ -47,6 +51,7 @@ class PreparedMedia:
             raise ValueError("Invalid media origin")
         self.origin = f"{parts.scheme}://{parts.netloc}"
         self.token, self.transport, self.timeout = token_provider, transport, timeout
+        self.cutout_timeout = cutout_timeout  # premier jeton : rembg télécharge son modèle (~180 Mo) sur le PC
 
     def _headers(self, **extra):
         try:
@@ -58,8 +63,18 @@ class PreparedMedia:
             headers["X-Request-ID"] = current_request_id()
         return headers
 
-    def _client(self):
-        return httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport)
+    def _client(self, timeout=None):
+        return httpx.Client(timeout=timeout or self.timeout, trust_env=False, follow_redirects=False,
+                            transport=self.transport)
+
+    def _same_universe(self, client, ident, universe_id):
+        meta = client.get(f"{self.origin}/api/v1/assets/{ident}", headers=self._headers())
+        if meta.status_code in (403, 404):
+            raise DomainError("not_found")
+        if meta.status_code != 200 or len(meta.content) > 65536:
+            raise DomainError("service_unavailable")
+        if meta.json().get("universe_ref") != "codex:" + universe_id:
+            raise DomainError("not_found")
 
     def file(self, ref, universe_id) -> tuple[bytes, str]:
         """Contenu et type d'un fichier préparé de cet univers ; `not_found` si media ne le sert pas (droits, absence,
@@ -68,13 +83,7 @@ class PreparedMedia:
         ident = asset_uuid(ref)
         try:
             with self._client() as client:
-                meta = client.get(f"{self.origin}/api/v1/assets/{ident}", headers=self._headers())
-                if meta.status_code in (403, 404):
-                    raise DomainError("not_found")
-                if meta.status_code != 200 or len(meta.content) > 65536:
-                    raise DomainError("service_unavailable")
-                if meta.json().get("universe_ref") != "codex:" + universe_id:
-                    raise DomainError("not_found")
+                self._same_universe(client, ident, universe_id)
                 with client.stream("GET", f"{self.origin}/api/v1/assets/{ident}/file", headers=self._headers()) as response:
                     if response.status_code in (403, 404):
                         raise DomainError("not_found")
@@ -116,6 +125,29 @@ class PreparedMedia:
         except Exception:
             raise DomainError("service_unavailable") from None
         return ref
+
+    def cutout_token(self, ref, universe_id) -> dict:
+        """Jeton détouré du portrait `ref` de cet univers : `{asset_ref, model}`. Une seconde demande rend le même."""
+        ident = asset_uuid(ref)
+        try:
+            with self._client(self.cutout_timeout) as client:
+                self._same_universe(client, ident, universe_id)
+                response = client.post(f"{self.origin}/api/v1/preparation-assets/{ident}/token", headers=self._headers())
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("token_unavailable") from None
+        if response.status_code in (404, 422):
+            raise DomainError("not_found")
+        if response.status_code != 201 or len(response.content) > 65536:
+            raise DomainError("token_unavailable")
+        try:
+            body = response.json()
+            asset_uuid(body["asset_ref"])
+            model = body.get("model")
+            return {"asset_ref": body["asset_ref"], "model": model[:120] if isinstance(model, str) and model else None}
+        except Exception:
+            raise DomainError("token_unavailable") from None
 
 
 def uuid_of(value, prefix):

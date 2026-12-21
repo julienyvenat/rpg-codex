@@ -27,6 +27,9 @@ Plus `speaks` (le PNJ ou le type parle ; sinon il a un cri) et les **répliques 
 utilisée : celle du PNJ, sinon celle de son type), `stale` (enregistrée avec une ancienne voix), `text_only`. Les **répliques de scénario** restent des éléments
 préparés `npc_line` des scènes ([préparation](preparation.md)) ; la vue MJ de l'identité les liste (`scenario_lines`).
 
+Le portrait porte aussi `token` : son **jeton détouré** pour la battlemap (ID-12, CDC v1.2),
+`{asset_ref, of, source: cutout|upload, model?}`, où `of` est le portrait confirmé dont il est tiré.
+
 `effective` donne, volet par volet, ce que la table utilisera : le choix confirmé du PNJ, sinon celui de son type de
 créature (`from` indique l'origine). `speaks` s'hérite de la même façon ; par défaut un PNJ parle.
 
@@ -38,7 +41,11 @@ créature (`from` indique l'origine). `speaks` s'hérite de la même façon ; pa
 2. **Confirmer** (`confirm`, ID-3) : **seul un humain**, depuis le Studio (REST, jeton utilisateur, hors passerelle
    Claude). Aucun outil MCP ne confirme. Les autres candidats sont écartés. Confirmer une voix met en file la tâche
    `npc_lines` (répliques fétiches à réenregistrer) et les scènes où le PNJ figure (répliques de scénario). La voix d'un
-   type de créature fait de même pour chaque PNJ qui la reprend faute de voix propre.
+   type de créature fait de même pour chaque PNJ qui la reprend faute de voix propre. Confirmer un portrait demande à
+   rpg-media sa version sans fond (rembg sur le PC de calcul local, `POST /api/v1/preparation-assets/{id}/token`) et la
+   range dans `portrait.token` ; PC éteint ou à mettre à jour, la confirmation reste, sans jeton. Le créateur refait le
+   jeton (`POST …/token`) ou le remplace par son fichier PNG/JPEG (`POST …/token/upload`). Un nouveau portrait confirmé
+   efface l'ancien jeton.
 3. **Relancer** (`update` avec `relaunch`) : le créateur précise la description d'un volet et la tâche de génération
    repart (`npc_portrait`, `npc_voice` ou `creature_cry` de la [liste de tâches](universe-chat.md)). Le choix confirmé
    reste en place, consultable, jusqu'à la confirmation d'un nouveau candidat (ID-4).
@@ -53,7 +60,7 @@ l'agent le bloc complet (descriptions, voix confirmée).
 
 Descriptions, prompts, transcriptions et répliques sont « MJ seul ». Un joueur ne reçoit que
 `{"owner_id", "has_portrait"}`, et seulement pour un PNJ dont la présence lui est révélée dans sa campagne ; il ne peut
-relayer que le portrait confirmé (`media/portrait/confirmed`). Un type de créature n'a rien à révéler (404). La
+relayer que le portrait confirmé (`media/portrait/confirmed`) et son jeton détouré (`media/portrait/token`). Un type de créature n'a rien à révéler (404). La
 projection « Prévisualiser joueur » (`view=player`) rend la même réponse. Le MJ IA d'une campagne (service délégué en
 lecture) lit le bloc complet pour faire parler le PNJ.
 
@@ -67,7 +74,9 @@ lecture) lit le bloc complet pour faire parler le PNJ.
 | `POST /identities/{npc\|monster}/{name}/proposals` | `{facet, description?, candidates}`. |
 | `POST /identities/{npc\|monster}/{name}/confirm` | `{expected_revision, facet, candidate_id}` ; humain seulement. |
 | `PUT /identities/{npc\|monster}/{name}/lines` | `{lines, retire}`. |
-| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés). |
+| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés) ; `media/portrait/token` : le jeton détouré. |
+| `POST /identities/{npc\|monster}/{name}/token` | Refait le jeton détouré du portrait confirmé ; humain seulement ; PC de calcul indisponible : 503 `token_unavailable`. |
+| `POST /identities/{npc\|monster}/{name}/token/upload` | Remplace le jeton par le fichier du créateur (PNG ou JPEG) ; humain seulement. |
 | `POST /identities/{npc\|monster}/{name}/upload?facet=…` | Fichier du créateur (`title`, `transcript`, `source`, `license`, `attribution`, `url`) ; droit d'écriture vérifié avant l'envoi à rpg-media. |
 
 ## MCP

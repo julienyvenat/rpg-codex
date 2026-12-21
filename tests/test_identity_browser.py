@@ -62,6 +62,19 @@ def test_the_creator_confirms_a_portrait_and_relaunches_a_voice_in_the_studio(me
     page.get_by_alt_text('Portrait confirmé').wait_for()
     identity = access.get_identity(owner, U, 'npc/mara')
     assert identity['portrait']['confirmed']['seed'] == 1 and identity['portrait']['confirmed_by'] == owner.sub
+    # PC de calcul éteint à la confirmation : pas de jeton détouré, le créateur le refait ensuite (ID-12).
+    page.get_by_text('Pas encore de jeton', exact=False).wait_for()
+
+    def cutout(ref, universe_id):
+        made = 'media:asset/' + str(uuid.uuid4())
+        media.files[made] = (png(), 'image/png')
+        return {'asset_ref': made, 'model': 'isnet-general-use'}
+
+    media.cutout_token = cutout
+    page.get_by_role('button', name='Refaire le jeton détouré').click()
+    page.get_by_text('Jeton détouré refait.', exact=True).wait_for()
+    page.get_by_alt_text('Jeton détouré').wait_for()
+    assert access.get_identity(owner, U, 'npc/mara')['portrait']['token']['source'] == 'cutout'
     # Relancer la voix avec une description plus précise : la génération repart, rien n'est perdu.
     page.get_by_label('Description de la voix (MJ seul)').fill('Plus grave, accent rocailleux')
     with page.expect_response(lambda r: r.request.method == 'PATCH' and '/identities/npc/mara' in r.url) as relaunched:
