@@ -292,6 +292,57 @@ class RandomTable(Versioned, table=True):
     updated_by: str = Field(max_length=200)
 
 
+class MusicRequest(Versioned, table=True):  # type: ignore[call-arg]
+    """Demande de morceaux générés pour l'univers (CDC « Musique générée en local », lot 2) : le codex soumet le job
+    `music` de rpg-media et le suit jusqu'à ses versions. Règles dans domain/music.py."""
+    __tablename__ = "codex_music_request"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending','done','failed')", name="codex_music_request_status"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=60)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    job_ref: str = Field(max_length=80)
+    scene_id: str | None = Field(default=None, max_length=200)
+    description: str = Field(max_length=500)
+    style: str | None = Field(default=None, max_length=500)
+    bpm: int | None = None
+    versions: int = 3
+    seed: int
+    status: str = Field(default="pending", max_length=10)
+    error_code: str | None = Field(default=None, max_length=60)
+    requested_by: str = Field(max_length=200)
+    checked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class MusicTrack(Versioned, table=True):  # type: ignore[call-arg]
+    """Morceau de la bibliothèque musicale de l'univers (MG-4, §9) : une version d'une demande, à écouter, gardée ou
+    rejetée par le créateur (MG-5, MG-10). Le fichier reste dans rpg-media."""
+    __tablename__ = "codex_music_track"
+    __table_args__ = (
+        UniqueConstraint("universe_id", "asset_ref"),
+        CheckConstraint("status IN ('to_review','kept','rejected')", name="codex_music_track_status"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=60)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    request_id: str = Field(max_length=60)
+    asset_ref: str = Field(max_length=80)
+    version: int
+    version_count: int
+    title: str = Field(max_length=600)
+    description: str = Field(max_length=500)
+    style: str | None = Field(default=None, max_length=500)
+    scene_id: str | None = Field(default=None, max_length=200)
+    duration_seconds: float | None = None
+    provider: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=120)
+    license: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = Field(default="to_review", max_length=10)
+    decided_by: str | None = Field(default=None, max_length=200)
+    decided_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
 class UniverseVersion(SQLModel, table=True):
     """Version d'un univers propre à une campagne (mémoire de campagne, MC-12) ; cycle de vie dans domain/versions.py.
 

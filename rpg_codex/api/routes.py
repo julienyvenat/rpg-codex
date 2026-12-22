@@ -11,6 +11,7 @@ from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
+from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
@@ -459,7 +460,50 @@ def prepared_media_file(slug: Slug, element_slug: Slug, index: Annotated[int, Pa
     assets = (element.get('media') or {}).get('assets') or []
     if not isinstance(assets, list) or index >= len(assets):
         raise DomainError('not_found')
+    if music_service(service).rejected_music(uid(slug), assets[index]):
+        raise DomainError('not_found')  # morceau rejeté par le créateur : jamais joué (Musique générée, MG-5)
     content, mime = prepared_media(request).file(assets[index], uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+# ---------- Bibliothèque musicale de l'univers (CDC Musique générée en local, lot 2 ; docs/music.md) ----------
+TrackSlug = Annotated[str, Path(pattern=r'^[0-9a-f]{12}$')]
+Music = Annotated[MusicMixin, Depends(access)]
+
+
+def music_service(service) -> MusicMixin:
+    return service
+
+
+@router.get('/universes/{slug}/music')
+def universe_music(slug: Slug, who: Actor, service: Music, campaign_ref: Campaign = None,
+                   scene_id: Annotated[str | None, Query(max_length=200)] = None, include_rejected: bool = False) -> dict:
+    """Morceaux de l'univers (gardés, à écouter ; rejetés sur demande) et demandes en attente ou en échec. Vue MJ."""
+    return service.list_universe_music(who, uid(slug), campaign_ref=campaign_ref, scene_id=scene_id,
+                                       include_rejected=include_rejected)
+
+
+@router.post('/universes/{slug}/music/requests', status_code=202)
+def request_universe_music(slug: Slug, value: MusicRequestCreate, who: Actor, service: Music,
+                           campaign_ref: Campaign = None) -> dict:
+    """Nouvelle demande, ou « une autre version » (même description, autre graine) : le codex soumet le job à rpg-media."""
+    return service.request_universe_music(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/music/{track}/decision')
+def decide_universe_music(slug: Slug, track: TrackSlug, decision: MusicDecision, who: Actor, service: Music,
+                          campaign_ref: Campaign = None) -> dict:
+    """Garder, rejeter ou remettre « à écouter » : un humain du Studio seulement (MG-5)."""
+    return service.decide_universe_music(who, uid(slug), 'music/' + track, decision, campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/music/{track}/file')
+def universe_music_file(slug: Slug, track: TrackSlug, request: Request, who: Actor, service: Music,
+                        campaign_ref: Campaign = None):
+    """Fichier d'un morceau, relayé depuis rpg-media après contrôle de la vue MJ ; un rejeté, au Studio seulement."""
+    ref = service.universe_music_asset(who, uid(slug), 'music/' + track, campaign_ref=campaign_ref)
+    content, mime = prepared_media(request).file(ref, uid(slug))
     return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                                                        'Content-Disposition': 'inline'})
 

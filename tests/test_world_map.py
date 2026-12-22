@@ -332,7 +332,7 @@ def test_migration_23_gives_existing_maps_a_level(engine):
                 f"VALUES ('map/{slug}', 'universe/old', '{{\"en\": \"Old\"}}', 'png', 'gm', {is_world}, 'image/png', 10, 10, "
                 "'x', X'00', '{}', 1, '2026-01-01', '2026-01-01', '[]', '[]', '[]', '[]', 3)")
         connection.exec_driver_sql("INSERT INTO codex_map_place VALUES ('universe/old', 'map/old-crypt', 'location/inn', 0.5, 0.5)")
-    assert migrate(engine, target_version=23) == 23 and current_version(engine) == 23 and migrate(engine) == 23
+    assert migrate(engine, target_version=23) == 23 and current_version(engine) == 23 and migrate(engine) == 24
     assert 'codex_place_knowledge' in inspect(engine).get_table_names()
     with engine.connect() as connection:
         levels = dict(connection.execute(text("SELECT id, level FROM codex_map WHERE universe_id = 'universe/old'")).all())

@@ -148,6 +148,11 @@ mode (préparations d'avant ce lot). Pas de migration : le champ est facultatif,
 - **En partie** : la table met ce ton au lancement de la scène, avec la musique préparée, sauf ambiance verrouillée par
   le MJ (rpg-table, `docs/ambiance.md`).
 
+Musique générée (CDC « Musique générée en local », lot 2) : quand rien ne colle, la préparation demande un morceau au
+codex (`request_universe_music`) ; ses versions arrivent dans la [bibliothèque musicale de l'univers](music.md), et
+`preparation_material` d'une scène la contient (`music`). Une version arrivée, gardée ou rejetée remet la scène
+d'origine en file (`reason: music`).
+
 ## Agent de préparation : scope `codex:prepare`
 
 La préparation a lieu dans le Studio, avant toute campagne : la délégation par campagne (`codex_service_grant`) ne s'y

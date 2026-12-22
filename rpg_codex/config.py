@@ -24,6 +24,9 @@ class Settings:
     media_origin: str | None = None
     # rpg-gm-agents, pour l'IA intégrée au Studio avec la clé du membre (CDC « Créer un univers par chat », lot 7).
     gm_agents_origin: str | None = None
+    # Fournisseur des morceaux générés (CDC « Musique générée en local », lot 2) : `default` (PC de calcul local) ou
+    # `fake-music` (piles de test sans carte graphique).
+    music_provider: str = "default"
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -46,6 +49,9 @@ class Settings:
         if self.media_origin is not None:
             from rpg_codex.core.media import MediaMaps
             MediaMaps(self.media_origin, lambda: "", development=self.development)
+
+        if self.music_provider not in ("default", "fake-music"):
+            raise ValueError("Invalid CODEX_MUSIC_PROVIDER")
 
         if self.gm_agents_origin is not None:
             from rpg_codex.core.assistant import StudioAssistant
@@ -81,4 +87,5 @@ class Settings:
                    Path(os.environ['CODEX_HUB_MEMBERSHIP_TOKEN_FILE']) if os.environ.get('CODEX_HUB_MEMBERSHIP_TOKEN_FILE') else None,
                    Path(os.environ['CODEX_HUB_SECRET_FILE']) if os.environ.get('CODEX_HUB_SECRET_FILE') else None,
                    media_origin=os.environ.get('CODEX_MEDIA_ORIGIN') or None,
-                   gm_agents_origin=os.environ.get('CODEX_GM_AGENTS_ORIGIN') or None)
+                   gm_agents_origin=os.environ.get('CODEX_GM_AGENTS_ORIGIN') or None,
+                   music_provider=os.environ.get('CODEX_MUSIC_PROVIDER') or 'default')

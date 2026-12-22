@@ -479,6 +479,10 @@ class PreparationMixin:
                 # Voix confirmées des PNJ présents (identité des PNJ) : leurs répliques s'enregistrent avec elles.
                 result["identities"] = {npc_id: self._identity_material(session, universe_id, npc_id)
                                         for npc_id in scene.data.get("npc_ids", []) if get(npc_id)}
+                if current_version_in_session(session) >= 24:
+                    # Bibliothèque musicale de l'univers (Musique générée, lot 2) : chercher avant de demander (lot 3).
+                    from .music import library
+                    result["music"] = library(session, universe_id)
             return result
 
     def _propose_themes(self, session, actor, universe_id, scene, themes):

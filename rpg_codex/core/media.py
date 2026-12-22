@@ -149,6 +149,93 @@ class PreparedMedia:
         except Exception:
             raise DomainError("token_unavailable") from None
 
+    # ---------- musique générée (CDC « Musique générée en local », lot 2 ; docs/music.md) ----------
+    def submit_music(self, universe_id, music, provider="default") -> str:
+        """Soumet le job `music` (MG-3 : rpg-media le passe en dernière priorité, jamais pendant une partie) ; rend
+        `media:job/<uuid>`. PC de calcul absent : `service_unavailable`, la bibliothèque libre reste la source."""
+        body = {"music": music, "provider": provider, "universe_ref": "codex:" + universe_id}
+        try:
+            with self._client() as client:
+                response = client.post(f"{self.origin}/api/v1/music", json=body, headers=self._headers())
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if response.status_code == 422:
+            raise DomainError("validation_error")
+        if response.status_code not in (200, 202) or len(response.content) > 65536:
+            raise DomainError("service_unavailable")
+        try:
+            return "media:job/" + uuid_of(response.json()["id"], "job/")
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    def music_job(self, job_ref) -> dict:
+        """État du job : `{status, asset_ids, error_code}` (lisible par le codex seul, qui l'a soumis)."""
+        ident = uuid_of(job_ref, "media:job/")
+        try:
+            with self._client() as client:
+                response = client.get(f"{self.origin}/api/v1/jobs/{ident}", headers=self._headers())
+            if response.status_code == 404:
+                return {"status": "failed", "asset_ids": [], "error_code": "job_not_found"}
+            if response.status_code != 200 or len(response.content) > 65536:
+                raise DomainError("service_unavailable")
+            body = response.json()
+            assets = [uuid_of(value, "asset/") for value in body.get("asset_ids") or []]
+            status = body["status"] if body.get("status") in ("queued", "running", "done", "failed") else None
+            if status is None:
+                raise DomainError("service_unavailable")
+            code = body.get("error_code")
+            return {"status": status, "asset_ids": assets[:3],
+                    "error_code": code[:60] if isinstance(code, str) else None}
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    def music_asset(self, ident, universe_id) -> dict:
+        """Modèle, licence et durée d'une version (§9). La durée vient de l'en-tête du WAV : seuls ses premiers octets
+        sont lus. Un asset d'un autre univers ou qui n'est pas une musique : `not_found`."""
+        try:
+            with self._client() as client:
+                meta = client.get(f"{self.origin}/api/v1/assets/{ident}", headers=self._headers())
+                if meta.status_code in (403, 404):
+                    raise DomainError("not_found")
+                if meta.status_code != 200 or len(meta.content) > 65536:
+                    raise DomainError("service_unavailable")
+                body = meta.json()
+                if body.get("universe_ref") != "codex:" + universe_id or body.get("type") != "music":
+                    raise DomainError("not_found")
+                head = bytearray()
+                with client.stream("GET", f"{self.origin}/api/v1/assets/{ident}/file", headers=self._headers()) as response:
+                    if response.status_code == 200:
+                        for chunk in response.iter_bytes():
+                            head.extend(chunk)
+                            if len(head) >= 4096:
+                                break
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        provenance = body.get("provenance") if isinstance(body.get("provenance"), dict) else {}
+        license = {key: provenance[key][:300] for key in ("source", "license") if isinstance(provenance.get(key), str)}
+        text = lambda value: value[:120] if isinstance(value, str) and value else None
+        return {"provider": text(body.get("provider")), "model": text(body.get("model")), "license": license or None,
+                "duration_seconds": wav_seconds(bytes(head))}
+
+
+def wav_seconds(head: bytes) -> float | None:
+    """Durée d'un WAV PCM d'après son en-tête (`fmt ` puis taille de `data`) ; None si l'en-tête n'est pas lisible."""
+    if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    position, rate = 12, None
+    while position + 8 <= len(head):
+        name, size = head[position:position + 4], int.from_bytes(head[position + 4:position + 8], "little")
+        if name == b"fmt " and position + 20 <= len(head):
+            rate = int.from_bytes(head[position + 16:position + 20], "little")  # octets par seconde
+        elif name == b"data":
+            return round(size / rate, 2) if rate else None
+        position += 8 + size + (size & 1)
+    return None
+
 
 def uuid_of(value, prefix):
     """Identifiant rpg-media réécrit sous sa forme canonique : jamais un segment de chemin arbitraire."""

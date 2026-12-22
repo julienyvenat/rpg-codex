@@ -7,7 +7,7 @@ from rpg_codex.domain.database import make_engine
 from rpg_kit.secrets import read_token_file
 
 from .membership import HubMembership
-from .media import MediaMaps, UnavailableMedia
+from .media import MediaMaps, PreparedMedia, UnavailableMedia
 from .rules import RulesProvider, UnavailableRules
 from .service_token import ServiceTokenProvider
 from .embeddings import from_settings
@@ -28,6 +28,13 @@ class DomainRuntime:
             token = ServiceTokenProvider(hub_origin.rstrip("/"), settings.hub_secret_file,
                                          scopes=["media:generate", "media:read"], audience="rpg-media")
             self.media = MediaMaps(settings.media_origin, token, development=settings.development)
+        # Musique générée (lot 2) : le codex soumet et suit les jobs `music` avec son jeton `media:prepare`.
+        self.music_media = None
+        if settings.media_origin and settings.hub_secret_file and hub_origin:
+            self.music_media = PreparedMedia(settings.media_origin, ServiceTokenProvider(
+                hub_origin.rstrip("/"), settings.hub_secret_file, scopes=["media:read", "media:prepare"],
+                audience="rpg-media"), development=settings.development)
+        self.music_provider = settings.music_provider
         self.embeddings = from_settings(settings)
         self.lock = Lock()
 
@@ -39,6 +46,7 @@ class DomainRuntime:
                 try:
                     self.instance = AccessService(Repository(self.engine), self.membership, self.rules, self.embeddings,
                                                   media=self.media)
+                    self.instance.music_media, self.instance.music_provider = self.music_media, self.music_provider
                 except Exception:
                     raise DomainError('service_unavailable') from None
             return self.instance

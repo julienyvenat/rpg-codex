@@ -90,7 +90,7 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    # Règles maison (moteur de règles, lot 8)
                                                    'list_house_rules', 'get_house_rules_context', 'propose_house_rule', 'decide_house_rule',
                                                    # Tables aléatoires (CDC « Tables aléatoires », lot 0)
-                                                   'list_random_tables', 'get_random_table', 'get_random_table_rules_context',
+                                                   'list_random_tables', 'get_random_table', 'get_random_table_rules_context', 'list_universe_music', 'request_universe_music',
                                                    'create_random_table', 'update_random_table', 'delete_random_table',
                                                    # Proposition des tables par l'IA (lot 1)
                                                    'request_random_table_proposal', 'store_proposed_random_tables',
@@ -152,7 +152,7 @@ def test_sdk_http_actual_tcp_transport(http):
                     async with ClientSession(*transport) as session:
                         await session.initialize()
                         listed = await session.list_tools()
-                        assert len(listed.tools) == 78  # dont 2 de la carte du monde (zones, lieux entendus ou visités, lot 0), 6 de tables aléatoires (lot 0) et 2 de leur proposition par l’IA (lot 1), get_upcoming (accès rapide aux tables, lot 5), 2 de murs des cartes (CDC Murs, lot 0), 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5), list_my_universes (lot 1), 10 cartes/système de règles (lots 6 et 8), 5 d’identité des PNJ, resolve_visual_effects (effets visuels, lot 1) et 4 outils du Studio des effets (lot 4)
+                        assert len(listed.tools) == 80  # dont 2 de la bibliothèque musicale (musique générée, lot 2), 2 de la carte du monde (zones, lieux entendus ou visités, lot 0), 6 de tables aléatoires (lot 0) et 2 de leur proposition par l’IA (lot 1), get_upcoming (accès rapide aux tables, lot 5), 2 de murs des cartes (CDC Murs, lot 0), 4 outils de règles maison (lot 8), 12 d’écriture du créateur (univers par chat, lot 0), 9 de préparation du scénario, 9 du tableau de bord, des tâches et de l’avant / après (univers par chat, lots 3 à 5), list_my_universes (lot 1), 10 cartes/système de règles (lots 6 et 8), 5 d’identité des PNJ, resolve_visual_effects (effets visuels, lot 1) et 4 outils du Studio des effets (lot 4)
                         result = await session.call_tool('service_info', {})
                         assert not result.is_error and result.structured_content['service'] == 'rpg-codex'
         asyncio.run(run())
