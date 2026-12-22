@@ -292,7 +292,7 @@ class RandomTable(Versioned, table=True):
     updated_by: str = Field(max_length=200)
 
 
-class MusicRequest(Versioned, table=True):
+class MusicRequest(Versioned, table=True):  # type: ignore[call-arg]
     """Demande de morceaux générés pour l'univers (CDC « Musique générée en local », lot 2) : le codex soumet le job
     `music` de rpg-media et le suit jusqu'à ses versions. Règles dans domain/music.py."""
     __tablename__ = "codex_music_request"
@@ -315,7 +315,7 @@ class MusicRequest(Versioned, table=True):
     checked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
-class MusicTrack(Versioned, table=True):
+class MusicTrack(Versioned, table=True):  # type: ignore[call-arg]
     """Morceau de la bibliothèque musicale de l'univers (MG-4, §9) : une version d'une demande, à écouter, gardée ou
     rejetée par le créateur (MG-5, MG-10). Le fichier reste dans rpg-media."""
     __tablename__ = "codex_music_track"

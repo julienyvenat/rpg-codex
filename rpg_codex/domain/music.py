@@ -23,9 +23,10 @@ from __future__ import annotations
 import re
 import secrets
 from datetime import timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints
+from sqlalchemy import desc
 from sqlmodel import select
 
 from .house_rules import iso
@@ -91,13 +92,20 @@ def library(session, universe_id, *, scene_id=None, include_rejected=False) -> d
     items = sorted(session.exec(tracks.limit(MAX_TRACKS)),
                    key=lambda t: (STATUS_ORDER[t.status], -t.created_at.timestamp(), t.request_id, t.version))
     return {"items": [track_view(track) for track in items],
-            "requests": [request_view(row) for row in session.exec(requests.order_by(MusicRequest.created_at.desc()))]}
+            "requests": [request_view(row) for row in session.exec(requests.order_by(desc(MusicRequest.created_at)))]}
 
 
 class MusicMixin:
     """Méthodes de l'AccessService pour la bibliothèque musicale de l'univers."""
     music_media = None  # client rpg-media `media:read media:prepare` (core/media.py, PreparedMedia), posé par le runtime
     music_provider = "default"  # `fake-music` sur les piles de test (CODEX_MUSIC_PROVIDER)
+    # Fournis par AccessService (contrôles d'acteur et de contexte communs à toutes les ressources).
+    repository: Any
+    _origin: str
+    _actor: Any
+    _preparer: Any
+    _full: Any
+    _version_of: Any
 
     def _music_base(self, session, actor, universe_id, campaign_ref, operation):
         """Vue MJ complète de l'univers de base, ou l'agent de préparation ; jamais une version de campagne."""
