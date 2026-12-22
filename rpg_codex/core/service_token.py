@@ -19,9 +19,9 @@ SERVICE = "codex"
 AUDIENCE = "rpg-hub"
 SCOPES = ["hub:membership"]
 # Jetons acceptés : appartenance et lecture au hub ; lecture et remplacement des médias préparés du Studio, génération et
-# lecture des cartes d'univers déléguées (rpg-media).
+# lecture des cartes d'univers déléguées, jobs de la musique générée (rpg-media : toute soumission exige media:generate).
 ALLOWED = {("rpg-hub", ("hub:membership",)), ("rpg-hub", ("hub:read",)), ("rpg-media", ("media:read", "media:prepare")),
-           ("rpg-media", ("media:generate", "media:read"))}
+           ("rpg-media", ("media:generate", "media:read")), ("rpg-media", ("media:generate", "media:prepare", "media:read"))}
 PATH = "/api/v1/auth/service-token"
 MARGIN = 30.0
 FAILURE_BACKOFF = 5.0

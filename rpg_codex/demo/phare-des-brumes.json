@@ -206,7 +206,7 @@
      "title": {"fr": "Le butin de Gwen", "en": "Gwen's loot"},
      "feature": {"fr": "Objets remis par le MJ et ajoutés à la fiche d'un personnage", "en": "Items handed out by the GM and added to a character sheet"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
-    {"id": "fin", "scene_id": "scene/le-phare", "enabled": true, "minutes": 3,
+    {"id": "fin", "scene_id": "scene/le-phare", "enabled": true, "minutes": 2,
      "title": {"fr": "La lanterne rallumée", "en": "The lantern relit"},
      "feature": {"fr": "Fin de séance : récapitulatif et mémoire de campagne", "en": "End of session: recap and campaign memory"},
      "cdc": ["JDR 4.0 - CDC Mémoire de campagne"]},
@@ -265,7 +265,11 @@
     {"id": "observateur", "scene_id": "scene/le-quai", "enabled": true, "minutes": 1,
      "title": {"fr": "L'observateur", "en": "The observer"},
      "feature": {"fr": "L'hôte invite deux observateurs par un code ; les joueurs les voient au salon et l'un s'oppose à l'un d'eux, anonymement ; une sixième invitation est refusée ; l'observateur admis voit la partie comme la télé, sans rien de secret ni aucune action ; son chat reste fermé aux joueurs jusqu'à la fin de la séance ; l'hôte lui ouvre puis lui referme le résumé, et le retire", "en": "The host invites two observers with a code; the players see them in the lobby and one objects to one of them, anonymously; a sixth invitation is refused; the admitted observer sees the game like the TV, with nothing secret and no action; their chat stays closed to the players until the session ends; the host opens then closes the summary for them, and removes them"},
-     "cdc": ["JDR 4.0 - CDC Rôle observateur"]}
+     "cdc": ["JDR 4.0 - CDC Rôle observateur"]},
+    {"id": "musique-generee", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "La complainte du phare", "en": "The lighthouse lament"},
+     "feature": {"fr": "La veille, le créateur fait générer une complainte elfique pour le phare, l'écoute en deux versions et garde la deuxième ; pendant la partie, sa nouvelle demande attend la fin de la partie ; au pupitre, le morceau gardé joue en boucle sans coupure", "en": "The day before, the creator has an elven lament generated for the lighthouse, listens to two versions and keeps the second; during the game, their new request waits for the game to end; at the desk, the kept track loops without a cut"},
+     "cdc": ["JDR 4.0 - CDC Musique générée en local"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",

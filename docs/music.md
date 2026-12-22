@@ -16,7 +16,7 @@ Deux tables, créées par `rpg-codex migrate` : `codex_music_request` (demandes 
 ## Demande : le codex soumet le job
 
 rpg-media ne laisse lire un job qu'à son demandeur et ne montre pas ses paramètres de génération : **le codex soumet
-lui-même** le job `music` (`POST /api/v1/music`, jeton de service `media:read media:prepare`, `universe_ref` de
+lui-même** le job `music` (`POST /api/v1/music`, jeton de service `media:generate media:prepare media:read`, `universe_ref` de
 l'univers), puis le suit. L'agent de préparation (lot 3) passe donc par le codex, jamais directement par rpg-media.
 
 | Champ | Rôle |

@@ -3,9 +3,9 @@ docs/music.md).
 
 - **Demande** (`request_universe_music`) : la préparation du scénario (service `codex:prepare`, lot 3) ou le créateur dans
   le Studio demande un morceau (description, style, scène d'origine). Le codex soumet lui-même le job `music` de rpg-media
-  avec son jeton `media:prepare` : rpg-media ne laisse lire un job qu'à son demandeur. Une autre graine donne d'autres
-  versions : c'est « une autre version » (MG-5). PC de calcul absent : `service_unavailable`, la bibliothèque libre
-  reste la source (jamais de blocage).
+  avec son jeton `media:prepare` (et `media:generate`, exigé à la soumission) : rpg-media ne laisse lire un job qu'à son
+  demandeur. Une autre graine donne d'autres versions : c'est « une autre version » (MG-5). PC de calcul absent :
+  `service_unavailable`, la bibliothèque libre reste la source (jamais de blocage).
 - **Suivi** : à chaque lecture de la bibliothèque, le codex relit au plus quelques jobs en attente (30 s entre deux
   lectures d'un même job). Job fini : chaque version devient un morceau « à écouter » ; job en échec : la demande garde son
   code. La scène d'origine repart en préparation (`reason: music`).
@@ -97,7 +97,7 @@ def library(session, universe_id, *, scene_id=None, include_rejected=False) -> d
 
 class MusicMixin:
     """Méthodes de l'AccessService pour la bibliothèque musicale de l'univers."""
-    music_media = None  # client rpg-media `media:read media:prepare` (core/media.py, PreparedMedia), posé par le runtime
+    music_media = None  # client rpg-media `media:generate media:prepare media:read` (core/media.py, PreparedMedia), posé par le runtime
     music_provider = "default"  # `fake-music` sur les piles de test (CODEX_MUSIC_PROVIDER)
     # Fournis par AccessService (contrôles d'acteur et de contexte communs à toutes les ressources).
     repository: Any
