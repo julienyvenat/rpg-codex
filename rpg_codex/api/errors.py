@@ -13,7 +13,7 @@ STATUS = {value: key for key, value in CODES.items() if key != 405}
 STATUS.update(external_source_invalid=422, external_source_too_large=413, external_source_unavailable=503, external_mapping_invalid=422, external_pdf_invalid=422,
               map_image_invalid=422, map_too_large=413, map_generation_pending=503,
               wall_detection_unavailable=503, wall_detection_busy=503, token_unavailable=503,
-              assistant_unavailable=503, member_key_rejected=422, member_rate_limited=429, assistant_busy=429)
+              assistant_unavailable=503, lyrics_touch_a_line=409, member_key_rejected=422, member_rate_limited=429, assistant_busy=429)
 MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication required',
             'forbidden': 'Access denied', 'not_found': 'Resource not found', 'conflict': 'Revision or resource conflict',
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
@@ -23,7 +23,7 @@ MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication re
             'wall_detection_unavailable': 'Wall detection unavailable: the local computing PC is off, missing or needs an update; draw the walls or retry later',
             'token_unavailable': 'Token cutout unavailable: the local computing PC is off, missing or needs an update; retry later or upload your own token',
             'wall_detection_busy': 'Wall detection busy: the local computing PC is generating media; retry in a few minutes',
-            'assistant_unavailable': 'Studio assistant unavailable', 'member_key_rejected': 'Your AI provider refused the key or the model',
+            'assistant_unavailable': 'Studio assistant unavailable', 'lyrics_touch_a_line': 'These lyrics touch a line of the table safety tools; ask another writing', 'member_key_rejected': 'Your AI provider refused the key or the model',
             'member_rate_limited': 'Your AI provider is rate limiting this key (quota or credit)', 'assistant_busy': 'A previous message is still being processed',
             'internal_error': 'Request failed', 'service_unavailable': 'Service unavailable'}
 
