@@ -28,11 +28,12 @@ class DomainRuntime:
             token = ServiceTokenProvider(hub_origin.rstrip("/"), settings.hub_secret_file,
                                          scopes=["media:generate", "media:read"], audience="rpg-media")
             self.media = MediaMaps(settings.media_origin, token, development=settings.development)
-        # Musique générée (lot 2) : le codex soumet et suit les jobs `music` avec son jeton `media:prepare`.
+        # Musique générée (lot 2) : le codex soumet et suit les jobs `music` avec son jeton `media:prepare` ; rpg-media
+        # exige aussi `media:generate` pour toute soumission (403 sans lui).
         self.music_media = None
         if settings.media_origin and settings.hub_secret_file and hub_origin:
             self.music_media = PreparedMedia(settings.media_origin, ServiceTokenProvider(
-                hub_origin.rstrip("/"), settings.hub_secret_file, scopes=["media:read", "media:prepare"],
+                hub_origin.rstrip("/"), settings.hub_secret_file, scopes=["media:generate", "media:prepare", "media:read"],
                 audience="rpg-media"), development=settings.development)
         self.music_provider = settings.music_provider
         self.embeddings = from_settings(settings)

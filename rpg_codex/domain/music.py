@@ -97,7 +97,7 @@ def library(session, universe_id, *, scene_id=None, include_rejected=False) -> d
 
 class MusicMixin:
     """Méthodes de l'AccessService pour la bibliothèque musicale de l'univers."""
-    music_media = None  # client rpg-media `media:read media:prepare` (core/media.py, PreparedMedia), posé par le runtime
+    music_media = None  # client rpg-media `media:generate media:prepare media:read` (core/media.py, PreparedMedia), posé par le runtime
     music_provider = "default"  # `fake-music` sur les piles de test (CODEX_MUSIC_PROVIDER)
     # Fournis par AccessService (contrôles d'acteur et de contexte communs à toutes les ressources).
     repository: Any

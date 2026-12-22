@@ -355,3 +355,16 @@ def test_token_client_is_built_without_trust_env_or_redirects(tmp_path, monkeypa
     assert get() == "JWT1"
     assert len(built) == 1
     assert built[0].trust_env is False and built[0].follow_redirects is False
+
+
+def test_music_token_carries_media_generate(tmp_path, monkeypatch):
+    """rpg-media refuse toute soumission de job sans `media:generate` (403), même avec `media:prepare` : le jeton de la
+    musique générée (CDC « Musique générée en local », lot 2) porte les trois portées, que le hub accorde au codex."""
+    from rpg_codex.config import Settings
+    from rpg_codex.core.runtime import DomainRuntime
+    monkeypatch.setenv("CODEX_HUB_SECRET_FILE", str(secret_file(tmp_path)))
+    monkeypatch.setenv("CODEX_MEDIA_ORIGIN", "https://media.test")
+    monkeypatch.setenv("CODEX_DEVELOPMENT", "true")
+    runtime = DomainRuntime(Settings.from_env(), hub_origin="https://hub.test")
+    assert runtime.music_media.token.scopes == ["media:generate", "media:prepare", "media:read"]
+    assert runtime.music_media.token.audience == "rpg-media"
