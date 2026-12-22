@@ -41,7 +41,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
 | `inventaire-de-groupe` | La lanterne (`scene/le-phare`) | Partage du butin, un dé en cas de conflit, la bourse dans la caisse commune | 1 |
-| `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 3 |
+| `fin` | La lanterne (`scene/le-phare`) | Récapitulatif et mémoire de campagne | 2 |
 | `carnet` | La lanterne (`scene/le-phare`) | Carnet du joueur : PNJ rencontrés ajoutés seuls et sans secret, note dictée retrouvée par la recherche, lettre du MJ partagée au groupe, carnet de groupe cité par le MJ IA, carnets privés fermés au MJ, au MJ IA et aux autres joueurs | 1 |
 | `exports-pdf` | La lanterne (`scene/le-phare`) | Exports PDF : fiche et carnet dans le style de l'univers, encre légère sans fond sombre, fiche et carnet d'un autre joueur refusés ; journal de campagne sans secret pour les joueurs, complet et « MJ seul » pour le MJ ; journal souvenir proposé à tous en fin de campagne | 1 |
 | `ecran-salle` | Le quai | Écran salle : appairage par code et point de ralliement (QR, joueurs connectés), suivi de la partie et pilotage par le MJ (lettre en plein écran, zoom, pause), vidéoprojecteur en plus, retour sans nouvel appairage après une coupure, rien que ce que le groupe voit | 1 |
@@ -50,6 +50,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `hauteur` | L'embuscade | Hauteur et altitude : un naufrageur vole (règle et sphère avec la hauteur), tombe ; d'un toit, on voit par-dessus la palissade | 1 |
 | `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
 | `carte-du-monde` | La lanterne (`scene/le-phare`) | Carte du monde et voyages : mappemonde connue dès le départ, nord sous les nuages ; monde → baie en moins d'une seconde ; voyage de trois jours vers Port-Granit arrêté le deuxième jour par une rencontre (« Routes du royaume »), puis repris, horloge juste ; ruine du Cairn entendue puis découverte ; épingle retrouvée dans le carnet ; aucun lieu secret chez un joueur ni sur la télé | 1 |
+| `musique-generee` | La lanterne (`scene/le-phare`) | Musique générée : la veille, une complainte elfique générée en deux versions (PC de calcul simulé sur la pile locale), écoutée, la deuxième gardée ; pendant la partie, une nouvelle demande attend la fin de la partie ; le morceau gardé joue en boucle sans coupure au pupitre | 1 |
 
 Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 
