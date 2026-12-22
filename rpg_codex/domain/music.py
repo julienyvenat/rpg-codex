@@ -89,7 +89,7 @@ def library(session, universe_id, *, scene_id=None, include_rejected=False) -> d
         tracks, requests = tracks.where(MusicTrack.scene_id == scene_id), requests.where(MusicRequest.scene_id == scene_id)
     if not include_rejected:
         tracks = tracks.where(MusicTrack.status != "rejected")
-    items = sorted(session.exec(tracks.limit(MAX_TRACKS)),
+    items = sorted(session.exec(tracks.order_by(desc(MusicTrack.created_at)).limit(MAX_TRACKS)),
                    key=lambda t: (STATUS_ORDER[t.status], -t.created_at.timestamp(), t.request_id, t.version))
     return {"items": [track_view(track) for track in items],
             "requests": [request_view(row) for row in session.exec(requests.order_by(desc(MusicRequest.created_at)))]}
@@ -149,6 +149,11 @@ class MusicMixin:
                 MusicRequest.universe_id == universe_id, MusicRequest.status == "pending").order_by(MusicRequest.checked_at))
                 if row.checked_at is None or _aware(row.checked_at) < due][:CHECKS_PER_READ]
             pending = [(row.id, row.job_ref) for row in rows]
+            for row in rows:
+                # Relue avant l'appel : rpg-media lent ou en panne n'est pas réinterrogé à chaque lecture, et une
+                # lecture concurrente ne relit pas le même job.
+                row.checked_at = utc_now()
+                session.add(row)
         for request_id, job_ref in pending:
             try:
                 job = media.music_job(job_ref)
@@ -166,10 +171,10 @@ class MusicMixin:
 
     def _store_music_job(self, universe_id, request_id, job, assets):
         with self.repository.transaction() as session:
-            row = session.get(MusicRequest, (request_id, universe_id))
+            row = session.exec(select(MusicRequest).where(MusicRequest.universe_id == universe_id,
+                                                          MusicRequest.id == request_id).with_for_update()).first()
             if row is None or row.status != "pending":
-                return
-            row.checked_at = utc_now()
+                return  # une autre lecture a déjà rangé ce job
             if job["status"] == "done" and assets:
                 for version, (ident, meta) in enumerate(assets, start=1):
                     ref = "media:asset/" + ident

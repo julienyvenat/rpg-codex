@@ -25,7 +25,7 @@ class FakeMedia:
     """rpg-media vu du codex : jobs `music` du codex, versions de l'univers demandé."""
 
     def __init__(self):
-        self.jobs, self.assets, self.submitted, self.down = {}, {}, [], False
+        self.jobs, self.assets, self.submitted, self.down, self.checks = {}, {}, [], False, 0
 
     def submit_music(self, universe_id, music, provider="default"):
         if self.down:
@@ -36,6 +36,7 @@ class FakeMedia:
         return ref
 
     def music_job(self, job_ref):
+        self.checks += 1
         if self.down:
             raise DomainError("service_unavailable")
         return self.jobs[job_ref]
@@ -276,3 +277,75 @@ def test_wav_duration_comes_from_the_header():
         out.writeframes(b"\0\0\0\0" * 32000 * 3)
     assert wav_seconds(buffer.getvalue()[:4096]) == 3.0
     assert wav_seconds(b"ID3 not a wav") is None and wav_seconds(b"") is None
+
+
+def test_a_slow_or_broken_media_is_not_asked_again_at_every_read(scene, monkeypatch):
+    """Revue : rpg-media en panne n'est pas réinterrogé à chaque lecture de la bibliothèque (30 s entre deux relectures)."""
+    access, owner, media = scene
+    monkeypatch.setattr(music_module, "CHECK_EVERY", timedelta(seconds=30))
+    asked = access.request_universe_music(owner, U, ask())
+    media.down = True
+    for _ in range(3):
+        assert access.list_universe_music(owner, U)["requests"][0]["status"] == "pending"
+    assert media.checks == 1
+    media.down = False
+    media.finish(asked["job_ref"])
+    assert access.list_universe_music(owner, U)["items"] == []  # relu au plus tôt 30 s plus tard
+    monkeypatch.setattr(music_module, "CHECK_EVERY", timedelta(0))
+    assert len(access.list_universe_music(owner, U)["items"]) == 3 and media.checks == 2
+
+
+def test_prepared_media_speaks_the_rpg_media_music_contract():
+    """Le client HTTP du codex face aux réponses de rpg-media (docs/music.md, lot 1) : soumission, job, asset, autre univers."""
+    import io
+    import json
+    import wave
+
+    import httpx
+
+    from rpg_codex.core.media import PreparedMedia
+    job, asset, other = str(uuid4()), str(uuid4()), str(uuid4())
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(2), out.setsampwidth(2), out.setframerate(32000)
+        out.writeframes(b"\0\0\0\0" * 64000)
+    seen = []
+
+    def media(request):
+        seen.append((request.method, request.url.path, request.headers.get("authorization")))
+        if request.method == "POST" and request.url.path == "/api/v1/music":
+            body = json.loads(request.content)
+            assert body["universe_ref"] == "codex:universe/coast" and body["provider"] == "fake-music"
+            assert body["music"] == {"description": "crypte", "versions": 2, "seed": 7}
+            return httpx.Response(202, json={"id": "job/" + job, "status": "queued", "asset_ids": []})
+        if request.url.path == f"/api/v1/jobs/{job}":
+            return httpx.Response(200, json={"id": "job/" + job, "status": "done", "asset_ids": ["asset/" + asset],
+                                             "error_code": None})
+        if request.url.path.startswith("/api/v1/jobs/"):
+            return httpx.Response(404, json={})
+        if request.url.path in (f"/api/v1/assets/{asset}", f"/api/v1/assets/{other}"):
+            universe = "codex:universe/coast" if asset in request.url.path else "codex:universe/island"
+            return httpx.Response(200, json={"id": "asset/" + asset, "type": "music", "universe_ref": universe,
+                                             "provider": "local-music", "model": "ace-step-1.5-turbo",
+                                             "provenance": {"source": "ACE-Step 1.5", "license": "MIT", "x": 1}})
+        if request.url.path == f"/api/v1/assets/{asset}/file":
+            return httpx.Response(200, content=buffer.getvalue(), headers={"content-type": "audio/wav"})
+        return httpx.Response(500)
+
+    client = PreparedMedia("http://localhost:8004", lambda: "media-token", development=True,
+                           transport=httpx.MockTransport(media))
+    ref = client.submit_music("universe/coast", {"description": "crypte", "versions": 2, "seed": 7}, "fake-music")
+    assert ref == "media:job/" + job and seen[0][2] == "Bearer media-token"
+    assert client.music_job(ref) == {"status": "done", "asset_ids": [asset], "error_code": None}
+    assert client.music_job("media:job/" + str(uuid4()))["error_code"] == "job_not_found"
+    assert client.music_asset(asset, "universe/coast") == {
+        "provider": "local-music", "model": "ace-step-1.5-turbo", "license": {"source": "ACE-Step 1.5", "license": "MIT"},
+        "duration_seconds": 2.0}
+    with pytest.raises(DomainError) as error:
+        client.music_asset(other, "universe/coast")
+    assert error.value.code == "not_found"
+    broken = PreparedMedia("http://localhost:8004", lambda: "t", development=True,
+                           transport=httpx.MockTransport(lambda request: httpx.Response(503, json={})))
+    with pytest.raises(DomainError) as error:
+        broken.submit_music("universe/coast", {"description": "x"})
+    assert error.value.code == "service_unavailable"
