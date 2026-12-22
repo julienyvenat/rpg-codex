@@ -3,9 +3,9 @@ docs/music.md).
 
 - **Demande** (`request_universe_music`) : la préparation du scénario (service `codex:prepare`, lot 3) ou le créateur dans
   le Studio demande un morceau (description, style, scène d'origine). Le codex soumet lui-même le job `music` de rpg-media
-  avec son jeton `media:prepare` (et `media:generate`, exigé à la soumission) : rpg-media ne laisse lire un job qu'à son demandeur. Une autre graine donne d'autres
-  versions : c'est « une autre version » (MG-5). PC de calcul absent : `service_unavailable`, la bibliothèque libre
-  reste la source (jamais de blocage).
+  avec son jeton `media:prepare` (et `media:generate`, exigé à la soumission) : rpg-media ne laisse lire un job qu'à son
+  demandeur. Une autre graine donne d'autres versions : c'est « une autre version » (MG-5). PC de calcul absent :
+  `service_unavailable`, la bibliothèque libre reste la source (jamais de blocage).
 - **Suivi** : à chaque lecture de la bibliothèque, le codex relit au plus quelques jobs en attente (30 s entre deux
   lectures d'un même job). Job fini : chaque version devient un morceau « à écouter » ; job en échec : la demande garde son
   code. La scène d'origine repart en préparation (`reason: music`).
