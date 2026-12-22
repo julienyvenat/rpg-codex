@@ -36,7 +36,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 3 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 2 |
-| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 5 |
+| `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 4 |
 | `jets-un-clic` | L'embuscade | Jets en un clic : attaque au vrai dé avec l'avantage proposé et sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA ; faute de frappe corrigée ; jet secret jamais chez un joueur | 1 |
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
 | `butin` | L'embuscade | Objets remis par le MJ et ajoutés à la fiche | 2 |
@@ -45,6 +45,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `carnet` | La lanterne (`scene/le-phare`) | Carnet du joueur : PNJ rencontrés ajoutés seuls et sans secret, note dictée retrouvée par la recherche, lettre du MJ partagée au groupe, carnet de groupe cité par le MJ IA, carnets privés fermés au MJ, au MJ IA et aux autres joueurs | 1 |
 | `exports-pdf` | La lanterne (`scene/le-phare`) | Exports PDF : fiche et carnet dans le style de l'univers, encre légère sans fond sombre, fiche et carnet d'un autre joueur refusés ; journal de campagne sans secret pour les joueurs, complet et « MJ seul » pour le MJ ; journal souvenir proposé à tous en fin de campagne | 1 |
 | `ecran-salle` | Le quai | Écran salle : appairage par code et point de ralliement (QR, joueurs connectés), suivi de la partie et pilotage par le MJ (lettre en plein écran, zoom, pause), vidéoprojecteur en plus, retour sans nouvel appairage après une coupure, rien que ce que le groupe voit | 1 |
+| `observateur` | Le quai | Rôle observateur : deux observateurs invités par code, vus des joueurs au salon, l'un refusé par l'opposition anonyme d'un joueur, sixième invitation refusée ; l'admis voit la partie comme la télé, sans secret ni action ; chat des observateurs fermé aux joueurs jusqu'à la fin de la séance ; résumé ouvert puis refermé par l'hôte ; retrait | 1 |
 | `vision` | La porte verrouillée | Murs et lumière : la porte fermée bloque la vue, la lanterne n'éclaire qu'autour d'elle | 2 |
 | `hauteur` | L'embuscade | Hauteur et altitude : un naufrageur vole (règle et sphère avec la hauteur), tombe ; d'un toit, on voit par-dessus la palissade | 1 |
 | `xp` | La lanterne (`scene/le-phare`) | XP de fin de séance partagée par le groupe, montée au niveau 2 pas à pas avec l'assistant | 1 |
