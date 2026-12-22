@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -39,6 +39,7 @@ MIGRATION_TABLES = {
     21: ("codex_random_table",),  # tables aléatoires des univers, CDC Tables aléatoires, lot 0 (TA-2 à TA-4)
     22: (),  # proposition des tables par l'IA, CDC Tables aléatoires, lot 1 (TA-2) : tâche « random_tables »
     23: ("codex_place_knowledge",),  # niveaux, zones, lieux connus et entendus, CDC Carte du monde et voyages, lot 0
+    24: ("codex_music_request", "codex_music_track"),  # bibliothèque musicale de l'univers, CDC Musique générée, lot 2
 }
 
 

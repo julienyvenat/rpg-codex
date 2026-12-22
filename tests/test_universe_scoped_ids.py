@@ -286,7 +286,7 @@ def test_migration_7_converts_a_populated_pre7_schema_losslessly_and_idempotentl
                         "relations": rows(engine, "SELECT id, universe_id, source_id, target_id FROM codex_relation ORDER BY 1, 2"),
                         "universes": rows(engine, "SELECT id FROM codex_universe ORDER BY 1")}
     before = snapshot()
-    assert migrate(engine) == 23 and current_version(engine) == 23
+    assert migrate(engine) == 24 and current_version(engine) == 24
     assert snapshot() == before                                    # nothing lost, nothing altered
     for table, columns in (("codex_entity", {"id", "universe_id"}), ("codex_relation", {"id", "universe_id"}),
                            ("codex_reserved_id", {"id", "universe_id"}), ("codex_scenario_position", {"entity_id", "universe_id"})):
@@ -300,7 +300,7 @@ def test_migration_7_converts_a_populated_pre7_schema_losslessly_and_idempotentl
                         ("relation/gone", "", True)}                   # unattributable legacy tombstone, kept
     assert {row[0] for row in rows(engine, "SELECT id FROM codex_index_job")} == {
         index_job_id("universe/coast", "location/town", 1), index_job_id("universe/island", "location/gone", 2)}
-    assert migrate(engine) == 23 and snapshot() == before            # idempotent
+    assert migrate(engine) == 24 and snapshot() == before            # idempotent
     # The migrated database behaves per universe.
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     owner_universe = lambda slug: UniverseCreate(id="universe/" + slug, owner_sub="user/owner", edition_id="dnd5e-srd-5.2.1", name={"en": slug})
@@ -327,11 +327,11 @@ def test_migration_7_on_the_real_pre7_ddl_fixture_sqlite(tmp_path):
             connection.execute(text("INSERT INTO codex_schema_version (version, applied_at) VALUES (:v, '2026-01-01')"), {"v": version})
     assert current_version(engine) == 6
     seed_pre7(engine)
-    assert migrate(engine) == 23
+    assert migrate(engine) == 24
     assert [row[0] for row in rows(engine, "SELECT id FROM codex_entity ORDER BY id")] == [
         "location/cellar", "location/tavern", "location/town", "npc/bob"]
     assert rows(engine, "PRAGMA foreign_key_check") == []
-    assert migrate(engine) == 23
+    assert migrate(engine) == 24
     repository = Repository(engine)
     repository.create_entity(visible("town", universe="island", type="location"))
     assert {row[0] for row in rows(engine, "SELECT universe_id FROM codex_entity WHERE id = 'location/town'")} == {"universe/coast", "universe/island"}
@@ -352,7 +352,7 @@ def test_migration_7_rolls_back_entirely_when_it_would_lose_data(tmp_path, monke
     assert inspect(engine).get_pk_constraint("codex_entity")["constrained_columns"] == ["id"]
     assert len(rows(engine, "SELECT id FROM codex_entity")) == 4
     monkeypatch.undo()
-    assert migrate(engine) == 23
+    assert migrate(engine) == 24
     engine.dispose()
 
 

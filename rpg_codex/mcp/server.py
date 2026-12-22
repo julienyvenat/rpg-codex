@@ -26,6 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
+from rpg_codex.domain.music import MusicRequestCreate
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
@@ -755,6 +756,22 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
             service.delete_random_table(who, universe_id, table_id, expected_revision=expected_revision, campaign_ref=campaign_ref)
             return {'deleted': table_id}
         return await invoke(ctx, delete)
+
+    # ---------- Bibliothèque musicale de l'univers (Musique générée en local, lot 2, docs/music.md) ----------
+    @server.tool(description='Lister la bibliothèque musicale de l’univers : morceaux générés gardés (kept) puis à écouter (to_review), avec description, style, scène d’origine, durée, version, modèle et licence, et les demandes en attente ou en échec. Les rejetés ne sont rendus qu’avec include_rejected. Vue MJ ou agent de préparation (codex:prepare) ; jamais un joueur. Garder ou rejeter se fait dans le Studio, jamais par MCP.', annotations=READ)
+    async def list_universe_music(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None,
+                                  scene_id: LocalId | None = None, include_rejected: bool = False) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.list_universe_music(
+            who, universe_id, campaign_ref=campaign_ref, scene_id=scene_id, include_rejected=include_rejected))
+
+    @server.tool(description='Demander des morceaux instrumentaux sur mesure quand la bibliothèque libre et celle de l’univers n’ont rien qui colle (MG-2) : description de la scène, style de l’univers, scène d’origine. Le codex soumet le job à rpg-media (2 ou 3 versions, dernière priorité, jamais pendant une partie) ; les versions arrivent « à écouter » dans la bibliothèque de l’univers. Agent de préparation seulement (scope codex:prepare). PC de calcul absent : service_unavailable, garder la bibliothèque libre.', annotations=WRITE)
+    async def request_universe_music(universe_id: LocalId, request: MusicRequestCreate, ctx: Context) -> OpenResult:
+        def run(service, who):
+            if not (who.token_use == 'service'):
+                raise DomainError('forbidden')  # le créateur demande depuis le Studio
+            service._preparer(who)
+            return service.request_universe_music(who, universe_id, request)
+        return await invoke(ctx, run)
 
     # ---------- Préparation du scénario en amont (lot 0, docs/preparation.md) ----------
     @server.tool(description='File de préparation : scènes et univers enregistrés à (re)préparer, du plus ancien au plus récent. Agent de préparation seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)
