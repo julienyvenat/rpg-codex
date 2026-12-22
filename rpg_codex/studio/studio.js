@@ -663,18 +663,53 @@ async function showMusic(){const node=content('Musique de l’univers'),generati
  if(library.requests.length){const box=el('section');box.append(el('h3','Demandes en cours'));const ul=el('ul',undefined,'list');
   for(const row of library.requests){const li=el('li');li.append(el('strong',row.description),el('span',row.status==='pending'?'En attente du PC de calcul':'Génération impossible','badge'+(row.status==='pending'?'':' gm')));
    if(row.scene_id)li.append(el('span','Scène : '+sceneName(row.scene_id),'muted'));
-   if(row.status==='failed'){li.append(el('span',(musicErrors[row.error_code]||row.error_code||'échec')+' : la bibliothèque libre reste la source.','muted'));if(edit)li.append(named(button('Redemander',()=>again(row)),'Redemander · '+row.description));}
+   if(row.status==='failed'){li.append(el('span',(musicErrors[row.error_code]||row.error_code||'échec')+' : la bibliothèque libre reste la source.','muted'));if(edit&&!row.song_id)li.append(named(button('Redemander',()=>again(row)),'Redemander · '+row.description));}
    ul.append(li);}box.append(ul);node.append(box);}
  for(const [state,label]of Object.entries(musicStatuses)){const items=library.items.filter(row=>row.status===state);if(!items.length)continue;
   const group=el('section',undefined,'review-group');group.append(el('h3',label));const ul=el('ul',undefined,'list');
   for(const row of items){const li=el('li');li.append(el('strong',row.title),el('span',musicStatuses[row.status],'badge'+(row.status==='kept'?' kept':row.status==='rejected'?' gm':'')),
     el('span',[row.scene_id?'Scène : '+sceneName(row.scene_id):'',minutes(row.duration_seconds),row.style,[row.model,row.license?.license].filter(Boolean).join(' · ')].filter(Boolean).join(' · '),'muted'));
    const audio=el('audio');audio.controls=true;audio.preload='none';audio.src=base()+'/music/'+row.id.split('/')[1]+'/file'+query();li.append(named(audio,'Écouter · '+row.title));
+   if(row.song)li.append(lyricsBlock(row.song));
    if(edit){const actions=el('div',undefined,'actions');const decide=next=>async()=>{await api(base()+'/music/'+row.id.split('/')[1]+'/decision'+query(),{method:'POST',json:{expected_revision:row.revision,status:next}});status(next==='kept'?'Morceau gardé : il est dans la bibliothèque de l’univers.':next==='rejected'?'Morceau rejeté : il ne sera jamais proposé.':'Morceau remis à écouter.');await showMusic();};
     if(row.status!=='kept')actions.append(named(button('Garder',decide('kept'),'primary'),'Garder · '+row.title));
     if(row.status!=='rejected')actions.append(named(button('Rejeter',decide('rejected'),'danger'),'Rejeter · '+row.title));
     else actions.append(named(button('Remettre à écouter',decide('to_review')),'Remettre à écouter · '+row.title));
-    actions.append(named(button('Une autre version',()=>again(row)),'Une autre version · '+row.title));li.append(actions);}
+    if(!row.song)actions.append(named(button('Une autre version',()=>again(row)),'Une autre version · '+row.title));li.append(actions);}
    ul.append(li);}
   group.append(ul);node.append(group);}
- if(!library.items.length&&!library.requests.length)node.append(el('p','Aucun morceau généré pour l’instant. La bibliothèque libre reste la source du pupitre.','empty'));}
+ if(library.songs)showSongs(node,library.songs,edit,scenes,sceneName);
+ if(!library.items.length&&!library.requests.length&&!library.songs?.length)node.append(el('p','Aucun morceau généré pour l’instant. La bibliothèque libre reste la source du pupitre.','empty'));}
+
+// Chansons du monde du jeu (lot 5 : MG-12 à MG-14) : la préparation écrit les paroles, le créateur les valide avant la
+// génération ; des paroles qui touchent une ligne ne sont jamais proposées.
+const songStatuses={writing:'Paroles en cours d’écriture',to_validate:'Paroles à valider',approved:'Paroles validées',failed:'Écriture refusée'};
+const songErrors={lyrics_touch_a_line:'les paroles touchaient une ligne du scénario',generation_failed:'l’écriture a échoué'};
+const songLangs={fr:'Français',en:'Anglais'};
+function lyricsBlock(song){const box=el('details');box.append(el('summary','Paroles ('+(songLangs[song.lang]||song.lang)+')'),el('pre',song.lyrics||''));
+ if(song.themes?.length)box.append(el('p','Thèmes sensibles touchés : '+song.themes.join(', ')+'. La table ne propose pas la chanson aux joueurs qui en ont fait une ligne.','muted'));return box;}
+function showSongs(node,songs,edit,scenes,sceneName){const box=el('section');box.append(el('h3','Chansons du monde du jeu'));
+ box.append(el('p','En option : chant de taverne, hymne d’une faction, complainte, en français ou en anglais. L’IA écrit les paroles à partir du lore ; vous les validez avant toute génération. Une chanson n’est jamais générée ni jouée sans paroles validées, et la table ne la propose pas à une table dont un joueur a fait une ligne d’un thème qu’elle touche.','muted'));
+ if(edit){const form=el('form');form.setAttribute('aria-label','Demander une chanson');
+  const description=el('textarea');description.maxLength=500;description.required=true;field('La chanson (ex. chant de taverne du Sanglier d’or)',description,form);
+  const style=el('input');style.maxLength=500;field('Style (ex. folk, luth et violon ; facultatif)',style,form);
+  const scene=select(scenes.map(row=>[row.id,title(row)]),'',true);field('Scène (facultatif)',scene,form);
+  const lang=select(Object.entries(songLangs),'fr',false);field('Langue des paroles',lang,form);
+  const note=el('input');note.maxLength=500;field('Consigne pour l’écriture (facultatif)',note,form);
+  const send=el('button','Faire écrire les paroles','primary');send.type='submit';form.append(send);
+  form.addEventListener('submit',e=>{e.preventDefault();guard(async()=>{send.disabled=true;try{await api(base()+'/songs'+query(),{method:'POST',json:{description:description.value,style:style.value||undefined,scene_id:scene.value||undefined,lang:lang.value,note:note.value||undefined}});status('Chanson demandée : les paroles seront écrites par la préparation, puis à valider ici.');await showMusic();}finally{send.disabled=false;}});});
+  box.append(form);}
+ const ul=el('ul',undefined,'list');
+ for(const row of songs){const li=el('li');li.append(el('strong',row.description),el('span',songStatuses[row.status]||row.status,'badge'+(row.status==='approved'?' kept':row.status==='failed'?' gm':'')),
+   el('span',[row.scene_id?'Scène : '+sceneName(row.scene_id):'',songLangs[row.lang],row.style].filter(Boolean).join(' · '),'muted'));
+  if(row.status==='failed')li.append(el('span',(songErrors[row.error_code]||row.error_code||'échec')+' : demandez une autre écriture.','muted'));
+  if(row.lyrics)li.append(lyricsBlock(row));
+  if(edit){const actions=el('div',undefined,'actions');const decide=(action,extra={})=>async()=>{await api(base()+'/songs/'+row.id.split('/')[1]+'/decision'+query(),{method:'POST',json:{expected_revision:row.revision,action,...extra}});
+    status(action==='approve'?'Paroles validées : les versions chantées arriveront « à écouter » après la génération.':action==='rewrite'?'Nouvelle écriture demandée.':'Chanson abandonnée.');await showMusic();};
+   if(row.status==='to_validate')actions.append(named(button('Valider et générer',decide('approve'),'primary'),'Valider et générer · '+row.description));
+   if(row.status==='approved')actions.append(named(button('Une autre version',decide('approve')),'Une autre version · '+row.description));
+   if(row.status!=='writing'){const note=el('input');note.maxLength=500;note.placeholder='Consigne (facultatif)';actions.append(named(note,'Consigne de réécriture · '+row.description),
+     named(button('Réécrire',async()=>decide('rewrite',note.value?{note:note.value}:{})()),'Réécrire · '+row.description));}
+   actions.append(named(button('Abandonner',decide('abandon'),'danger'),'Abandonner · '+row.description));li.append(actions);}
+  ul.append(li);}
+ if(songs.length)box.append(ul);node.append(box);}
