@@ -314,6 +314,7 @@ class MusicRequest(Versioned, table=True):  # type: ignore[call-arg]
     requested_by: str = Field(max_length=200)
     checked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     song_id: str | None = Field(default=None, max_length=60)  # chanson validée (lot 5), sinon instrumental
+    song: dict | None = Field(default=None, sa_column=Column(JSON))  # paroles et thèmes validés, figés à la soumission
 
 
 class Song(Versioned, table=True):  # type: ignore[call-arg]

@@ -254,9 +254,7 @@ class MusicMixin:
                     if session.exec(select(MusicTrack).where(MusicTrack.universe_id == universe_id,
                                                              MusicTrack.asset_ref == ref)).first() is not None:
                         continue
-                    song = session.get(Song, (row.song_id, universe_id)) if row.song_id else None
-                    sung = ({"id": song.id, "lang": song.lang, "lyrics": song.lyrics, "themes": list(song.themes)}
-                            if song is not None else None)
+                    sung = row.song  # paroles et thèmes validés, jamais ceux d'une réécriture faite depuis
                     session.add(MusicTrack(id="music/" + secrets.token_hex(6), universe_id=universe_id,
                                            request_id=row.id, asset_ref=ref, version=version, version_count=len(assets),
                                            title=f"{row.description} — version {version}", description=row.description,
@@ -441,7 +439,7 @@ class MusicMixin:
             if decision.action != "approve":
                 return song_view(row)
             song = {"id": row.id, "lyrics": row.lyrics, "lang": row.lang, "description": row.description,
-                    "style": row.style, "scene_id": row.scene_id, "revision": row.revision}
+                    "style": row.style, "scene_id": row.scene_id, "revision": row.revision, "themes": list(row.themes)}
         # Hors transaction : l'appel à rpg-media ne garde pas de verrou ouvert.
         now, seed = utc_now(), secrets.randbelow(2**31)
         approval = {"by": actor.sub, "at": iso(now),
@@ -460,9 +458,10 @@ class MusicMixin:
                 self._touch(row, status="approved", approved_by=actor.sub, approved_at=now)
                 session.add(row)
             session.add(MusicRequest(id="music-request/" + secrets.token_hex(6), universe_id=universe_id,
-                                     job_ref=job_ref, scene_id=row.scene_id, description=row.description,
-                                     style=row.style, versions=SONG_VERSIONS, seed=seed, requested_by=actor.sub,
-                                     song_id=row.id))
+                                     job_ref=job_ref, scene_id=song["scene_id"], description=song["description"],
+                                     style=song["style"], versions=SONG_VERSIONS, seed=seed, requested_by=actor.sub,
+                                     song_id=row.id, song={"id": song["id"], "lang": song["lang"],
+                                                           "lyrics": song["lyrics"], "themes": song["themes"]}))
             session.flush()
             return song_view(row)
 

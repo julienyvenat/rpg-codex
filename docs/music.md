@@ -91,7 +91,7 @@ de demander).
 ## Chansons du monde du jeu (lot 5 : MG-12 à MG-14, §7)
 
 En option, l'univers a ses chansons : chant de taverne, hymne d'une faction, complainte. La musique reste instrumentale
-par défaut. Migration **25** : table `codex_song`, colonnes `song_id` des demandes et `song` des morceaux (vides pour
+par défaut. Migration **25** : table `codex_song`, colonnes `song_id` et `song` (paroles et thèmes validés, figés à la soumission) des demandes, `song` des morceaux (vides pour
 l'existant).
 
 | Étape | Qui | Statut de la chanson |

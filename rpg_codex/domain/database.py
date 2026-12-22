@@ -526,8 +526,11 @@ def _world_maps_v23(connection):
 def _songs_v25(connection):
     Song.__table__.create(connection)
     # Une base créée d'un coup porte déjà les colonnes : la migration 24 crée les tables depuis le modèle courant.
-    if "song_id" not in {value["name"] for value in inspect(connection).get_columns("codex_music_request")}:
+    present = {value["name"] for value in inspect(connection).get_columns("codex_music_request")}
+    if "song_id" not in present:
         connection.exec_driver_sql("ALTER TABLE codex_music_request ADD COLUMN song_id VARCHAR(60)")
+    if "song" not in present:
+        connection.exec_driver_sql("ALTER TABLE codex_music_request ADD COLUMN song JSON")
     if "song" not in {value["name"] for value in inspect(connection).get_columns("codex_music_track")}:
         connection.exec_driver_sql("ALTER TABLE codex_music_track ADD COLUMN song JSON")
 

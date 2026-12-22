@@ -187,7 +187,7 @@ def test_migration_25_adds_songs(engine):  # noqa: F811
     assert migrate(engine) == 25 and current_version(engine) == 25 and migrate(engine) == 25
     assert "codex_song" in inspect(engine).get_table_names()
     assert "song" in {c["name"] for c in inspect(engine).get_columns("codex_music_track")}
-    assert "song_id" in {c["name"] for c in inspect(engine).get_columns("codex_music_request")}
+    assert {"song_id", "song"} <= {c["name"] for c in inspect(engine).get_columns("codex_music_request")}
 
 
 def test_a_song_changed_during_the_approval_keeps_its_new_status_and_its_job_is_followed(scene, actors):  # noqa: F811
@@ -205,3 +205,19 @@ def test_a_song_changed_during_the_approval_keeps_its_new_status_and_its_job_is_
     assert decide(access, owner, ready, "approve")["status"] == "abandoned"
     request = access.list_universe_music(owner, U)["requests"][0]
     assert request["song_id"] == song["id"] and request["job_ref"] == "media:job/" + request["job_ref"].split("/")[-1]
+
+
+def test_versions_carry_the_approved_lyrics_even_after_a_rewrite(scene, actors):  # noqa: F811
+    """Revue : le job chante les paroles validées ; réécrites avant la fin du job, les versions gardent les paroles et
+    les thèmes validés (la table filtre sur eux, MG-14)."""
+    access, owner, media = scene
+    agent = preparer(actors)
+    song = access.request_universe_song(owner, U, ask())
+    ready = access.store_song_lyrics(agent, U, song["id"], written(song, themes=["addiction"]))
+    approved = decide(access, owner, ready, "approve")
+    decide(access, owner, approved, "rewrite", note="autre chose")
+    job_ref = access.list_universe_music(owner, U)["requests"][0]["job_ref"]
+    media.finish(job_ref, count=2)
+    tracks = access.list_universe_music(owner, U)["items"]
+    assert len(tracks) == 2 and all(t["song"] == {"id": song["id"], "lang": "fr", "lyrics": LYRICS,
+                                                  "themes": ["addiction"]} for t in tracks)
