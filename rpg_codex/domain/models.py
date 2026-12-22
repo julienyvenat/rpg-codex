@@ -313,6 +313,34 @@ class MusicRequest(Versioned, table=True):  # type: ignore[call-arg]
     error_code: str | None = Field(default=None, max_length=60)
     requested_by: str = Field(max_length=200)
     checked_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    song_id: str | None = Field(default=None, max_length=60)  # chanson validée (lot 5), sinon instrumental
+    song: dict | None = Field(default=None, sa_column=Column(JSON))  # paroles et thèmes validés, figés à la soumission
+
+
+class Song(Versioned, table=True):  # type: ignore[call-arg]
+    """Chanson du monde du jeu (CDC « Musique générée en local », lot 5, MG-12 à MG-14) : paroles écrites par la
+    préparation depuis le lore, validées par le créateur avant toute génération. Règles dans domain/music.py."""
+    __tablename__ = "codex_song"
+    __table_args__ = (
+        CheckConstraint("status IN ('writing','to_validate','approved','failed','abandoned')", name="codex_song_status"),
+        CheckConstraint("lang IN ('fr','en')", name="codex_song_lang"),
+        CheckConstraint("revision >= 1"),
+    )
+    id: str = Field(primary_key=True, max_length=60)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", index=True)
+    scene_id: str | None = Field(default=None, max_length=200)
+    description: str = Field(max_length=500)
+    style: str | None = Field(default=None, max_length=500)
+    lang: str = Field(max_length=2)
+    note: str | None = Field(default=None, max_length=500)
+    status: str = Field(default="writing", max_length=12)
+    lyrics: str | None = Field(default=None, max_length=4000)
+    previous_lyrics: str | None = Field(default=None, max_length=4000)
+    themes: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    error_code: str | None = Field(default=None, max_length=60)
+    requested_by: str = Field(max_length=200)
+    approved_by: str | None = Field(default=None, max_length=200)
+    approved_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class MusicTrack(Versioned, table=True):  # type: ignore[call-arg]
@@ -341,6 +369,7 @@ class MusicTrack(Versioned, table=True):  # type: ignore[call-arg]
     status: str = Field(default="to_review", max_length=10)
     decided_by: str | None = Field(default=None, max_length=200)
     decided_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    song: dict | None = Field(default=None, sa_column=Column(JSON))  # chanson : {id, lang, lyrics, themes} (lot 5)
 
 
 class UniverseVersion(SQLModel, table=True):

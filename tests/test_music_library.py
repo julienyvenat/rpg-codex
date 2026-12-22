@@ -183,7 +183,7 @@ def test_generation_unavailable_or_failed_never_blocks(scene, actors):  # noqa: 
     with pytest.raises(DomainError) as error:
         access.request_universe_music(owner, U, ask())
     assert error.value.code == "service_unavailable"
-    assert access.list_universe_music(owner, U) == {"items": [], "requests": []}
+    assert access.list_universe_music(owner, U) == {"items": [], "requests": [], "songs": []}
     media.down = False
     asked = access.request_universe_music(owner, U, ask())
     media.down = True
@@ -264,7 +264,7 @@ def test_migration_24_adds_the_library(engine):  # noqa: F811
     from sqlalchemy import inspect
     assert migrate(engine, target_version=23) == 23
     assert "codex_music_track" not in inspect(engine).get_table_names()
-    assert migrate(engine) == 24 and current_version(engine) == 24 and migrate(engine) == 24
+    assert migrate(engine) == 25 and current_version(engine) == 25 and migrate(engine) == 25
     assert {"codex_music_track", "codex_music_request"} <= set(inspect(engine).get_table_names())
 
 

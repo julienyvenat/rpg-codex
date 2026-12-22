@@ -51,3 +51,38 @@ def test_listen_keep_one_version_and_ask_another(studio):  # noqa: F811
     assert page.evaluate('document.documentElement.scrollWidth') <= 390
     assert errors == []
 
+
+
+
+def test_ask_a_song_then_validate_its_lyrics_before_generation(studio, actors):  # noqa: F811
+    """Lot 5 (MG-12, MG-13) : le créateur demande une chanson ; la préparation écrit les paroles ; le créateur les lit et
+    les valide, ce qui lance la génération chantée (jamais avant)."""
+    from rpg_codex.domain.music import SongLyrics
+    from tests.test_preparation import preparer
+
+    page, origin, access, owner, errors = studio
+    world(access, owner)
+    media = FakeMedia()
+    access.music_media = media
+    open_studio(page, origin)
+    page.get_by_role('button', name='Musique', exact=True).click()
+    page.get_by_role('heading', name='Chansons du monde du jeu').wait_for()
+    page.get_by_label('La chanson (ex. chant de taverne du Sanglier d’or)').fill('chant des gardiens du phare')
+    page.get_by_label('Langue des paroles').select_option('en')
+    with page.expect_response(lambda r: '/songs' in r.url) as asked:
+        page.get_by_role('button', name='Faire écrire les paroles').click()
+    song = asked.value.json()
+    assert asked.value.status == 202 and song['lang'] == 'en' and media.submitted == []
+    page.get_by_text('Paroles en cours d’écriture').wait_for()
+    access.store_song_lyrics(preparer(actors), U, song['id'], SongLyrics(
+        expected_revision=song['revision'], lyrics='[Verse]\nKeepers of the light, we sing', themes=[]))
+    page.get_by_role('button', name='Musique', exact=True).click()
+    page.get_by_text('Paroles à valider').wait_for()
+    page.get_by_text('Paroles (Anglais)').click()
+    page.get_by_text('Keepers of the light, we sing').wait_for()
+    with page.expect_response(lambda r: '/decision' in r.url) as approved:
+        page.get_by_role('button', name='Valider et générer · chant des gardiens du phare').click()
+    assert approved.value.status == 200 and approved.value.json()['status'] == 'approved'
+    page.get_by_text('Paroles validées : les versions chantées arriveront « à écouter » après la génération.').wait_for()
+    assert media.submitted[0][1]['song']['lang'] == 'en'
+    assert errors == []

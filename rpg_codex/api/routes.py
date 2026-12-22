@@ -11,7 +11,7 @@ from rpg_codex.demo import package
 from rpg_codex.domain.archive import MAX_BYTES
 from rpg_codex.domain.authoring import validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRulePatch
-from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate
+from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate, SongCreate, SongDecision
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
@@ -496,6 +496,23 @@ def decide_universe_music(slug: Slug, track: TrackSlug, decision: MusicDecision,
                           campaign_ref: Campaign = None) -> dict:
     """Garder, rejeter ou remettre « à écouter » : un humain du Studio seulement (MG-5)."""
     return service.decide_universe_music(who, uid(slug), 'music/' + track, decision, campaign_ref=campaign_ref)
+
+
+# Chansons du monde du jeu (lot 5) : le créateur demande, la préparation écrit les paroles, le créateur les valide.
+SongSlug = Annotated[str, Path(pattern=r'^[0-9a-f]{12}$')]
+
+
+@router.post('/universes/{slug}/songs', status_code=202)
+def request_universe_song(slug: Slug, value: SongCreate, who: Actor, service: Music, campaign_ref: Campaign = None) -> dict:
+    """Une chanson attend ses paroles, écrites par la préparation depuis le lore (MG-12, MG-13)."""
+    return service.request_universe_song(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/songs/{song}/decision')
+def decide_universe_song(slug: Slug, song: SongSlug, decision: SongDecision, who: Actor, service: Music,
+                         campaign_ref: Campaign = None) -> dict:
+    """Valider les paroles (puis générer), redemander une écriture ou abandonner : un humain du Studio seulement."""
+    return service.decide_universe_song(who, uid(slug), 'song/' + song, decision, campaign_ref=campaign_ref)
 
 
 @router.get('/universes/{slug}/music/{track}/file')

@@ -26,7 +26,7 @@ from rpg_codex.core.sso import SSOSettings
 from rpg_codex.domain.archive import canonical
 from rpg_codex.domain.authoring import schema_details, schema_names, validation_details
 from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, HouseRuleId
-from rpg_codex.domain.music import MusicRequestCreate
+from rpg_codex.domain.music import MusicRequestCreate, SongLyrics
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
@@ -772,6 +772,14 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
             service._preparer(who)
             return service.request_universe_music(who, universe_id, request)
         return await invoke(ctx, run)
+
+    @server.tool(description='Chansons du monde du jeu (MG-12 à MG-14) qui attendent leurs paroles, de la plus ancienne à la plus récente : description, style, langue (fr/en), scène, consigne du créateur, paroles précédentes refusées et lignes à ne jamais toucher (thèmes retirés du scénario). Agent de préparation seulement (codex:prepare).', annotations=READ)
+    async def list_songs_to_write(ctx: Context, limit: Annotated[int, Field(ge=1, le=50)] = 10) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.songs_to_write(who, limit=limit))
+
+    @server.tool(description='Enregistrer les paroles écrites depuis le lore pour une chanson en attente (expected_revision lue dans list_songs_to_write), avec les thèmes sensibles qu’elles touchent (catalogue des garde-fous) ; ou error_code si l’écriture échoue. Des paroles qui touchent une ligne sont refusées (lyrics_touch_a_line). Le créateur les valide ensuite dans le Studio : jamais de chanson générée sans cette validation. Agent de préparation seulement (codex:prepare).', annotations=UPDATE)
+    async def store_song_lyrics(universe_id: LocalId, song_id: LocalId, lyrics: SongLyrics, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.store_song_lyrics(who, universe_id, song_id, lyrics))
 
     # ---------- Préparation du scénario en amont (lot 0, docs/preparation.md) ----------
     @server.tool(description='File de préparation : scènes et univers enregistrés à (re)préparer, du plus ancien au plus récent. Agent de préparation seulement (jeton de service, scope codex:prepare) ; aucune écriture.', annotations=READ)

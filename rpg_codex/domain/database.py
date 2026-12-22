@@ -12,9 +12,9 @@ from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
-                     ReservedId, ScenarioPosition, SchemaVersion, UniverseMap, UniverseTask, WriteJournal, utc_now)
+                     ReservedId, ScenarioPosition, SchemaVersion, Song, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -40,6 +40,7 @@ MIGRATION_TABLES = {
     22: (),  # proposition des tables par l'IA, CDC Tables aléatoires, lot 1 (TA-2) : tâche « random_tables »
     23: ("codex_place_knowledge",),  # niveaux, zones, lieux connus et entendus, CDC Carte du monde et voyages, lot 0
     24: ("codex_music_request", "codex_music_track"),  # bibliothèque musicale de l'univers, CDC Musique générée, lot 2
+    25: ("codex_song",),  # chansons du monde du jeu, CDC Musique générée, lot 5 (MG-12 à MG-14)
 }
 
 
@@ -519,6 +520,22 @@ def _world_maps_v23(connection):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Migration 25 (CDC « Musique générée en local », lot 5) : chansons du monde du jeu, et leur trace sur les demandes et
+# les morceaux de la bibliothèque (rien pour les morceaux instrumentaux existants).
+# ---------------------------------------------------------------------------------------------------------------------
+def _songs_v25(connection):
+    Song.__table__.create(connection)
+    # Une base créée d'un coup porte déjà les colonnes : la migration 24 crée les tables depuis le modèle courant.
+    present = {value["name"] for value in inspect(connection).get_columns("codex_music_request")}
+    if "song_id" not in present:
+        connection.exec_driver_sql("ALTER TABLE codex_music_request ADD COLUMN song_id VARCHAR(60)")
+    if "song" not in present:
+        connection.exec_driver_sql("ALTER TABLE codex_music_request ADD COLUMN song JSON")
+    if "song" not in {value["name"] for value in inspect(connection).get_columns("codex_music_track")}:
+        connection.exec_driver_sql("ALTER TABLE codex_music_track ADD COLUMN song JSON")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
 # Migration 18 (lot 4) rejoue la même reconstruction pour le type « merchant » (BU-15).
 # ---------------------------------------------------------------------------------------------------------------------
@@ -581,6 +598,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _world_maps_v23(connection)
             elif version == 22:
                 _task_kinds(connection)  # tâche « random_tables » (CDC Tables aléatoires, lot 1)
+            elif version == 25:
+                _songs_v25(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
