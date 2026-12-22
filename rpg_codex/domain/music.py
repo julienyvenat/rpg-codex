@@ -19,8 +19,8 @@ docs/music.md).
 La bibliothèque appartient à l'univers de base : une campagne qui joue sur sa version de l'univers lit celle de la base.
 
 **Chansons du monde du jeu** (lot 5 : MG-12 à MG-14, §7) — en option, instrumental par défaut :
-- Le créateur (Studio) ou la préparation demande une chanson (`request_universe_song` : description, style, scène,
-  langue FR ou EN). Elle attend ses paroles (`writing`) : rien ne part à rpg-media.
+- Le créateur demande une chanson dans le Studio (`request_universe_song` : description, style, scène, langue FR ou
+  EN). Elle attend ses paroles (`writing`) : rien ne part à rpg-media.
 - La préparation (rpg-gm-agents, `songs_to_write` puis `store_song_lyrics`) écrit les paroles depuis le lore et déclare
   les thèmes sensibles qu'elles touchent. Les **lignes** connues ici sont les thèmes retirés du scénario de la scène
   (`lines`) ; des paroles qui en touchent une sont refusées (`failed`, `lyrics_touch_a_line`), jamais proposées.
@@ -441,7 +441,7 @@ class MusicMixin:
             if decision.action != "approve":
                 return song_view(row)
             song = {"id": row.id, "lyrics": row.lyrics, "lang": row.lang, "description": row.description,
-                    "style": row.style, "scene_id": row.scene_id}
+                    "style": row.style, "scene_id": row.scene_id, "revision": row.revision}
         # Hors transaction : l'appel à rpg-media ne garde pas de verrou ouvert.
         now, seed = utc_now(), secrets.randbelow(2**31)
         approval = {"by": actor.sub, "at": iso(now),
@@ -454,10 +454,11 @@ class MusicMixin:
                                                 self.music_provider)
         with self.repository.transaction() as session:
             row = self._song(session, universe_id, song_id, lock=True)
-            if row.lyrics != song["lyrics"]:
-                raise DomainError("conflict")  # réécrite pendant l'appel : le job chante encore les paroles validées
-            self._touch(row, status="approved", approved_by=actor.sub, approved_at=now)
-            session.add(row)
+            # Le job est soumis avec les paroles validées par cet humain : il est toujours suivi (jamais orphelin). Si la
+            # chanson a changé pendant l'appel (réécrite, abandonnée), son statut reste celui que le créateur a choisi.
+            if row.revision == song["revision"]:
+                self._touch(row, status="approved", approved_by=actor.sub, approved_at=now)
+                session.add(row)
             session.add(MusicRequest(id="music-request/" + secrets.token_hex(6), universe_id=universe_id,
                                      job_ref=job_ref, scene_id=row.scene_id, description=row.description,
                                      style=row.style, versions=SONG_VERSIONS, seed=seed, requested_by=actor.sub,

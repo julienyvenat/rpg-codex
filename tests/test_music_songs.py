@@ -188,3 +188,20 @@ def test_migration_25_adds_songs(engine):  # noqa: F811
     assert "codex_song" in inspect(engine).get_table_names()
     assert "song" in {c["name"] for c in inspect(engine).get_columns("codex_music_track")}
     assert "song_id" in {c["name"] for c in inspect(engine).get_columns("codex_music_request")}
+
+
+def test_a_song_changed_during_the_approval_keeps_its_new_status_and_its_job_is_followed(scene, actors):  # noqa: F811
+    """Revue : abandonnée pendant l'appel à rpg-media, la chanson reste abandonnée ; le job soumis reste suivi."""
+    access, owner, media = scene
+    song = access.request_universe_song(owner, U, ask())
+    ready = access.store_song_lyrics(preparer(actors), U, song["id"], written(song))
+    submit = media.submit_music
+
+    def racing(universe_id, music, provider="default"):
+        ref = submit(universe_id, music, provider)
+        decide(access, owner, ready, "abandon")
+        return ref
+    media.submit_music = racing
+    assert decide(access, owner, ready, "approve")["status"] == "abandoned"
+    request = access.list_universe_music(owner, U)["requests"][0]
+    assert request["song_id"] == song["id"] and request["job_ref"] == "media:job/" + request["job_ref"].split("/")[-1]
