@@ -190,7 +190,7 @@
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
-    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 3,
+    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 2,
      "title": {"fr": "Le sentier dans la brume", "en": "The path in the fog"},
      "feature": {"fr": "Exploration : brouillard de guerre levé au fil des déplacements", "en": "Exploration: fog of war lifted as the tokens move"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
@@ -269,7 +269,11 @@
     {"id": "musique-generee", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "La complainte du phare", "en": "The lighthouse lament"},
      "feature": {"fr": "La veille, le créateur fait générer une complainte elfique pour le phare, l'écoute en deux versions et garde la deuxième ; pendant la partie, sa nouvelle demande attend la fin de la partie ; au pupitre, le morceau gardé joue en boucle sans coupure", "en": "The day before, the creator has an elven lament generated for the lighthouse, listens to two versions and keeps the second; during the game, their new request waits for the game to end; at the desk, the kept track loops without a cut"},
-     "cdc": ["JDR 4.0 - CDC Musique générée en local"]}
+     "cdc": ["JDR 4.0 - CDC Musique générée en local"]},
+    {"id": "chat-vocal", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
+     "title": {"fr": "Les voix de la taverne", "en": "Voices in the tavern"},
+     "feature": {"fr": "Deux joueurs à distance et le salon se parlent par le chat vocal, sans rien installer ; le MJ coupe un micro qui grésille ; un joueur dit au MJ en privé « je fouille discrètement la poche du garde » et lui seul l'entend ; avec le MJ IA, la phrase devient un message privé écrit ; une connexion trop faible coupe la voix proprement et le joueur continue à l'écrit", "en": "Two remote players and the room talk through the voice chat, with nothing to install; the GM mutes a crackling microphone; a player tells the GM privately “I quietly search the guard's pocket” and only the GM hears it; with the AI GM, the sentence becomes a written private message; a connection too weak cuts the voice cleanly and the player goes on in writing"},
+     "cdc": ["JDR 4.0 - CDC Chat vocal"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
