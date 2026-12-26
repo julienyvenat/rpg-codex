@@ -186,7 +186,7 @@
      "title": {"fr": "Arrivée au quai", "en": "Arrival at the quay"},
      "feature": {"fr": "Narration du MJ IA, scène préparée et ambiance sonore", "en": "AI GM narration, prepared scene and sound ambiance"},
      "cdc": ["JDR 4.0 - CDC Claude comme MJ IA", "JDR 4.0 - CDC Préparation du scénario en amont"]},
-    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 3,
+    {"id": "taverne", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 2,
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
@@ -273,7 +273,11 @@
     {"id": "chat-vocal", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
      "title": {"fr": "Les voix de la taverne", "en": "Voices in the tavern"},
      "feature": {"fr": "Deux joueurs à distance et le salon se parlent par le chat vocal, sans rien installer ; le MJ coupe un micro qui grésille ; un joueur dit au MJ en privé « je fouille discrètement la poche du garde » et lui seul l'entend ; avec le MJ IA, la phrase devient un message privé écrit ; une connexion trop faible coupe la voix proprement et le joueur continue à l'écrit", "en": "Two remote players and the room talk through the voice chat, with nothing to install; the GM mutes a crackling microphone; a player tells the GM privately “I quietly search the guard's pocket” and only the GM hears it; with the AI GM, the sentence becomes a written private message; a connection too weak cuts the voice cleanly and the player goes on in writing"},
-     "cdc": ["JDR 4.0 - CDC Chat vocal"]}
+     "cdc": ["JDR 4.0 - CDC Chat vocal"]},
+    {"id": "saisie-vocale", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
+     "title": {"fr": "Parler au lieu de taper", "en": "Speaking instead of typing"},
+     "feature": {"fr": "Un joueur maintient le bouton micro et dit « je demande au tavernier s'il a vu passer Corentin » : en une à deux secondes, la phrase revient avec « Corentin » bien orthographié, il la corrige puis l'envoie au MJ IA comme un texte tapé ; carte graphique saturée, il est prévenu avant que sa voix parte à l'extérieur ; aucun audio n'est gardé", "en": "A player holds the microphone button and says “I ask the innkeeper whether he saw Corentin”: within one to two seconds, the sentence comes back with “Corentin” spelled right, they correct it and send it to the AI GM like typed text; with the graphics card saturated, they are warned before their voice leaves; no audio is kept"},
+     "cdc": ["JDR 4.0 - CDC Saisie vocale avec Whisper"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
