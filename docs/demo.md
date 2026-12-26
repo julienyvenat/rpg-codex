@@ -32,7 +32,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 |---|---|---|---|
 | `arrivee` | Le quai | Narration du MJ IA, scène préparée, ambiance sonore | 4 |
 | `garde-fous` | Le quai | Limites privées, avertissement anonyme, « Corriger » et « Annuler le dernier tour » | 1 |
-| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 3 |
+| `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 2 |
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 2 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 2 |
@@ -52,6 +52,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `carte-du-monde` | La lanterne (`scene/le-phare`) | Carte du monde et voyages : mappemonde connue dès le départ, nord sous les nuages ; monde → baie en moins d'une seconde ; voyage de trois jours vers Port-Granit arrêté le deuxième jour par une rencontre (« Routes du royaume »), puis repris, horloge juste ; ruine du Cairn entendue puis découverte ; épingle retrouvée dans le carnet ; aucun lieu secret chez un joueur ni sur la télé | 1 |
 | `musique-generee` | La lanterne (`scene/le-phare`) | Musique générée : la veille, une complainte elfique générée en deux versions (PC de calcul simulé sur la pile locale), écoutée, la deuxième gardée ; pendant la partie, une nouvelle demande attend la fin de la partie ; le morceau gardé joue en boucle sans coupure au pupitre | 1 |
 | `chat-vocal` | La taverne | Chat vocal : deux joueurs à distance et le salon se parlent sans rien installer ; le MJ coupe un micro ; « je fouille discrètement la poche du garde » dit au MJ seul ; avec le MJ IA, retranscrit en message privé écrit ; connexion trop faible, la voix se coupe proprement et le joueur continue à l'écrit | 1 |
+| `saisie-vocale` | La taverne | Saisie vocale : bouton micro maintenu, phrase revenue en 1 à 2 s avec « Corentin » bien orthographié (noms connus du joueur), corrigée puis envoyée au MJ IA comme un texte tapé ; carte saturée : avertissement avant tout envoi à l'extérieur ; aucun audio gardé (PC de calcul simulé sur la pile locale) | 1 |
 
 Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 
