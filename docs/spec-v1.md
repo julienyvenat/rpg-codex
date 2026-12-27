@@ -15,7 +15,7 @@ créatures appartiennent à rules ; les médias restent dans media.
 
 | Sujet | Décision v1 |
 |---|---|
-| Application | Python 3.10+, FastAPI, SQLModel ; schémas de transport distincts des tables |
+| Application | Python 3.11+, FastAPI, SQLModel ; schémas de transport distincts des tables |
 | Stockage | PostgreSQL commun à la plateforme, tables/schéma codex isolés et migrations versionnées ; aucun accès aux tables privées des autres services |
 | Recherche | FTS PostgreSQL et pgvector ; fournisseur d'embeddings configurable ; repli SQLite de développement explicite et testable |
 | Génération | gm-agents possède les agents et les jobs ; codex reçoit des mutations autorisées, sans fournisseur LLM intégré |

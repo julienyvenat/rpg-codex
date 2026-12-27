@@ -9,7 +9,7 @@ recherche textuelle/sémantique, archives Obsidian, API REST et MCP HTTP/stdio.
 ## Installation et démarrage local
 
 ```sh
-python3.10 -m venv .venv
+python3.12 -m venv .venv      # 3.11 au minimum
 .venv/bin/pip install -e ".[dev]"
 echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c -
 .venv/bin/pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.1-py3-none-any.whl
