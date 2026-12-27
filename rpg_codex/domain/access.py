@@ -22,6 +22,7 @@ from .dashboard import DashboardMixin
 from .pending import PendingMixin
 from .tasks import TasksMixin
 from .identities import IdentitiesMixin
+from .art_direction import ArtDirectionMixin
 from .visual_effects import VisualEffectsMixin
 from .models import CampaignUniverse, Entity, PlaceKnowledge, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
@@ -30,9 +31,9 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
 
 
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
-                    IdentitiesMixin, VisualEffectsMixin, MusicMixin):
+                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()

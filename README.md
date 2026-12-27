@@ -145,6 +145,9 @@ effet visuel généré d'après l'école de magie, le type de dégâts et la for
 dans le Studio (écran « Effets visuels »), et le style « effets » de l'univers ajuste couleurs et rendu. Voir
 [docs/visual-effects.md](docs/visual-effects.md).
 
+Direction artistique : chaque univers a sa fiche de style (images, son, voix, interface), modifiable dans le Studio. Voir
+[docs/art-direction.md](docs/art-direction.md).
+
 ## Validation
 
 ```sh

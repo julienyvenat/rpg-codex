@@ -29,6 +29,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicRequestCreate, SongLyrics
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.art_direction import ArtDirectionSet, ImagesPart, InterfacePart, SoundPart, StyleText, VoicePart
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
@@ -897,5 +898,20 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                        campaign_ref: CampaignRef | None = None) -> OpenResult:
         value = EffectsStyle(description=description, render=render, colors=colors or {}, expected_revision=expected_revision)
         return await invoke(ctx, lambda service, who: service.set_visual_effects_style(who, universe_id, value, campaign_ref=campaign_ref))
+
+    @server.tool(description='Fiche « direction artistique » de l’univers (ou de la version de la campagne avec campaign_ref) : images (style, références, palette, à éviter), son (musique, bruitages), voix (ton), interface (accent, police des titres), notes du MJ, style des effets visuels, status none/proposed/modified et révision. Un joueur ne reçoit que la partie interface. Aucune écriture.', annotations=READ)
+    async def get_art_direction(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.get_art_direction(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Remplacer la fiche « direction artistique » d’un bloc : une partie absente est vidée, donc relire la fiche avant. Textes en FR et EN ; références : media:asset/… ; couleurs #rrggbb. proposed=true pour une proposition de l’IA : refusée (conflict) si le créateur a déjà modifié la fiche. expected_revision : absent si la révision lue est vide, sinon la révision lue. Les effets visuels se règlent avec set_visual_effects_style. Écriture codex:write.', annotations=UPDATE)
+    async def set_art_direction(universe_id: LocalId, ctx: Context, images: ImagesPart | None = None, sound: SoundPart | None = None,
+                                voice: VoicePart | None = None, interface: InterfacePart | None = None,
+                                gm_notes: StyleText | None = None, proposed: bool = False,
+                                expected_revision: Annotated[int, Field(ge=1)] | None = None,
+                                campaign_ref: CampaignRef | None = None) -> OpenResult:
+        value = ArtDirectionSet(images=images or ImagesPart(), sound=sound or SoundPart(), voice=voice or VoicePart(),
+                                interface=interface or InterfacePart(), gm_notes=gm_notes, proposed=proposed,
+                                expected_revision=expected_revision)
+        return await invoke(ctx, lambda service, who: service.set_art_direction(who, universe_id, value, campaign_ref=campaign_ref))
 
     return server

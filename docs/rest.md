@@ -169,3 +169,7 @@ Studio (lot 4), vue MJ ; écriture par le créateur, un co-créateur ou un MJ d�
   modification) ;
 - `DELETE /universes/{slug}/visual-effects/associations?element=<clé>` : revenir à l'effet généré ;
 - `PUT /universes/{slug}/visual-effects/style` : description, rendu et couleurs par thème.
+
+## Direction artistique (CDC Direction artistique par univers, lot 0)
+
+`GET` et `PUT /universes/{slug}/art-direction` : fiche de style de l'univers. Voir [direction artistique](art-direction.md).
