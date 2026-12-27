@@ -14,6 +14,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate, SongCreate, SongDecision
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
+from rpg_codex.domain.art_direction import ArtDirectionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
@@ -1138,3 +1139,16 @@ def reset_visual_effect(slug: Slug, who: Actor, service: Access, element: Annota
 def set_visual_effects_style(slug: Slug, value: EffectsStyle, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     """Partie « effets » de la direction artistique de l'univers (EV-10)."""
     return service.set_visual_effects_style(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+# ---------- Direction artistique de l'univers (CDC Direction artistique par univers, lot 0 ; docs/art-direction.md) ----------
+@router.get('/universes/{slug}/art-direction')
+def art_direction(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Fiche de l'univers, ou de la version de la campagne ; un joueur ne reçoit que la partie « interface »."""
+    return service.get_art_direction(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.put('/universes/{slug}/art-direction')
+def set_art_direction(slug: Slug, value: ArtDirectionSet, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Fiche remplacée d'un bloc, sauf les effets visuels (`/visual-effects/style`)."""
+    return service.set_art_direction(who, uid(slug), value, campaign_ref=campaign_ref)

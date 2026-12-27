@@ -44,6 +44,8 @@ est réservé au protocole SDK. Le runtime ferme ses connexions à l'arrêt.
 | set_visual_effect | modifier l'effet d'un élément pour tout l'univers (origine `modified`, `expected_revision`) |
 | reset_visual_effect | revenir à l'effet généré d'un élément |
 | set_visual_effects_style | style « effets » de la direction artistique de l'univers : description, rendu, couleurs par thème |
+| get_art_direction | fiche « direction artistique » de l'univers, voir [direction artistique](art-direction.md) ; un joueur n'en lit que l'interface |
+| set_art_direction | remplacer cette fiche d'un bloc : images, son, voix, interface, notes du MJ |
 
 ### Écriture par l'IA du créateur (CDC « Créer un univers par chat », lot 0)
 

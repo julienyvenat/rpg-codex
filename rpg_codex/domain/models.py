@@ -590,13 +590,19 @@ class VisualEffectAssociation(Versioned, table=True):
 
 
 class ArtDirection(Versioned, table=True):
-    """Fiche « direction artistique » d'un univers (CDC « Direction artistique par univers », DAU-2). Seule la partie
-    « effets visuels de combat » existe pour l'instant (CDC « Effets visuels de combat », lot 4, EV-10) ; les parties
-    images, son, voix et interface viendront avec le lot 0 de ce CDC."""
+    """Fiche « direction artistique » d'un univers (CDC « Direction artistique par univers », lot 0). `effects`
+    date du CDC « Effets visuels de combat » (EV-10) ; les autres parties sont décrites dans domain/art_direction.py.
+    `status` : `proposed` (IA) ou `modified` (créateur), vide tant que seuls les effets sont réglés."""
     __tablename__ = "codex_art_direction"
     __table_args__ = (CheckConstraint("revision >= 1"),)
     universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
     effects: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str | None = Field(default=None, max_length=20)
+    images: dict | None = Field(default=None, sa_column=Column(JSON))
+    sound: dict | None = Field(default=None, sa_column=Column(JSON))
+    voice: dict | None = Field(default=None, sa_column=Column(JSON))
+    interface: dict | None = Field(default=None, sa_column=Column(JSON))
+    gm_notes: dict | None = Field(default=None, sa_column=Column(JSON))
     updated_by: str = Field(max_length=200)
 
 from pgvector.sqlalchemy import Vector

@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, Song, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -41,6 +41,7 @@ MIGRATION_TABLES = {
     23: ("codex_place_knowledge",),  # niveaux, zones, lieux connus et entendus, CDC Carte du monde et voyages, lot 0
     24: ("codex_music_request", "codex_music_track"),  # bibliothèque musicale de l'univers, CDC Musique générée, lot 2
     25: ("codex_song",),  # chansons du monde du jeu, CDC Musique générée, lot 5 (MG-12 à MG-14)
+    26: (),  # fiche « direction artistique » complète, CDC Direction artistique par univers, lot 0 (DAU-1, DAU-2)
 }
 
 
@@ -536,6 +537,18 @@ def _songs_v25(connection):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Migration 26 (CDC « Direction artistique par univers », lot 0) : parties images, son, voix, interface et notes du MJ de la
+# fiche, à côté des effets (migration 16). Tout est vide au départ : la charte commune s'applique.
+# ---------------------------------------------------------------------------------------------------------------------
+def _art_direction_v26(connection):
+    # Une base créée d'un coup porte déjà les colonnes : la migration 16 crée la table depuis le modèle courant.
+    present = {value["name"] for value in inspect(connection).get_columns("codex_art_direction")}
+    for name, kind in (("status", "VARCHAR(20)"), *((part, "JSON") for part in ("images", "sound", "voice", "interface", "gm_notes"))):
+        if name not in present:
+            connection.exec_driver_sql(f"ALTER TABLE codex_art_direction ADD COLUMN {name} {kind}")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
 # Migration 18 (lot 4) rejoue la même reconstruction pour le type « merchant » (BU-15).
 # ---------------------------------------------------------------------------------------------------------------------
@@ -600,6 +613,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _task_kinds(connection)  # tâche « random_tables » (CDC Tables aléatoires, lot 1)
             elif version == 25:
                 _songs_v25(connection)
+            elif version == 26:
+                _art_direction_v26(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
