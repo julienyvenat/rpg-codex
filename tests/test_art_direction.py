@@ -108,6 +108,7 @@ def test_rest_and_mcp_agree(http):  # noqa: F811
 
 
 def test_migration_26_keeps_the_effects_style(engine):  # noqa: F811
+    import json
     from sqlalchemy import inspect, text
     from rpg_codex.domain.database import current_version, migrate
     assert migrate(engine, target_version=25) == 25
@@ -124,5 +125,6 @@ def test_migration_26_keeps_the_effects_style(engine):  # noqa: F811
     assert {"status", "images", "sound", "voice", "interface", "gm_notes"} <= {
         column["name"] for column in inspect(engine).get_columns("codex_art_direction")}
     with engine.connect() as connection:
-        assert tuple(connection.execute(text("SELECT effects, revision, status FROM codex_art_direction")).one()) == (
-            '{"render": "smoky"}', 4, None)
+        effects, revision, status = connection.execute(text("SELECT effects, revision, status FROM codex_art_direction")).one()
+    effects = json.loads(effects) if isinstance(effects, str) else effects  # texte avec SQLite, objet avec PostgreSQL
+    assert (effects, revision, status) == ({"render": "smoky"}, 4, None)

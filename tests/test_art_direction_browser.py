@@ -56,7 +56,7 @@ def test_creator_fills_reopens_and_empties_the_sheet(tmp_path):
         expect(page.get_by_label('Couleur 1', exact=True)).to_have_value('#112233')
         expect(page.get_by_label('Couleur d’accent', exact=True)).to_have_value('#8fd8ff')
         page.get_by_label('Style des images · Français', exact=True).fill('')
-        page.get_by_role('button', name='Retirer la couleur #112233', exact=True).click()
+        page.get_by_role('button', name='Retirer la couleur 1', exact=True).click()
         page.get_by_label('Accent propre à l’univers', exact=False).uncheck()
         page.get_by_role('button', name='Enregistrer', exact=True).click()
         expect(page.get_by_text('Modifiée par le créateur · révision 2')).to_be_visible()

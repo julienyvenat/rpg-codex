@@ -292,9 +292,9 @@ async function showArtDirection(){const node=content('Direction artistique'),gen
  const form=el('form');node.append(form);const part=title=>{const box=el('section');box.append(el('h3',title));form.append(box);return box;};
  const images=part('Images');const style=localized('Style des images',art.images.style,images),avoid=localized('À éviter',art.images.avoid,images);
  const refs=el('textarea');refs.value=art.images.references.join('\n');field('Images de référence (une par ligne, media:asset/…)',refs,images);
- const colors=el('fieldset');colors.append(el('legend','Palette (8 couleurs au plus)'));images.append(colors);const palette=[];
+ const colors=el('fieldset');colors.append(el('legend','Palette (8 couleurs au plus)'));images.append(colors);const palette=[];let numero=0;
  const more=button('Ajouter une couleur',()=>{if(palette.length>=8){status('Huit couleurs au plus.',true);return;}addColor('#7aa2ff');S.dirty=true;});colors.append(more);
- function addColor(value){const row=el('div',undefined,'array-row'),entry={control:input('Couleur '+(palette.length+1),value,row,'color')};palette.push(entry);row.append(named(button('Retirer',()=>{palette.splice(palette.indexOf(entry),1);row.remove();S.dirty=true;}),'Retirer la couleur '+value));colors.insertBefore(row,more);}
+ function addColor(value){const row=el('div',undefined,'array-row'),n=++numero,entry={control:input('Couleur '+n,value,row,'color')};palette.push(entry);row.append(named(button('Retirer',()=>{palette.splice(palette.indexOf(entry),1);row.remove();S.dirty=true;}),'Retirer la couleur '+n));colors.insertBefore(row,more);}
  art.images.palette.forEach(addColor);
  const sound=part('Son');const music=localized('Genre de musique',art.sound.music,sound),noises=localized('Style des bruitages',art.sound.effects,sound);
  const tone=localized('Ton général des voix',art.voice.tone,part('Voix'));

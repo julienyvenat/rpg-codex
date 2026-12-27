@@ -116,8 +116,9 @@ Elles partagent la ligne et la révision de `codex_art_direction`.
 ## Stockage et versions de campagne
 
 Schéma **v16** (`rpg-codex migrate`) : tables `codex_visual_effect` (une ligne par élément modifié : univers, clé, type,
-libellé, effet, paramètres, révision, auteur) et `codex_art_direction` (une ligne par univers). Les deux sont propres à
-l'univers de base : une campagne qui joue sur sa propre version de l'univers garde les effets et le style de la base.
+libellé, effet, paramètres, révision, auteur) et `codex_art_direction` (une ligne par univers). Les effets et leur style restent ceux de
+l'univers de base, même pour une campagne qui joue sur sa propre version de l'univers. Depuis la v26, `codex_art_direction`
+porte aussi le reste de la fiche, dont chaque version de campagne a sa copie ([direction artistique](art-direction.md)).
 L'archive d'univers (export ZIP) ne les contient pas encore.
 
 ## Droits
