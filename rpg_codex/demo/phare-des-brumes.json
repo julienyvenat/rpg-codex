@@ -198,7 +198,7 @@
      "title": {"fr": "La porte verrouillée", "en": "The locked door"},
      "feature": {"fr": "Jet du joueur contre une difficulté cachée", "en": "Player roll against a hidden difficulty"},
      "cdc": ["JDR 4.0 - CDC Jets cachés"]},
-    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 4,
+    {"id": "combat", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 3,
      "title": {"fr": "L'embuscade des naufrageurs", "en": "The wreckers' ambush"},
      "feature": {"fr": "Combat : initiative, jets d'attaque et de dégâts, état « empoisonné », zone d'effet, mesure des distances, portée et déplacement dans la boue", "en": "Combat: initiative, attack and damage rolls, poisoned condition, area of effect, distance measuring, range and movement through mud"},
      "cdc": ["JDR 4.0 - CDC Moteur de règles exploitable par des routines", "JDR 4.0 - CDC Zones d'effet", "JDR 4.0 - CDC Mesure des distances"]},
@@ -277,7 +277,11 @@
     {"id": "saisie-vocale", "scene_id": "scene/la-taverne", "enabled": true, "minutes": 1,
      "title": {"fr": "Parler au lieu de taper", "en": "Speaking instead of typing"},
      "feature": {"fr": "Un joueur maintient le bouton micro et dit « je demande au tavernier s'il a vu passer Corentin » : en une à deux secondes, la phrase revient avec « Corentin » bien orthographié, il la corrige puis l'envoie au MJ IA comme un texte tapé ; carte graphique saturée, il est prévenu avant que sa voix parte à l'extérieur ; aucun audio n'est gardé", "en": "A player holds the microphone button and says “I ask the innkeeper whether he saw Corentin”: within one to two seconds, the sentence comes back with “Corentin” spelled right, they correct it and send it to the AI GM like typed text; with the graphics card saturated, they are warned before their voice leaves; no audio is kept"},
-     "cdc": ["JDR 4.0 - CDC Saisie vocale avec Whisper"]}
+     "cdc": ["JDR 4.0 - CDC Saisie vocale avec Whisper"]},
+    {"id": "dessin", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
+     "title": {"fr": "Le plan d'attaque", "en": "The battle plan"},
+     "feature": {"fr": "Avant l'embuscade, un joueur pointe la falaise et trace au doigt un contournement par la gauche, dans sa couleur, chez tous et sur la télé ; le groupe épingle la flèche, les autres traits s'effacent seuls ; le MJ IA lit le plan et pointe où il mène ; sous le brouillard, rien ne se pointe ; le MJ prépare l'embuscade en privé, puis efface tout d'un geste", "en": "Before the ambush, a player points at the cliff and draws a flanking route on the left with a finger, in their colour, for everyone and on the TV; the group pins the arrow, the other strokes fade by themselves; the AI GM reads the plan and points where it leads; under the fog, nothing can be pointed at; the GM prepares the ambush privately, then clears everything in one gesture"},
+     "cdc": ["JDR 4.0 - CDC Dessin et pointeur partagé"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
