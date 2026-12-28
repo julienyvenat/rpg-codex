@@ -194,7 +194,7 @@
      "title": {"fr": "Le sentier dans la brume", "en": "The path in the fog"},
      "feature": {"fr": "Exploration : brouillard de guerre levé au fil des déplacements", "en": "Exploration: fog of war lifted as the tokens move"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
-    {"id": "porte", "scene_id": "scene/la-porte", "enabled": true, "minutes": 2,
+    {"id": "porte", "scene_id": "scene/la-porte", "enabled": true, "minutes": 1,
      "title": {"fr": "La porte verrouillée", "en": "The locked door"},
      "feature": {"fr": "Jet du joueur contre une difficulté cachée", "en": "Player roll against a hidden difficulty"},
      "cdc": ["JDR 4.0 - CDC Jets cachés"]},
@@ -281,7 +281,11 @@
     {"id": "dessin", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
      "title": {"fr": "Le plan d'attaque", "en": "The battle plan"},
      "feature": {"fr": "Avant l'embuscade, un joueur pointe la falaise et trace au doigt un contournement par la gauche, dans sa couleur, chez tous et sur la télé ; le groupe épingle la flèche, les autres traits s'effacent seuls ; le MJ IA lit le plan et pointe où il mène ; sous le brouillard, rien ne se pointe ; le MJ prépare l'embuscade en privé, puis efface tout d'un geste", "en": "Before the ambush, a player points at the cliff and draws a flanking route on the left with a finger, in their colour, for everyone and on the TV; the group pins the arrow, the other strokes fade by themselves; the AI GM reads the plan and points where it leads; under the fog, nothing can be pointed at; the GM prepares the ambush privately, then clears everything in one gesture"},
-     "cdc": ["JDR 4.0 - CDC Dessin et pointeur partagé"]}
+     "cdc": ["JDR 4.0 - CDC Dessin et pointeur partagé"]},
+    {"id": "acces-rapide", "scene_id": "scene/la-porte", "enabled": true, "minutes": 1,
+     "title": {"fr": "Sans attente", "en": "No waiting"},
+     "feature": {"fr": "Devant la porte, l'embuscade est déjà prête : le MJ en valide une réplique et en corrige la narration dans « À venir » ; la porte s'ouvre, le combat s'affiche en moins d'une seconde, avec la narration corrigée ; rien n'en est arrivé chez un joueur avant ; « Reprendre » ouvre la table en moins de 3 s, « Mes parties » change de partie en moins de 2 s, chaque vue arrive en moins d'une seconde", "en": "At the door, the ambush is already ready: the GM validates one of its lines and corrects its narration in “Coming up”; the door opens, the combat shows in under a second, with the corrected narration; none of it reached a player before; “Resume” opens the table in under 3 s, “My games” switches games in under 2 s, each view arrives in under a second"},
+     "cdc": ["JDR 4.0 - CDC Accès rapide aux tables et transitions sans attente"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
