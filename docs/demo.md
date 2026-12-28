@@ -35,7 +35,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 2 |
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
 | `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 2 |
-| `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) || 1 |
+| `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 1 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 3 |
 | `jets-un-clic` | L'embuscade | Jets en un clic : attaque au vrai dé avec l'avantage proposé et sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA ; faute de frappe corrigée ; jet secret jamais chez un joueur | 1 |
 | `effets-de-combat` | L'embuscade | Effets visuels : les coups et l'état « empoisonné » s'animent sur la carte | 1 |
