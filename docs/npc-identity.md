@@ -51,6 +51,19 @@ créature (`from` indique l'origine). `speaks` s'hérite de la même façon ; pa
    reste en place, consultable, jusqu'à la confirmation d'un nouveau candidat (ID-4).
 4. **Répliques** (`lines`) : l'architecte écrit textes et audios ; un humain qui change un texte en retire l'audio et remet
    `npc_lines` en file.
+5. **Portrait animé** (ID-14, CDC v1.2) : après chaque écriture des répliques et chaque confirmation d'un portrait, le
+   codex soumet à rpg-media (`POST /api/v1/animations`, son jeton `media:generate media:prepare media:read`) l'animation
+   de chaque réplique prête (enregistrée avec la voix actuelle) d'un PNJ au portrait confirmé, le sien ou celui de son
+   type (pour un type, chaque PNJ qui en reprend le portrait). rpg-media la fait la nuit, jamais pendant une partie
+   (dernière priorité). La réplique garde `animation` : `{job_ref, of (portrait animé), audio (audio animé),
+   asset_ref? (la vidéo), failed?}` ; `animated` (calculé) vaut vrai quand l'animation, faite ou en cours, correspond au
+   portrait confirmé et à l'audio actuels. Le relais `media/animation/<clé>` lit le job chez rpg-media tant que la
+   vidéo manque et garde sa référence une fois faite ; en attente, 404 ; en échec (visage introuvable…), `failed` et
+   `animated` faux. Les mêmes répliques réécrites ne redemandent rien ; un nouvel audio ou un nouveau portrait, si.
+   rpg-media injoignable ou sans PC de calcul : rien n'est bloqué, la réplique reste lue avec le portrait fixe, la
+   prochaine écriture réessaie. `CODEX_ANIMATION_PROVIDER` : `default` (PC de calcul) ou `fake-animation` (piles de
+   test sans carte graphique). Seules les répliques fétiches sont animées : les répliques de scénario gardent le
+   portrait fixe.
 
 Supprimer le PNJ supprime son identité ; annuler cette suppression depuis le journal de l'IA rend la fiche, pas son
 identité (à reproposer et confirmer). `GET /tasks/material` et la préparation des scènes (`identities`) donnent à
@@ -74,7 +87,7 @@ lecture) lit le bloc complet pour faire parler le PNJ.
 | `POST /identities/{npc\|monster}/{name}/proposals` | `{facet, description?, candidates}`. |
 | `POST /identities/{npc\|monster}/{name}/confirm` | `{expected_revision, facet, candidate_id}` ; humain seulement. |
 | `PUT /identities/{npc\|monster}/{name}/lines` | `{lines, retire}`. |
-| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés) ; `media/portrait/token` : le jeton détouré. |
+| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line\|animation}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés) ; `media/portrait/token` : le jeton détouré ; `media/animation/<clé>` : le portrait animé de la réplique (WebM, vue complète seulement). |
 | `POST /identities/{npc\|monster}/{name}/token` | Refait le jeton détouré du portrait confirmé ; humain seulement ; PC de calcul indisponible : 503 `token_unavailable`. |
 | `POST /identities/{npc\|monster}/{name}/token/upload` | Remplace le jeton par le fichier du créateur (PNG ou JPEG) ; humain seulement. |
 | `POST /identities/{npc\|monster}/{name}/upload?facet=…` | Fichier du créateur (`title`, `transcript`, `source`, `license`, `attribution`, `url`) ; droit d'écriture vérifié avant l'envoi à rpg-media. |

@@ -30,7 +30,7 @@ from .observability import current_request_id
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
-MIMES = {"image/png", "image/jpeg", "audio/wav", "audio/mpeg"}
+MIMES = {"image/png", "image/jpeg", "audio/wav", "audio/mpeg", "video/webm"}  # WebM : portrait animé (ID-14)
 REF = re.compile(r"media:asset/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
 
@@ -160,6 +160,27 @@ class PreparedMedia:
         except Exception:
             raise DomainError("service_unavailable") from None
         if response.status_code == 422:
+            raise DomainError("validation_error")
+        if response.status_code not in (200, 202) or len(response.content) > 65536:
+            raise DomainError("service_unavailable")
+        try:
+            return "media:job/" + uuid_of(response.json()["id"], "job/")
+        except Exception:
+            raise DomainError("service_unavailable") from None
+
+    # ---------- portrait animé d'une réplique (CDC « Identité visuelle et sonore des PNJ » v1.2, ID-14) ----------
+    def submit_animation(self, universe_id, portrait_ref, audio_ref, provider="default") -> str:
+        """Soumet le job `animation` (rpg-media le passe en dernière priorité, la nuit, jamais pendant une partie) ;
+        rend `media:job/<uuid>`, le même pour le même portrait et le même audio. Assets inconnus : `validation_error` ;
+        rpg-media injoignable ou sans PC de calcul : `service_unavailable`."""
+        body = {"animation": {"portrait_asset_id": asset_uuid(portrait_ref), "voice_asset_id": asset_uuid(audio_ref)},
+                "provider": provider, "universe_ref": "codex:" + universe_id}
+        try:
+            with self._client() as client:
+                response = client.post(f"{self.origin}/api/v1/animations", json=body, headers=self._headers())
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        if response.status_code in (404, 422):
             raise DomainError("validation_error")
         if response.status_code not in (200, 202) or len(response.content) > 65536:
             raise DomainError("service_unavailable")

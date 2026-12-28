@@ -27,6 +27,7 @@ class Settings:
     # Fournisseur des morceaux générés (CDC « Musique générée en local », lot 2) : `default` (PC de calcul local) ou
     # `fake-music` (piles de test sans carte graphique).
     music_provider: str = "default"
+    animation_provider: str = "default"
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -52,6 +53,8 @@ class Settings:
 
         if self.music_provider not in ("default", "fake-music"):
             raise ValueError("Invalid CODEX_MUSIC_PROVIDER")
+        if self.animation_provider not in ("default", "fake-animation"):
+            raise ValueError("Invalid CODEX_ANIMATION_PROVIDER")
 
         if self.gm_agents_origin is not None:
             from rpg_codex.core.assistant import StudioAssistant
@@ -88,4 +91,5 @@ class Settings:
                    Path(os.environ['CODEX_HUB_SECRET_FILE']) if os.environ.get('CODEX_HUB_SECRET_FILE') else None,
                    media_origin=os.environ.get('CODEX_MEDIA_ORIGIN') or None,
                    gm_agents_origin=os.environ.get('CODEX_GM_AGENTS_ORIGIN') or None,
-                   music_provider=os.environ.get('CODEX_MUSIC_PROVIDER') or 'default')
+                   music_provider=os.environ.get('CODEX_MUSIC_PROVIDER') or 'default',
+                   animation_provider=os.environ.get('CODEX_ANIMATION_PROVIDER') or 'default')

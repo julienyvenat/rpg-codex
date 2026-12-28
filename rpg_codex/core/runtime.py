@@ -36,6 +36,7 @@ class DomainRuntime:
                 hub_origin.rstrip("/"), settings.hub_secret_file, scopes=["media:generate", "media:prepare", "media:read"],
                 audience="rpg-media"), development=settings.development)
         self.music_provider = settings.music_provider
+        self.animation_provider = settings.animation_provider
         self.embeddings = from_settings(settings)
         self.lock = Lock()
 
@@ -48,6 +49,7 @@ class DomainRuntime:
                     self.instance = AccessService(Repository(self.engine), self.membership, self.rules, self.embeddings,
                                                   media=self.media)
                     self.instance.music_media, self.instance.music_provider = self.music_media, self.music_provider
+                    self.instance.animation_provider = self.animation_provider  # portrait animé (ID-14), même client
                 except Exception:
                     raise DomainError('service_unavailable') from None
             return self.instance
