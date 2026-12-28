@@ -193,6 +193,12 @@ def line_view(line: dict, current: str | None, portrait: str | None = None) -> d
     return {**line, "status": status, "animated": animated}
 
 
+def failed_here(line: dict, portrait: str) -> bool:
+    """L'animation de cette réplique a échoué pour ce portrait et cet audio (ID-14)."""
+    animation = line.get("animation") or {}
+    return bool(animation.get("failed")) and animation.get("of") == portrait and animation.get("audio") == line.get("asset_ref")
+
+
 def identity_view(row: NpcIdentity | None, owner_id: str, inherited: NpcIdentity | None = None) -> dict:
     """Vue MJ complète ; `effective` : ce que la table utilisera (volet du PNJ, sinon celui de son type confirmé)."""
     own = {facet: facet_view(getattr(row, facet) if row else None) for facet in FACETS}
@@ -380,8 +386,11 @@ class IdentitiesMixin:
                 row, inherited = self._identity_rows(session, universe_id, owner_id, entity)
                 view = identity_view(row, owner_id, inherited)
                 portrait = (view["effective"]["portrait"] or {}).get("asset_ref")
+                # Une animation en échec pour ce portrait et cet audio (visage introuvable…) n'est pas redemandée :
+                # seuls un nouveau portrait ou un nouvel enregistrement relancent.
                 due += [(owner_id, line["key"], portrait, line["asset_ref"]) for line in view["lines"]
-                        if portrait is not None and line["status"] == "ready" and not line["animated"]]
+                        if portrait is not None and line["status"] == "ready" and not line["animated"]
+                        and not failed_here(line, portrait)]
         submitted = []
         for owner_id, key, portrait, audio in due[:MAX_ANIMATIONS]:
             try:

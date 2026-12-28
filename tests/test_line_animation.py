@@ -121,6 +121,12 @@ def test_without_media_or_after_a_failure_the_portrait_stays_still(mara):
     with pytest.raises(DomainError):
         access.identity_media(owner, U, "npc/mara", "animation", "farewell")
     assert not lines(access, owner)["farewell"]["animated"] and lines(access, owner)["greeting"]["animated"]
+    count = len(media.submitted)
+    record(access, agent, voice, greeting=lines(access, owner)["greeting"]["asset_ref"],
+           farewell=lines(access, owner)["farewell"]["asset_ref"])
+    assert len(media.submitted) == count  # même portrait, même audio : l'échec n'est pas redemandé
+    record(access, agent, voice, greeting=lines(access, owner)["greeting"]["asset_ref"])  # farewell réenregistrée
+    assert len(media.submitted) == count + 1 and media.submitted[-1][2] == lines(access, owner)["farewell"]["asset_ref"]
     access.music_media = None
     with pytest.raises(DomainError):
         access.identity_media(owner, U, "npc/mara", "animation", "greeting")
