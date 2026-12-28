@@ -30,7 +30,7 @@ from .observability import current_request_id
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
-MIMES = {"image/png", "image/jpeg", "audio/wav", "audio/mpeg", "video/mp4"}  # MP4 : portrait animé (ID-14)
+MIMES = {"image/png", "image/jpeg", "audio/wav", "audio/mpeg", "video/webm"}  # WebM : portrait animé (ID-14)
 REF = re.compile(r"media:asset/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
 

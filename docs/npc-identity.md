@@ -87,7 +87,7 @@ lecture) lit le bloc complet pour faire parler le PNJ.
 | `POST /identities/{npc\|monster}/{name}/proposals` | `{facet, description?, candidates}`. |
 | `POST /identities/{npc\|monster}/{name}/confirm` | `{expected_revision, facet, candidate_id}` ; humain seulement. |
 | `PUT /identities/{npc\|monster}/{name}/lines` | `{lines, retire}`. |
-| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line\|animation}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés) ; `media/portrait/token` : le jeton détouré ; `media/animation/<clé>` : le portrait animé de la réplique (MP4, vue complète seulement). |
+| `GET /identities/{npc\|monster}/{name}/media/{portrait\|voice\|cry\|line\|animation}/{confirmed\|<n>\|<clé>}` | Fichier relayé depuis rpg-media (même voie que les médias préparés) ; `media/portrait/token` : le jeton détouré ; `media/animation/<clé>` : le portrait animé de la réplique (WebM, vue complète seulement). |
 | `POST /identities/{npc\|monster}/{name}/token` | Refait le jeton détouré du portrait confirmé ; humain seulement ; PC de calcul indisponible : 503 `token_unavailable`. |
 | `POST /identities/{npc\|monster}/{name}/token/upload` | Remplace le jeton par le fichier du créateur (PNG ou JPEG) ; humain seulement. |
 | `POST /identities/{npc\|monster}/{name}/upload?facet=…` | Fichier du créateur (`title`, `transcript`, `source`, `license`, `attribution`, `url`) ; droit d'écriture vérifié avant l'envoi à rpg-media. |
