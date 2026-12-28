@@ -724,10 +724,11 @@ def set_identity_lines(slug: Slug, kind: OwnerKind, name: Slug, submit: LinesSub
 
 
 @router.get('/universes/{slug}/identities/{kind}/{name}/media/{facet}/{item}')
-def identity_media_file(slug: Slug, kind: OwnerKind, name: Slug, facet: Literal['portrait', 'voice', 'cry', 'line'],
+def identity_media_file(slug: Slug, kind: OwnerKind, name: Slug, facet: Literal['portrait', 'voice', 'cry', 'line', 'animation'],
                         item: Annotated[str, Path(pattern=r'^(?:confirmed|[0-9]{1,6}|[a-z0-9]+(?:[_-][a-z0-9]+)*)$', max_length=60)],
                         request: Request, who: Actor, service: Access, campaign_ref: Campaign = None):
-    """Fichier d'un candidat, du choix confirmé ou d'une réplique, relayé depuis rpg-media après contrôle d'accès."""
+    """Fichier d'un candidat, du choix confirmé, d'une réplique ou de son portrait animé (ID-14), relayé depuis rpg-media
+    après contrôle d'accès."""
     ref = service.identity_media(who, uid(slug), f'{kind}/{name}', facet, item, campaign_ref=campaign_ref)
     content, mime = prepared_media(request).file(ref, uid(slug))
     return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',

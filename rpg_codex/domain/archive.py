@@ -371,7 +371,7 @@ class ArchiveService:
 
     @staticmethod
     def _validate_identity(resource):
-        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineIn, PortraitToken
+        from .identities import FACETS, MAX_CANDIDATES, OWNER, Candidate, LineAnimation, LineIn, PortraitToken
         try:
             if (not isinstance(resource["owner_id"], str) or not OWNER.fullmatch(resource["owner_id"])
                     or resource["speaks"] not in (None, True, False) or not isinstance(resource["lines"], list)):
@@ -412,7 +412,9 @@ class ArchiveService:
                     raise ValueError()
             keys = set()
             for line in resource["lines"]:
-                LineIn.model_validate(line)
+                LineIn.model_validate({key: child for key, child in line.items() if key != "animation"})
+                if "animation" in line:  # tenu par le codex (ID-14) : il fait l'aller-retour, vérifié
+                    LineAnimation.model_validate(line["animation"])
                 keys.add(line["key"])
             if len(keys) != len(resource["lines"]):
                 raise ValueError()

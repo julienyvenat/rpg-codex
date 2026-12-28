@@ -13,6 +13,10 @@ leurs références `media:asset/…` et le cycle de vie :
 - **Jeton détouré** (ID-12, v1.2) : à la confirmation d'un portrait, sa version sans fond (rpg-media, rembg sur le PC de
   calcul local) est rangée à côté du choix confirmé (`token`) ; le créateur la régénère ou la remplace par son fichier.
   Un nouveau portrait confirmé efface l'ancien jeton. Le jeton est relayé comme le portrait confirmé.
+- **Portrait animé** (ID-14, v1.2) : chaque réplique fétiche enregistrée avec la voix du PNJ, quand il a un portrait
+  confirmé (le sien ou celui de son type), est confiée à rpg-media (job `animation`, la nuit, jamais en direct) ; la
+  réplique garde le job, le portrait et l'audio animés (`animation`), puis la vidéo. `animated` dit à la table que la
+  réplique a une animation pour le portrait et l'audio actuels ; sinon la table montre le portrait fixe.
 - **Visibilité** (ID-2) : prompts, descriptions, transcriptions et répliques sont « MJ seul ». Un joueur ne reçoit que la
   présence d'un portrait confirmé, et seulement pour un PNJ dont la fiche lui est révélée.
 """
@@ -42,6 +46,9 @@ MediaRef = Annotated[str, StringConstraints(
 Facet = Literal["portrait", "voice", "cry"]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 LineKey = Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=60)]
+JobRef = Annotated[str, StringConstraints(
+    pattern=r"^media:job/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", max_length=60)]
+MAX_ANIMATIONS = 100  # soumissions par écriture (répliques d'un PNJ, ou des PNJ d'un type de créature)
 
 
 class Candidate(StrictModel):
@@ -117,6 +124,16 @@ class LineIn(StrictModel):
         return self
 
 
+class LineAnimation(StrictModel):
+    """Portrait animé d'une réplique (ID-14) : le job rpg-media, le portrait et l'audio animés, puis la vidéo ou l'échec.
+    Tenu par le codex seul, jamais écrit par un appelant (il fait l'aller-retour de l'archive)."""
+    job_ref: JobRef
+    of: MediaRef
+    audio: MediaRef
+    asset_ref: MediaRef | None = None
+    failed: bool | None = None
+
+
 class LinesSubmit(StrictModel):
     lines: list[LineIn] = Field(default_factory=list, max_length=MAX_LINES)
     retire: list[LineKey] = Field(default_factory=list, max_length=MAX_LINES)
@@ -166,10 +183,14 @@ def human_creator(actor) -> bool:
     return actor.token_use == "user" and actor.universe_scope is None
 
 
-def line_view(line: dict, current: str | None) -> dict:
-    """`current` : la voix que la table utilise (celle du PNJ, sinon celle de son type de créature)."""
+def line_view(line: dict, current: str | None, portrait: str | None = None) -> dict:
+    """`current` : la voix que la table utilise (celle du PNJ, sinon celle de son type de créature) ; `portrait` : son
+    portrait confirmé. `animated` : une animation est faite ou en cours pour ce portrait et cet audio (ID-14)."""
     status = "text_only" if not line.get("asset_ref") else "ready" if line.get("voice_asset_ref") == current else "stale"
-    return {**line, "status": status}
+    animation = line.get("animation") or {}
+    animated = (status == "ready" and portrait is not None and animation.get("of") == portrait
+                and animation.get("audio") == line["asset_ref"] and not animation.get("failed"))
+    return {**line, "status": status, "animated": animated}
 
 
 def identity_view(row: NpcIdentity | None, owner_id: str, inherited: NpcIdentity | None = None) -> dict:
@@ -191,13 +212,15 @@ def identity_view(row: NpcIdentity | None, owner_id: str, inherited: NpcIdentity
         inherited.speaks if inherited is not None and inherited.speaks is not None else owner_id.startswith("npc/"))
     return {"owner_id": owner_id, "kind": owner_id.split("/", 1)[0], "speaks": speaks,
             "speaks_set": row.speaks if row is not None else None, **own,
-            "lines": [line_view(line, (effective["voice"] or {}).get("asset_ref")) for line in (row.lines if row else [])],
+            "lines": [line_view(line, (effective["voice"] or {}).get("asset_ref"), (effective["portrait"] or {}).get("asset_ref"))
+                      for line in (row.lines if row else [])],
             "type_id": inherited.owner_id if inherited is not None else None, "effective": effective,
             "revision": row.revision if row else 0, "updated_at": iso(row.updated_at) if row else None}
 
 
 class IdentitiesMixin:
     """Méthodes de l'AccessService pour le bloc identité (mêmes contrôles d'acteur que la préparation)."""
+    animation_provider = "default"  # `fake-animation` sur les piles de test (CODEX_ANIMATION_PROVIDER)
 
     # ---------- utilitaires ----------
     def _identity_owner(self, session, universe_id, owner_id):
@@ -283,10 +306,11 @@ class IdentitiesMixin:
             return {"owner_id": owner_id, "has_portrait": view["effective"]["portrait"] is not None}
 
     def identity_media(self, actor, universe_id, owner_id, facet, item, *, campaign_ref=None):
-        """Référence de l'asset à relayer : candidat (`<n>`), choix confirmé (`confirmed`) ou réplique (`line:<clé>`).
-        Un joueur n'obtient que le portrait confirmé d'un PNJ révélé, et son jeton (`token`)."""
+        """Référence de l'asset à relayer : candidat (`<n>`), choix confirmé (`confirmed`), réplique (`line:<clé>`) ou
+        portrait animé d'une réplique (`animation:<clé>`, ID-14). Un joueur n'obtient que le portrait confirmé d'un PNJ
+        révélé, et son jeton (`token`)."""
         self._actor(actor, "read")
-        if facet not in (*FACETS, "line") or not isinstance(item, str):
+        if facet not in (*FACETS, "line", "animation") or not isinstance(item, str):
             raise DomainError("validation_error")
         version_id = self._route(universe_id, campaign_ref)
         with self.repository.transaction() as session:
@@ -299,7 +323,15 @@ class IdentitiesMixin:
                         session, version_id, owner_id, campaign_ref, entity):
                     raise DomainError("not_found")
             view = identity_view(row, owner_id, inherited)
-            if facet == "line":
+            if facet == "animation":
+                animation = next((line["animation"] for line in view["lines"] if line["key"] == item and line["animated"]), None)
+                if animation is None:
+                    raise DomainError("not_found")
+                if animation.get("asset_ref"):
+                    return animation["asset_ref"]
+                job_ref = animation["job_ref"]
+                found = None
+            elif facet == "line":
                 found = [line["asset_ref"] for line in view["lines"] if line["key"] == item and line.get("asset_ref")]
             elif item == "confirmed":
                 found = [view["effective"][facet]["asset_ref"]] if view["effective"][facet] else []
@@ -308,9 +340,76 @@ class IdentitiesMixin:
                 found = [token["asset_ref"]] if token else []
             else:
                 found = [value["asset_ref"] for value in view[facet]["candidates"] if value["id"] == item]
-            if not found:
-                raise DomainError("not_found")
-            return found[0]
+            if found is not None:
+                if not found:
+                    raise DomainError("not_found")
+                return found[0]
+        return self._animation_video(universe_id, owner_id, job_ref)
+
+    # ---------- portrait animé (ID-14) ----------
+    def _animation_video(self, universe_id, owner_id, job_ref):
+        """La vidéo d'un job d'animation, relue chez rpg-media hors transaction puis gardée ; en attente : `not_found`."""
+        if self.music_media is None:
+            raise DomainError("not_found")
+        job = self.music_media.music_job(job_ref)
+        if job["status"] not in ("done", "failed"):
+            raise DomainError("not_found")
+        video = "media:asset/" + job["asset_ids"][0] if job["status"] == "done" and job["asset_ids"] else None
+        with self.repository.transaction() as session:
+            row = session.get(NpcIdentity, (universe_id, owner_id))
+            if row is not None:
+                # Ni la révision ni la date ne changent : c'est l'état d'un job, pas une modification du créateur.
+                row.lines = [{**line, "animation": {**line["animation"], **({"asset_ref": video} if video else {"failed": True})}}
+                             if (line.get("animation") or {}).get("job_ref") == job_ref else line for line in row.lines]
+                session.add(row)
+        if video is None:
+            raise DomainError("not_found")
+        return video
+
+    def _animate_lines(self, universe_id, owner_ids):
+        """Après l'écriture des répliques ou la confirmation d'un portrait : soumet l'animation de chaque réplique prête
+        qui n'en a pas pour le portrait et l'audio actuels. rpg-media injoignable ou sans PC de calcul : rien n'est
+        bloqué, les répliques restent lisibles avec le portrait fixe ; la prochaine écriture réessaie."""
+        media = self.music_media
+        if media is None:
+            return
+        with self.repository.transaction() as session:
+            due = []
+            for owner_id in owner_ids:
+                entity = session.get(Entity, {"id": owner_id, "universe_id": universe_id}) if owner_id.startswith("npc/") else None
+                row, inherited = self._identity_rows(session, universe_id, owner_id, entity)
+                view = identity_view(row, owner_id, inherited)
+                portrait = (view["effective"]["portrait"] or {}).get("asset_ref")
+                due += [(owner_id, line["key"], portrait, line["asset_ref"]) for line in view["lines"]
+                        if portrait is not None and line["status"] == "ready" and not line["animated"]]
+        submitted = []
+        for owner_id, key, portrait, audio in due[:MAX_ANIMATIONS]:
+            try:
+                submitted.append((owner_id, key, {"job_ref": media.submit_animation(universe_id, portrait, audio,
+                                                                                    self.animation_provider),
+                                                  "of": portrait, "audio": audio}))
+            except DomainError as error:
+                if error.code == "service_unavailable":
+                    break
+        if not submitted:
+            return
+        with self.repository.transaction() as session:
+            for owner_id, key, animation in submitted:
+                row = session.get(NpcIdentity, (universe_id, owner_id))
+                if row is not None:
+                    row.lines = [{**line, "animation": animation}
+                                 if line["key"] == key and line.get("asset_ref") == animation["audio"] else line
+                                 for line in row.lines]
+                    session.add(row)
+
+    def _portrait_heirs(self, session, universe_id, owner_id):
+        """Le PNJ, ou pour un type de créature chaque PNJ qui en reprend le portrait faute d'en avoir un."""
+        if not owner_id.startswith("monster/"):
+            return [owner_id]
+        return [owner_id, *(npc.id for npc in session.exec(select(Entity).where(Entity.universe_id == universe_id,
+                                                                               Entity.type == "npc"))
+                            if monster_owner(npc) == owner_id and not ((getattr(session.get(NpcIdentity, (universe_id, npc.id)),
+                                                                                "portrait", None) or {}).get("confirmed")))]
 
     def list_identities(self, actor, universe_id, *, campaign_ref=None):
         """Pour le Studio : PNJ et types de créatures de l'univers (stat blocks et rencontres), avec l'état de chaque volet."""
@@ -449,7 +548,10 @@ class IdentitiesMixin:
                         request_task(session, universe_id, "npc_lines", speaker.id, "voice_confirmed")
                     for scene_id in scenes_using(session, universe_id, speaker):
                         enqueue(session, universe_id, scene_id, "dependency")
-            return self._identity_full(session, universe_id, owner_id, entity)
+            heirs = self._portrait_heirs(session, universe_id, owner_id) if confirm.facet == "portrait" else []
+            view = self._identity_full(session, universe_id, owner_id, entity)
+        self._animate_lines(universe_id, heirs)
+        return view
 
     def update_identity(self, actor, universe_id, owner_id, patch: IdentityPatch, *, campaign_ref=None):
         """Parle ou non, descriptions plus précises ; `relaunch` remet les volets choisis en génération (ID-3, ID-4)."""
@@ -492,6 +594,8 @@ class IdentitiesMixin:
                 previous = lines.get(value.key)
                 if human and value.asset_ref is None and previous and previous.get("asset_ref") and previous["text"] == line["text"]:
                     line.update(asset_ref=previous["asset_ref"], voice_asset_ref=previous["voice_asset_ref"])
+                if previous and previous.get("animation") and line.get("asset_ref") == previous.get("asset_ref"):
+                    line["animation"] = previous["animation"]  # même audio : son animation reste (ID-14)
                 rerecord |= human and "asset_ref" not in line
                 lines[value.key] = line
             for key in submit.retire:
@@ -503,7 +607,9 @@ class IdentitiesMixin:
             if rerecord:
                 request_task(session, universe_id, "npc_lines", owner_id, "lines_changed")
             self._bump(session, row)
-            return self._identity_full(session, universe_id, owner_id, entity)
+            view = self._identity_full(session, universe_id, owner_id, entity)
+        self._animate_lines(universe_id, [owner_id])
+        return view
 
     # ---------- matériel de l'agent et suppression ----------
     def _identity_material(self, session, universe_id, owner_id):
