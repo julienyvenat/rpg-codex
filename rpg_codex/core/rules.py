@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.schemas import ItemReference, MonsterOverrides, MonsterReference, RulesAction
 
-OPTION_TYPES = ("class", "species", "background")  # options de personnage des prêts-à-jouer
+OPTION_TYPES = ("class", "species", "ancestry", "heritage", "background")  # options de personnage des prêts-à-jouer
 
 
 class UnavailableRules:
@@ -233,7 +233,7 @@ class RulesProvider:
 
     def check_ref(self, edition_id, ref, *, types=OPTION_TYPES):
         """Existence d'une entité de l'édition, d'un des `types` (par défaut une option de personnage : `class/…`,
-        `species/…`, `background/…` ; `monster/…` pour une table de rencontre) : 404 → validation_error."""
+        `species/…` ou `ancestry/…` et `heritage/…`, `background/…` ; `monster/…` pour une table de rencontre) : 404 → validation_error."""
         if (not isinstance(edition_id, str) or len(edition_id) > 100 or not re.fullmatch(r'[a-z0-9]+(?:[_.-][a-z0-9]+)*', edition_id)
                 or not isinstance(ref, str) or not re.fullmatch(r'[a-z_]+/[a-z0-9]+(?:[_-][a-z0-9]+)*', ref)
                 or ref.split('/', 1)[0] not in types or len(ref) > 128):

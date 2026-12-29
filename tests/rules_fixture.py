@@ -1,6 +1,7 @@
 """Server-side test provider; production uses the bounded HTTP RulesProvider."""
 from copy import deepcopy
 
+from rpg_codex.core.rules import OPTION_TYPES
 from rpg_codex.domain.repository import DomainError
 
 
@@ -10,7 +11,7 @@ class RulesFixture:
         self.unavailable = False
         self.arrived = []  # éditions publiées depuis par rpg-rules : {id, name, system_id, system_name}
 
-    def check_ref(self, edition_id, ref, *, types=("class", "species", "background")):
+    def check_ref(self, edition_id, ref, *, types=OPTION_TYPES):
         self.calls.append({"check": ref, "edition_id": edition_id})
         if self.unavailable:
             raise DomainError("service_unavailable")
