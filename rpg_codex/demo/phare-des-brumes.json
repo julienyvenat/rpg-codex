@@ -190,7 +190,7 @@
      "title": {"fr": "Corentin à la taverne", "en": "Corentin at the tavern"},
      "feature": {"fr": "Dialogue avec un PNJ (portrait et voix) et découverte d'un indice", "en": "Dialogue with an NPC (portrait and voice) and discovery of a clue"},
      "cdc": ["JDR 4.0 - CDC Identité visuelle et sonore des PNJ"]},
-    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 2,
+    {"id": "sentier", "scene_id": "scene/le-sentier", "enabled": true, "minutes": 1,
      "title": {"fr": "Le sentier dans la brume", "en": "The path in the fog"},
      "feature": {"fr": "Exploration : brouillard de guerre levé au fil des déplacements", "en": "Exploration: fog of war lifted as the tokens move"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
@@ -285,7 +285,11 @@
     {"id": "acces-rapide", "scene_id": "scene/la-porte", "enabled": true, "minutes": 1,
      "title": {"fr": "Sans attente", "en": "No waiting"},
      "feature": {"fr": "Devant la porte, l'embuscade est déjà prête : le MJ en valide une réplique et en corrige la narration dans « À venir » ; la porte s'ouvre, le combat s'affiche en moins d'une seconde, avec la narration corrigée ; rien n'en est arrivé chez un joueur avant ; « Reprendre » ouvre la table en moins de 3 s, « Mes parties » change de partie en moins de 2 s, chaque vue arrive en moins d'une seconde", "en": "At the door, the ambush is already ready: the GM validates one of its lines and corrects its narration in “Coming up”; the door opens, the combat shows in under a second, with the corrected narration; none of it reached a player before; “Resume” opens the table in under 3 s, “My games” switches games in under 2 s, each view arrives in under a second"},
-     "cdc": ["JDR 4.0 - CDC Accès rapide aux tables et transitions sans attente"]}
+     "cdc": ["JDR 4.0 - CDC Accès rapide aux tables et transitions sans attente"]},
+    {"id": "systemes-de-regles", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
+     "title": {"fr": "Deux systèmes en même temps", "en": "Two systems at once"},
+     "feature": {"fr": "Pendant l'embuscade en 5e, une autre campagne se joue en Starfinder 2e sur la Station Kepler : système choisi parmi ceux de l'univers et gardé, trois actions et une réaction, quatre degrés de réussite, aucun avantage, les états de Starfinder ; la partie 5e n'en voit rien", "en": "During the 5e ambush, another campaign is played in Starfinder 2e on Kepler Station: system chosen among the universe's and kept, three actions and one reaction, four degrees of success, no advantage, Starfinder's conditions; the 5e game sees none of it"},
+     "cdc": ["JDR 4.0 - CDC Systèmes de règles multiples"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",

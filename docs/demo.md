@@ -34,7 +34,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `garde-fous` | Le quai | Limites privées, avertissement anonyme, « Corriger » et « Annuler le dernier tour » | 1 |
 | `taverne` | La taverne | Dialogue avec un PNJ (portrait et voix), indice | 2 |
 | `tables-aleatoires` | La taverne | Tirage d'une table d'un clic par le MJ, en privé, relance ; rumeur montrée sur la télé ; un thème refusé par un joueur n'est jamais tiré | 1 |
-| `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements | 2 |
+| `sentier` | Le sentier dans la brume | Brouillard de guerre levé au fil des déplacements || 1 |
 | `porte` | La porte verrouillée | Jet contre une difficulté cachée (DD 13) | 1 |
 | `combat` | L'embuscade | Initiative, attaques, état « empoisonné », zone d'effet (fiole de gaz), règle, portée et « Demander au MJ », déplacement dans la boue | 3 |
 | `jets-un-clic` | L'embuscade | Jets en un clic : attaque au vrai dé avec l'avantage proposé et sa raison, « Touché » sans la défense de la cible, dégâts tapés ; critique ; « Perception pour tout le monde » demandée par le MJ, Perception demandée par le MJ IA ; faute de frappe corrigée ; jet secret jamais chez un joueur | 1 |
@@ -55,6 +55,7 @@ pointe vers une fiche du paquet, et les scènes s'enchaînent de la première à
 | `saisie-vocale` | La taverne | Saisie vocale : bouton micro maintenu, phrase revenue en 1 à 2 s avec « Corentin » bien orthographié (noms connus du joueur), corrigée puis envoyée au MJ IA comme un texte tapé ; carte saturée : avertissement avant tout envoi à l'extérieur ; aucun audio gardé (PC de calcul simulé sur la pile locale) | 1 |
 | `dessin` | L'embuscade | Dessin et pointeur partagé : un joueur pointe et trace au doigt un contournement, dans sa couleur, chez tous et sur la télé (moins de 150 ms) ; flèche épinglée par le groupe, les autres traits s'effacent au bout de 8 s ; le MJ IA lit le plan épinglé, pointe où il mène et le cite ; rien ne se pointe sous le brouillard (même refus sur une case vide ou occupée) ; dessin privé du MJ jamais chez un joueur ni sur la télé, puis montré ; « Tout effacer » et dessin coupé pour les joueurs | 1 |
 | `acces-rapide` | La porte verrouillée | Accès rapide et transitions sans attente : l'embuscade déjà prête devant la porte, réplique validée et narration corrigée par le MJ dans « À venir » ; la porte ouverte, le combat affiché en moins d'une seconde avec la narration corrigée ; rien de préparé chez un joueur avant ; « Reprendre » en moins de 3 s, « Mes parties » en moins de 2 s, chaque vue en moins d'une seconde | 1 |
+| `systemes-de-regles` | L'embuscade | Systèmes de règles multiples : pendant l'embuscade en 5e, une campagne Starfinder 2e se joue sur la Station Kepler (univers de test créé par la recette) ; système choisi parmi ceux de l'univers et gardé, trois actions et une réaction, quatre degrés de réussite, aucun avantage, états de Starfinder ; la partie 5e n'en voit rien | 1 |
 
 Passage désactivé, en attente de la livraison de son CDC : `pupitre`.
 
