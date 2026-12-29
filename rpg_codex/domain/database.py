@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, Song, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -43,6 +43,7 @@ MIGRATION_TABLES = {
     25: ("codex_song",),  # chansons du monde du jeu, CDC Musique générée, lot 5 (MG-12 à MG-14)
     26: (),  # fiche « direction artistique » complète, CDC Direction artistique par univers, lot 0 (DAU-1, DAU-2)
     27: ("codex_share", "codex_share_recipient", "codex_shared_campaign"),  # partage d'univers, lot 0 (PU-1 à PU-4)
+    28: ("codex_world", "codex_world_campaign", "codex_world_event"),  # monde partagé, lot 3 (PU-8 à PU-12)
 }
 
 

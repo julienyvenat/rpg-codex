@@ -143,6 +143,54 @@ class SharedCampaign(SQLModel, table=True):  # type: ignore[call-arg]
     created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
+class World(SQLModel, table=True):  # type: ignore[call-arg]
+    """Version commune d'un univers : monde partagé par plusieurs campagnes (CDC « Partage d'univers », PU-8).
+    Règles dans domain/world.py."""
+    __tablename__ = "codex_world"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    id: str = Field(primary_key=True, max_length=200)
+    name: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class WorldCampaign(SQLModel, table=True):  # type: ignore[call-arg]
+    """Campagne reliée à un monde partagé ; ``seen_seq`` : dernier événement officiel dont son MJ a été prévenu."""
+    __tablename__ = "codex_world_campaign"
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    world_id: str = Field(max_length=200)
+    seen_seq: int = 0
+    linked_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class WorldEvent(SQLModel, table=True):  # type: ignore[call-arg]
+    """Événement marquant d'une campagne pour le monde partagé (PU-9 à PU-12) : proposé (IA ou MJ), validé par le MJ de
+    la campagne (officiel, ou en conflit tranché par le créateur), écarté ou rejeté. ``seq`` : ordre des officiels."""
+    __tablename__ = "codex_world_event"
+    __table_args__ = (
+        CheckConstraint("status IN ('proposed','dismissed','official','conflict','rejected')", name="codex_world_event_status"),
+        UniqueConstraint("universe_id", "origin_campaign_ref", "origin_key"),
+        UniqueConstraint("universe_id", "world_id", "seq"),
+    )
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    id: str = Field(primary_key=True, max_length=200)
+    world_id: str = Field(max_length=200, index=True)
+    origin_campaign_ref: str = Field(max_length=200)
+    origin_key: str | None = Field(default=None, max_length=200)  # entrée de la mémoire d'où vient la proposition
+    status: str = "proposed"
+    title: str = Field(max_length=200)
+    summary: str = Field(max_length=2000)  # ce qui s'est passé, pour les MJ des autres campagnes
+    rumor: str = Field(max_length=1000)  # ce qu'en entendent les joueurs des autres campagnes
+    resource_ids: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    conflict_with: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    seq: int | None = None
+    proposed_by: str = Field(max_length=200)
+    validated_by: str | None = Field(default=None, max_length=200)
+    decided_by: str | None = Field(default=None, max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
 class Revelation(SQLModel, table=True):
     __tablename__ = "codex_revelation"
     __table_args__ = (

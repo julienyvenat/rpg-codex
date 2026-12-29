@@ -21,6 +21,7 @@ from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
 from .pending import PendingMixin
 from .sharing import SharingMixin
+from .world import WorldMixin
 from .tasks import TasksMixin
 from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
@@ -32,9 +33,10 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
 
 
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
-                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin):
+                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
+                    WorldMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -928,6 +930,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             self._current(actor, campaign_ref, role="gm")
             if shared is not None:
                 session.delete(shared)
+            self._leave_world(session, universe_id, campaign_ref)  # monde partagé, lot 3 : ses propositions partent avec elle
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref)):
                 self._delete_revelation(session, revelation)
