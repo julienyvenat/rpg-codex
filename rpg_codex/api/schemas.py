@@ -23,6 +23,8 @@ class ResourceView(BaseModel):
     type: str | None = None
     universe_id: str | None = None
     owner_sub: str | None = None
+    creator_sub: str | None = None  # univers : le créateur d'origine, crédité (PU-13)
+    copied_from: str | None = None  # copie d'un univers partagé (PU-14)
     edition_id: str | None = None
     rules_system: str | None = None
     editions: list[str] | None = None
@@ -126,6 +128,11 @@ class ShareSet(StrictModel):
     """Niveau de partage de l'univers, ou d'un de ses scénarios partagé à part (PU-1, PU-3)."""
     level: Literal['private', 'people', 'public']
     scenario_id: ScenarioRef | None = None
+    copy_allowed: bool | None = None  # univers seulement : ceux qui le reçoivent peuvent s'en faire une copie (PU-14)
+
+
+class UniverseCopyCreate(StrictModel):
+    id: LocalId
 
 
 class ShareRecipientAdd(StrictModel):

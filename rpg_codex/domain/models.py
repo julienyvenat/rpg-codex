@@ -138,6 +138,8 @@ class Share(SQLModel, table=True):  # type: ignore[call-arg]
     universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
     resource_id: str = Field(primary_key=True, default="", max_length=200)
     level: str = "private"
+    # Ligne de l'univers seulement : ceux qui le reçoivent peuvent s'en faire une copie à eux (PU-14).
+    copy_allowed: bool = Field(default=False, sa_column_kwargs={"server_default": text("false")})
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
@@ -206,6 +208,27 @@ class WorldEvent(SQLModel, table=True):  # type: ignore[call-arg]
     decided_by: str | None = Field(default=None, max_length=200)
     created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class UniverseCopy(SQLModel, table=True):  # type: ignore[call-arg]
+    """Univers qu'un membre s'est fait en copiant un univers partagé (PU-14) : il est à lui, ``base_id`` est l'univers
+    copié et ``creator_sub`` le créateur d'origine, crédité sur la copie (PU-13). Cycle de vie dans domain/sharing.py."""
+    __tablename__ = "codex_universe_copy"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    base_id: str = Field(foreign_key="codex_universe.id", index=True, max_length=200)
+    creator_sub: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class CopyBaseline(SQLModel, table=True):  # type: ignore[call-arg]
+    """Contenu de l'univers copié tel que la copie l'a vu en dernier (copie, mise à jour acceptée ou refusée) : base ≠
+    référence, mise à jour à proposer (PU-15). Même rôle que ``VersionBaseline`` pour une version de campagne."""
+    __tablename__ = "codex_copy_baseline"
+    __table_args__ = (CheckConstraint("kind IN ('entity','relation')", name="codex_copy_baseline_kind"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe_copy.universe_id", max_length=200)
+    resource_id: str = Field(primary_key=True, max_length=200)
+    kind: str
+    content: dict = Field(sa_column=Column(JSON, nullable=False))
 
 
 class Revelation(SQLModel, table=True):

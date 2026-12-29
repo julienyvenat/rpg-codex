@@ -22,7 +22,7 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (ArtDirection, CampaignUniverse, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
+from .models import (ArtDirection, CampaignUniverse, CopyBaseline, UniverseCopy, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
                      PreparedElement, Provenance, Relation, ReservedId, Revelation, ScenarioPosition, ScenarioUsage, Universe,
                      UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
@@ -134,31 +134,12 @@ class VersionsMixin:
                              name=dict(origin.name), description=dict(origin.description) if origin.description else None))
         session.flush()
         session.add(ReservedId(id=target, universe_id=target))
-        for row in session.exec(select(ReservedId).where(ReservedId.universe_id == origin.id, ReservedId.id != origin.id)):
-            session.add(ReservedId(id=row.id, universe_id=target, deleted=row.deleted))
         version = UniverseVersion(universe_id=target, base_id=base.id, campaign_ref=campaign_ref,
                                   source_campaign_ref=source_campaign_ref, created_by=actor.sub)
         session.add(version)
         session.add(CampaignUniverse(campaign_ref=campaign_ref, universe_id=target))
         session.flush()
-        entities = list(session.exec(select(Entity).where(Entity.universe_id == origin.id)))
-        for row in entities:
-            session.add(Entity(**{**row.model_dump(), "universe_id": target}))
-        session.flush()
-        for row in session.exec(select(ScenarioPosition).where(ScenarioPosition.universe_id == origin.id)):
-            session.add(ScenarioPosition(**{**row.model_dump(), "universe_id": target}))
-        for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
-            session.add(Relation(**{**row.model_dump(), "universe_id": target}))
-        if current_version_in_session(session) >= 10:
-            # La version garde la provenance de ce qu'elle copie (UC-9) ; l'univers lui-même change d'id.
-            for row in session.exec(select(Provenance).where(Provenance.universe_id == origin.id)):
-                resource_id = target if row.resource_id == origin.id else row.resource_id
-                session.add(Provenance(**{**row.model_dump(), "universe_id": target, "resource_id": resource_id}))
-        if current_version_in_session(session) >= 26:
-            from .art_direction import copy_to_version
-            copy_to_version(session, origin.id, target)
-        session.flush()
-        self._copy_index(session, origin.id, target, entities)
+        entities = self._copy_content(session, origin, target)
         if source is not None:
             for row in session.exec(select(VersionBaseline).where(VersionBaseline.universe_id == origin.id)):
                 session.add(VersionBaseline(universe_id=target, resource_id=row.resource_id, kind=row.kind,
@@ -190,6 +171,32 @@ class VersionsMixin:
             session.add(value)
         session.flush()
         return version
+
+    def _copy_content(self, session, origin, target):
+        """Copie dans l'univers `target` (déjà créé et réservé) le contenu de `origin` : ids réservés, éléments, relations, positions,
+        provenance, direction artistique et index. Renvoie les entités copiées. Sur une session qui retient des éléments
+        (sharing.py), ils ne sont pas copiés."""
+        for row in session.exec(select(ReservedId).where(ReservedId.universe_id == origin.id, ReservedId.id != origin.id)):
+            session.add(ReservedId(id=row.id, universe_id=target, deleted=row.deleted))
+        entities = list(session.exec(select(Entity).where(Entity.universe_id == origin.id)))
+        for row in entities:
+            session.add(Entity(**{**row.model_dump(), "universe_id": target}))
+        session.flush()
+        for row in session.exec(select(ScenarioPosition).where(ScenarioPosition.universe_id == origin.id)):
+            session.add(ScenarioPosition(**{**row.model_dump(), "universe_id": target}))
+        for row in session.exec(select(Relation).where(Relation.universe_id == origin.id)):
+            session.add(Relation(**{**row.model_dump(), "universe_id": target}))
+        if current_version_in_session(session) >= 10:
+            # La version garde la provenance de ce qu'elle copie (UC-9) ; l'univers lui-même change d'id.
+            for row in session.exec(select(Provenance).where(Provenance.universe_id == origin.id)):
+                resource_id = target if row.resource_id == origin.id else row.resource_id
+                session.add(Provenance(**{**row.model_dump(), "universe_id": target, "resource_id": resource_id}))
+        if current_version_in_session(session) >= 26:
+            from .art_direction import copy_to_version
+            copy_to_version(session, origin.id, target)
+        session.flush()
+        self._copy_index(session, origin.id, target, entities)
+        return entities
 
     @staticmethod
     def _copy_index(session, origin_id, target, entities):
@@ -245,8 +252,11 @@ class VersionsMixin:
 
     @staticmethod
     def _baselines(session, universe_id):
-        return {row.resource_id: row for row in session.exec(select(VersionBaseline).where(
-            VersionBaseline.universe_id == universe_id))}
+        """Références d'une version de campagne ou d'une copie (sharing.py) : leurs ids d'univers ne se recoupent jamais."""
+        rows = list(session.exec(select(VersionBaseline).where(VersionBaseline.universe_id == universe_id)))
+        if current_version_in_session(session) >= 31:
+            rows += session.exec(select(CopyBaseline).where(CopyBaseline.universe_id == universe_id))
+        return {row.resource_id: row for row in rows}
 
     @staticmethod
     def _label(kind, resource, fallback):
@@ -342,13 +352,14 @@ class VersionsMixin:
 
     @staticmethod
     def _rebase(session, version, resource_id, kind, base_content):
-        row = session.get(VersionBaseline, {"universe_id": version.universe_id, "resource_id": resource_id})
+        model = CopyBaseline if isinstance(version, UniverseCopy) else VersionBaseline
+        row = session.get(model, {"universe_id": version.universe_id, "resource_id": resource_id})
         if base_content is None:
             if row is not None:
                 session.delete(row)
             return
         if row is None:
-            row = VersionBaseline(universe_id=version.universe_id, resource_id=resource_id, kind=kind, content=base_content)
+            row = model(universe_id=version.universe_id, resource_id=resource_id, kind=kind, content=base_content)
         row.kind, row.content = kind, base_content
         session.add(row)
 

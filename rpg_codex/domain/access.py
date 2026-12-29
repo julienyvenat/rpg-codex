@@ -31,7 +31,7 @@ from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
 from .visual_effects import VisualEffectsMixin
 from .models import RulesEditionSeen, TextOnlyWait, utc_now
-from .models import CampaignUniverse, Entity, PlaceKnowledge, SharedCampaign, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
+from .models import CampaignUniverse, Entity, PlaceKnowledge, SharedCampaign, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseCopy, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
@@ -41,7 +41,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
                     WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -441,6 +441,10 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             values = resource.model_dump() if mode == "full" else {
                 "id": resource.id, "name": resource.name, "edition_id": resource.edition_id, "rules_system": resource.rules_system,
                 "editions": resource.editions or [resource.edition_id]}
+            values = {**values, "creator_sub": self._creator(session, resource)}  # le créateur d'origine, crédité (PU-13)
+            copy = session.get(UniverseCopy, universe_id) if mode == "full" and self._copies_ready(session) else None
+            if copy is not None:
+                values["copied_from"] = copy.base_id
             return {**(values if bilingual else self._localize(values, lang)), "lang": lang}
 
     @routed
@@ -461,7 +465,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     'contributor': contributor, 'can_propose': contributor, 'sub': actor.sub,
                     'live': mode == 'full' and campaign_ref is None and version is None and actor.token_use == 'user',
                     'full_view': mode == 'full',
-                    'campaign_version': version is not None}
+                    'campaign_version': version is not None, 'creator_sub': self._creator(session, universe)}
 
     @routed
     def rules_options(self, actor, universe_id, type, *, campaign_ref=None, q='', lang='en'):
