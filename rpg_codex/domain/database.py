@@ -12,7 +12,7 @@ from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
-                     ReservedId, ScenarioPosition, SchemaVersion, Song, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
+                     ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
 SCHEMA_VERSION = 29
 MIGRATION_TABLES = {
@@ -44,7 +44,7 @@ MIGRATION_TABLES = {
     26: (),  # fiche « direction artistique » complète, CDC Direction artistique par univers, lot 0 (DAU-1, DAU-2)
     27: ("codex_share", "codex_share_recipient", "codex_shared_campaign"),  # partage d'univers, lot 0 (PU-1 à PU-4)
     28: ("codex_world", "codex_world_campaign", "codex_world_event"),  # monde partagé, lot 3 (PU-8 à PU-12)
-    29: (),  # systèmes compatibles d'un univers, CDC Systèmes de règles multiples, lot 3 (SR-6)
+    29: ("codex_text_only_wait", "codex_rules_edition"),  # systèmes compatibles, rattachement (CDC Systèmes de règles, lot 3)
 }
 
 
@@ -554,6 +554,7 @@ def _art_direction_v26(connection):
 # ---------------------------------------------------------------------------------------------------------------------
 # Migration 29 (CDC « Systèmes de règles multiples », lot 3) : systèmes compatibles d'un univers (SR-6). Chaque univers
 # existant se joue avec sa seule édition ; une base créée d'un coup porte déjà la colonne (table univers du modèle courant).
+# Les univers de base en texte seul attendent leur système depuis leur création (SR-9).
 # ---------------------------------------------------------------------------------------------------------------------
 def _universe_editions_v29(connection):
     if "editions" not in {value["name"] for value in inspect(connection).get_columns("codex_universe")}:
@@ -562,6 +563,13 @@ def _universe_editions_v29(connection):
     for universe_id, edition_id, editions in connection.execute(select(table.c.id, table.c.edition_id, table.c.editions)).all():
         if editions is None:
             connection.execute(table.update().where(table.c.id == universe_id).values(editions=[edition_id]))
+    TextOnlyWait.__table__.create(connection)
+    RulesEditionSeen.__table__.create(connection)
+    versions = {row[0] for row in connection.exec_driver_sql("SELECT universe_id FROM codex_universe_version")}
+    for universe_id, created_at in connection.execute(select(table.c.id, table.c.created_at).where(
+            table.c.edition_id == "text-only")).all():
+        if universe_id not in versions:
+            connection.execute(TextOnlyWait.__table__.insert().values(universe_id=universe_id, since=created_at))
 
 
 # ---------------------------------------------------------------------------------------------------------------------

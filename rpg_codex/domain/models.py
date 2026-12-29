@@ -47,6 +47,21 @@ class Universe(Versioned, table=True):
     editions: list | None = Field(default=None, sa_column=Column(JSON))
 
 
+
+class TextOnlyWait(SQLModel, table=True):  # type: ignore[call-arg]
+    """Univers de base en texte seul qui attend son système (SR-9) : depuis quand, pour ne le rattacher qu'à une édition
+    publiée ensuite par rpg-rules, jamais à une édition qui existait déjà quand le créateur a choisi le texte seul."""
+    __tablename__ = "codex_text_only_wait"
+    universe_id: str = Field(primary_key=True, max_length=200)
+    since: datetime = Field(sa_type=DateTime(timezone=True))
+
+
+class RulesEditionSeen(SQLModel, table=True):  # type: ignore[call-arg]
+    """Éditions de rpg-rules vues par le codex et date de première vue (celles du premier passage : `EARLIEST`)."""
+    __tablename__ = "codex_rules_edition"
+    edition_id: str = Field(primary_key=True, max_length=128)
+    first_seen_at: datetime = Field(sa_type=DateTime(timezone=True))
+
 class Entity(Versioned, table=True):
     __tablename__ = "codex_entity"
     __table_args__ = (

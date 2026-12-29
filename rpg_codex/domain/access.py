@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from copy import copy, deepcopy
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlmodel import select
@@ -28,6 +29,7 @@ from .tasks import TasksMixin
 from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
 from .visual_effects import VisualEffectsMixin
+from .models import RulesEditionSeen, TextOnlyWait, utc_now
 from .models import CampaignUniverse, Entity, PlaceKnowledge, SharedCampaign, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
@@ -399,6 +401,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         if actor.universe_scope is not None and value.id != actor.universe_scope:
             raise DomainError("forbidden")
         self._current(actor)
+        self._check_editions(value.editions, value.edition_id)
         with self.repository.transaction() as session:
             self._author(session, actor)
             try:
@@ -526,12 +529,25 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
 
         def apply():
             with self.repository.transaction() as session:
-                self._context(session, actor, universe_id, campaign_ref, "write")
+                universe, _ = self._context(session, actor, universe_id, campaign_ref, "write")
+                self._check_editions(patch.editions, patch.edition_id or universe.edition_id)
                 updated = self.repository.update_universe(universe_id, patch).model_dump()
                 self._prepare_after_universe(session, universe_id)
                 return updated
         return self._with_pending(*self._guard(actor, "universe", universe_id, universe_id, campaign_ref, "update", apply,
                                                patch.model_dump(exclude_unset=True, exclude={"expected_revision"})))
+
+    def _check_editions(self, editions, edition_id):
+        """Les autres systèmes compatibles (SR-6) sont des éditions de rpg-rules ; l'édition de l'univers garde la règle
+        actuelle (une édition absente des règles se joue en fiche texte)."""
+        others = [value for value in editions or () if value not in (edition_id, TEXT_ONLY_EDITION)]
+        if not others:
+            return
+        known = {value["id"] for value in self.rules.editions("en")["items"] if not value.get("text_only")}
+        unknown = [value for value in others if value not in known]
+        if unknown:
+            raise DomainError("validation_error", [detail("editions", "unknown_edition", "These editions are not available "
+                "in rpg-rules: " + ", ".join(unknown) + "; pick them among list_rule_editions.")])
 
     def rule_editions(self, actor, *, lang="en"):
         """Éditions de règles proposées à la création d'un univers ; `text_only` marque l'édition « texte seul » (UC-22)."""
@@ -573,17 +589,13 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
     def attach_arrived_rules(self):
         """Rattache chaque univers en texte seul à son système dès que rpg-rules en publie le module (SR-9, UC-24).
 
-        Le système nommé par le créateur (`rules_system`) doit désigner une seule édition de rpg-rules, par son nom, celui
-        de son système ou leur identifiant (casse, accents et ponctuation ignorés ; « Starfinder » désigne aussi
-        « Starfinder 2e »). Plusieurs éditions possibles : rien n'est rattaché, le créateur choisit avec
-        attach_rules_system. Écriture du service, hors journal d'annulation ; les campagnes déjà créées gardent leur
-        édition (SR-7). Rend les univers rattachés."""
-        with self.repository.transaction() as session:
-            versions = select(UniverseVersion.universe_id)
-            waiting = [(row.id, row.revision, row.rules_system) for row in session.exec(select(Universe).where(
-                Universe.edition_id == TEXT_ONLY_EDITION, Universe.id.not_in(versions)).order_by(Universe.id))]
-        if not waiting:
-            return []
+        Seules comptent les éditions apparues après que l'univers est passé en texte seul : une édition déjà là (vue au
+        premier passage, ou avant que le créateur revienne au texte seul) ne le rattache jamais. Le système nommé par le
+        créateur (`rules_system`) doit désigner une seule de ces éditions, par le nom ou l'identifiant de l'édition ou de
+        son système, à l'identique (casse, accents, espaces et ponctuation ignorés, 4 lettres ou chiffres au moins).
+        Sinon rien ne change : le créateur choisit avec attach_rules_system. Écriture du service, hors journal
+        d'annulation. Le hub garde l'édition des campagnes déjà créées (SR-7) ; une campagne sans version d'univers lit
+        toutefois la base, donc ses liens de règles. Rend les univers rattachés."""
         names = {}
         for lang in ("en", "fr"):
             systems = self.rules.systems(lang)
@@ -591,18 +603,27 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 if not edition.get("text_only") and edition["id"] != TEXT_ONLY_EDITION:
                     names.setdefault(edition["id"], set()).update(
                         (edition["id"], edition["name"], edition.get("system_id"), systems.get(edition.get("system_id"))))
+        with self.repository.transaction() as session:
+            seen = {row.edition_id: row.first_seen_at for row in session.exec(select(RulesEditionSeen))}
+            first = utc_now() if seen else EARLIEST  # premier passage : tout ce qui existe était déjà là
+            for edition_id in sorted(set(names) - set(seen)):
+                session.add(RulesEditionSeen(edition_id=edition_id, first_seen_at=first))
+                seen[edition_id] = first
+            waiting = [(row.id, row.revision, row.rules_system, wait.since) for row, wait in session.exec(
+                select(Universe, TextOnlyWait).join(TextOnlyWait, TextOnlyWait.universe_id == Universe.id).where(
+                    Universe.edition_id == TEXT_ONLY_EDITION).order_by(Universe.id))]
         attached = []
-        for universe_id, revision, declared in waiting:
-            matches = sorted(edition_id for edition_id, known in names.items()
-                             if any(_designates(declared, name) for name in known if name))
+        for universe_id, revision, declared, since in waiting:
+            matches = [edition_id for edition_id, known in sorted(names.items()) if _utc(seen[edition_id]) > _utc(since)
+                       and any(_designates(declared, name) for name in known if name)]
             if len(matches) != 1:
                 continue
             try:
                 with self.repository.transaction() as session:
                     self.repository.update_universe(universe_id, UniversePatch(expected_revision=revision, edition_id=matches[0]))
                     self._prepare_after_universe(session, universe_id)
-            except DomainError as error:  # modifié entre-temps : nouvel essai au prochain passage
-                LOGGER.warning("Rules attachment deferred", extra={"code": error.code})
+            except Exception as error:  # modifié entre-temps ou base occupée : nouvel essai au prochain passage
+                LOGGER.warning("Rules attachment deferred", extra={"code": getattr(error, "code", type(error).__name__)})
                 continue
             LOGGER.info("Rules system attached")
             attached.append({"universe_id": universe_id, "edition_id": matches[0], "previous_rules_system": declared})
@@ -1290,14 +1311,20 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             expected_revisions=expected_revisions, restore_consent=restore_consent, campaign_ref=campaign_ref)
 
 
+# Date de première vue des éditions déjà publiées au premier passage du rattachement.
+EARLIEST = datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+
 def _words(text):
     plain = "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
     return " ".join(re.sub(r"[^0-9a-z]+", " ", plain.casefold()).split())
 
 
 def _designates(declared, name):
-    """Le système nommé par le créateur désigne ce nom : égal, début de nom (« Starfinder » pour « Starfinder 2e ») ou
-    même suite de lettres et chiffres (« SF2e » pour « sf2e »)."""
-    wanted, known = _words(declared or ""), _words(name)
-    return bool(wanted) and (known == wanted or known.startswith(wanted + " ")
-                             or known.replace(" ", "") == wanted.replace(" ", ""))
+    """Le système nommé par le créateur désigne ce nom : mêmes lettres et chiffres, dans le même ordre."""
+    wanted, known = (_words(value).replace(" ", "") for value in (declared or "", name))
+    return len(wanted) >= 4 and wanted == known
+
+
+def _utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)

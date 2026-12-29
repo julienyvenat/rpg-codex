@@ -15,7 +15,7 @@ from sqlmodel import Session, select
 
 from .database import current_version, index_job_id
 from .models import (Entity, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
-                     Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
+                     Provenance, TextOnlyWait, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
                       UniverseCreate, UniversePatch, editions_issue, rules_system_issue)
 
@@ -149,6 +149,8 @@ class Repository:
             resource = Universe(**value.model_dump())
             session.add(resource)
             session.flush()
+            if value.edition_id == TEXT_ONLY_EDITION and current_version_in_session(session) >= 29:
+                session.add(TextOnlyWait(universe_id=value.id, since=resource.created_at))
             self._authored(session, value.id, value.id)
         return resource
 
@@ -188,6 +190,16 @@ class Repository:
                         raise DomainError("conflict", [detail("edition_id", "rules_references", f"{entity.id} references "
                             "the rules of the current edition; remove its rules references before changing the edition.")])
             self._revision(resource, patch.expected_revision)
+            if "edition_id" in changes and changes["edition_id"] != resource.edition_id \
+                    and current_version_in_session(session) >= 29 and session.get(UniverseVersion, universe_id) is None:
+                # Revenir au texte seul vaut refus du rattachement : seule une édition publiée ensuite le rattachera.
+                wait = session.get(TextOnlyWait, universe_id)
+                if changes["edition_id"] == TEXT_ONLY_EDITION:
+                    session.add(TextOnlyWait(universe_id=universe_id, since=utc_now()) if wait is None else wait)
+                    if wait is not None:
+                        wait.since = utc_now()
+                elif wait is not None:
+                    session.delete(wait)
             for field, value in changes.items():
                 setattr(resource, field, value)
             session.add(resource)

@@ -55,6 +55,7 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         finally:
             if attaching is not None:
                 attaching.cancel()
+                await asyncio.gather(attaching, return_exceptions=True)
             runtime.close()
 
     app = FastAPI(title="rpg-codex", version="0.1.0", docs_url="/api/docs", redoc_url=None,

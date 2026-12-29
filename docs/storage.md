@@ -50,7 +50,8 @@ Les versions 8 à 11 ajoutent les règles maison, les versions de campagne, la p
 d'annulation des écritures de l'IA ([univers par chat](universe-chat.md)) ; la version 13 ajoute
 les cartes, leurs lieux placés et la colonne `rules_system` de l'univers (système nommé d'un univers en
 texte seul, même CDC, lots 6 et 8). La version 29 ajoute la colonne `editions` de l'univers (systèmes
-compatibles, CDC « Systèmes de règles multiples », lot 3) et y range l'édition de chaque univers existant.
+compatibles, CDC « Systèmes de règles multiples », lot 3), y range l'édition de chaque univers existant, et les tables
+`codex_text_only_wait` et `codex_rules_edition` du rattachement des univers en texte seul.
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier
