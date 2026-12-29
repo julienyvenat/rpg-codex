@@ -17,7 +17,8 @@ from starlette.concurrency import run_in_threadpool
 
 from rpg_codex.api.errors import MESSAGES, STATUS
 from rpg_codex.api.routes import entity_input
-from rpg_codex.api.schemas import CampaignRef, EntityInput, Lang, Page, ResourceView, RevelationView, SearchPage
+from rpg_codex.api.schemas import (CampaignRef, EntityInput, Lang, Page, ResourceView, RevelationView, SearchPage,
+                                   WorldEventProposal)
 from rpg_codex.config import Settings
 from rpg_codex.core.auth import IdentityVerifier
 from rpg_codex.core.observability import CONTEXT, LOGGER, begin, current_request_id
@@ -437,6 +438,27 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                   state: Literal['heard', 'visited', 'none'], ctx: Context) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.set_place_knowledge(who, universe_id, location_id,
             KnowledgeSet(state=state), campaign_ref=campaign_ref))
+
+    # ---- Monde partagé entre campagnes (CDC « Partage d'univers », lot 3 : PU-9, PU-10) ----
+    # Le MJ IA de la campagne (jeton de service délégué) lit les nouvelles du monde en début de séance et propose les
+    # événements marquants tirés de la mémoire de campagne ; seul le MJ humain les rend officiels (REST, Studio).
+
+    @server.tool(description='Nouvelles du monde partagé pour la campagne : événements officiels des autres campagnes que son MJ n’a pas encore vus (titre, résumé pour le MJ, rumeur pour les joueurs, éléments touchés). MJ de la campagne seulement ; aucune écriture. not_found : campagne hors d’un monde partagé.', annotations=READ)
+    async def get_world_news(universe_id: LocalId, campaign_ref: CampaignRef, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.world_news(who, universe_id, campaign_ref=campaign_ref))
+
+    @server.tool(description='Marquer les nouvelles du monde comme vues par le MJ de la campagne, jusqu’à upto_seq (rendu par get_world_news). Écriture codex:write.', annotations=REVEAL)
+    async def mark_world_news_seen(universe_id: LocalId, campaign_ref: CampaignRef,
+                                   upto_seq: Annotated[int, Field(ge=0)], ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.mark_world_news_seen(who, universe_id, campaign_ref=campaign_ref,
+                                                                                    upto_seq=upto_seq))
+
+    @server.tool(description='Proposer au MJ de la campagne des événements marquants pour le monde partagé (dragon tué, ville détruite, roi renversé) : titre, résumé pour les autres MJ, rumeur pour leurs joueurs, éléments de l’univers touchés, origin_key (entrée de la mémoire) pour ne jamais proposer deux fois. Rien ne sort de la campagne avant la validation de son MJ. Écriture codex:write.', annotations=WRITE)
+    async def propose_world_events(universe_id: LocalId, campaign_ref: CampaignRef,
+                                   proposals: Annotated[list[WorldEventProposal], Field(min_length=1, max_length=20)],
+                                   ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.propose_world_events(
+            who, universe_id, campaign_ref=campaign_ref, proposals=[item.model_dump() for item in proposals]))
 
     # ---- Écriture du codex par l'IA du créateur (CDC « Créer un univers par chat », lot 0) ----
     # Mêmes services et validations que le Studio ; une écriture = un élément, dans une transaction ; version par élément

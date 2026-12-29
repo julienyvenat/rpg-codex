@@ -121,7 +121,9 @@ def test_http_mcp_game_tree_mutations_metadata_and_services(http):
                                                    'resolve_visual_effects', 'list_visual_effects', 'set_visual_effect',
                                                    'reset_visual_effect', 'set_visual_effects_style',
                                                    # Direction artistique par univers, lot 0
-                                                   'get_art_direction', 'set_art_direction'}
+                                                   'get_art_direction', 'set_art_direction',
+                                                   # Monde partagé (CDC Partage d'univers, lot 3)
+                                                   'get_world_news', 'mark_world_news_seen', 'propose_world_events'}
     assert all(row.get('outputSchema') and row['inputSchema']['additionalProperties'] is False for row in tools)
     assert next(row for row in tools if row['name'] == 'get_scene')['annotations']['readOnlyHint']
     assert next(row for row in tools if row['name'] == 'update_entity')['annotations']['destructiveHint']

@@ -170,3 +170,36 @@ def test_settings_stay_with_the_creator(world, actors):
     access.grant_service(bob, U, "service/gm-agents", B, ["read"])
     with failure("forbidden"):
         access.propose_world_events(readonly, U, campaign_ref=B, proposals=[DRAGON])
+
+
+def test_rest_and_mcp_round_trip(http):
+    """Créateur (REST), MJ IA de la campagne A (MCP), MJ humain de A puis de B (REST)."""
+    from tests.test_mcp import call
+    from tests.test_access import visible
+    client, token, access, membership, owner = http
+    access.create_entity(owner, visible("dragon", type="npc"))
+    assert client.put("/api/v1/universes/coast/worlds/one", json={"name": "Shared coast"}).status_code == 200
+    for ref in ("campaign/a", "campaign/b"):
+        assert client.post("/api/v1/universes/coast/worlds/one/campaigns", json={"campaign_ref": ref}).status_code == 201
+    access.grant_service(owner, "universe/coast", "service/gm-agents", "campaign/a", ["read", "write"])
+    gm_a = "Bearer " + client.headers["Authorization"].split()[1]
+    client.headers["Authorization"] = "Bearer " + token("service/gm-agents", campaigns={"campaign/a": "gm"})
+    assert call(client, "get_world_news", {"universe_id": "universe/coast", "campaign_ref": "campaign/a"})[
+        "structuredContent"]["items"] == []
+    proposed = call(client, "propose_world_events", {"universe_id": "universe/coast", "campaign_ref": "campaign/a",
+                                                     "proposals": [{**DRAGON, "origin_key": "ai/fact/dragon"}]})
+    event_id = proposed["structuredContent"]["created"][0]["id"]
+    client.headers["Authorization"] = gm_a
+    hex_id = event_id.removeprefix("event/")
+    r = client.post(f"/api/v1/universes/coast/world/events/{hex_id}/validate?campaign_ref=campaign/a",
+                    json={"decision": "official", "title": "Dragon slain"})
+    assert r.status_code == 200 and r.json()["status"] == "official", r.text
+    news = client.get("/api/v1/universes/coast/world/news?campaign_ref=campaign/b").json()
+    assert [item["title"] for item in news["items"]] == ["Dragon slain"]
+    assert client.post("/api/v1/universes/coast/world/news/seen?campaign_ref=campaign/b",
+                       json={"upto_seq": news["upto_seq"]}).json()["seen_seq"] == 1
+    assert client.get("/api/v1/universes/coast/worlds").json()["items"][0]["campaigns"] == ["campaign/a", "campaign/b"]
+    assert client.get("/api/v1/universes/coast/world-events").json()["conflicts"] == 0
+    client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/b": "player"})
+    assert client.get("/api/v1/universes/coast/world/news?campaign_ref=campaign/b").status_code == 404
+    assert client.get("/api/v1/universes/coast/worlds").status_code == 404
