@@ -33,7 +33,7 @@ une nouvelle proposition ne remplace que celles de son propre auteur sur le mêm
 
 ## Historique et retour en arrière (PU-19)
 
-Schéma **v29** : `codex_history`. Toute écriture signée de l'univers de base (Studio, REST, MCP, IA, proposition
+Schéma **v30** : `codex_history`. Toute écriture signée de l'univers de base (Studio, REST, MCP, IA, proposition
 acceptée, annulation, retour en arrière) y entre dans sa transaction : élément, opération, auteur (`sub` et nom du claim
 `name`), provenance, avant / après, révision. Les versions de campagne n'y entrent pas. Une carte y figure sans son image
 et ne se rétablit pas depuis l'historique.

@@ -56,7 +56,7 @@ class CoCreationMixin:
 
     def _team(self, session, actor, universe_id, operation):
         """Vue complète de l'univers de base, par un membre (créateur, co-créateur, contributeur) : jamais un service."""
-        if current_version_in_session(session) < 29:
+        if current_version_in_session(session) < 30:
             raise DomainError("schema_not_initialized")
         if actor.token_use != "user" or actor.universe_scope is not None:
             raise DomainError("not_found")

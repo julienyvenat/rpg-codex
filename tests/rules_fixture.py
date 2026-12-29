@@ -8,6 +8,7 @@ class RulesFixture:
     def __init__(self):
         self.calls = []
         self.unavailable = False
+        self.arrived = []  # éditions publiées depuis par rpg-rules : {id, name, system_id, system_name}
 
     def check_ref(self, edition_id, ref, *, types=("class", "species", "background")):
         self.calls.append({"check": ref, "edition_id": edition_id})
@@ -20,8 +21,16 @@ class RulesFixture:
     def editions(self, lang="fr"):
         if self.unavailable:
             raise DomainError("service_unavailable")
-        return {"items": [{"id": "dnd5e-srd-5.2.1", "name": "SRD 5.2.1", "text_only": False},
-                          {"id": "text-only", "name": "Texte seul", "text_only": True}]}
+        return {"items": [{"id": "dnd5e-srd-5.2.1", "name": "SRD 5.2.1", "text_only": False, "system_id": "dnd5e"},
+                          {"id": "text-only", "name": "Texte seul", "text_only": True, "system_id": "text-only"},
+                          *({"id": row["id"], "name": row["name"], "text_only": False, "system_id": row["system_id"]}
+                            for row in self.arrived)]}
+
+    def systems(self, lang="fr"):
+        if self.unavailable:
+            raise DomainError("service_unavailable")
+        return {"dnd5e": "Fifth Edition (SRD)", "text-only": "Texte seul",
+                **{row["system_id"]: row["system_name"] for row in self.arrived}}
 
     BASE_TABLES = [{"id": "random_table/trinkets", "name": "Trinkets", "category": "other", "origin": "rules", "status": "validated",
                     "dice": {"count": 1, "faces": 100}, "rows": 100},

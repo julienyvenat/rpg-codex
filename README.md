@@ -148,7 +148,7 @@ séance suivante ; un conflit est tranché par le créateur. Voir [docs/shared-w
 Le créateur invite des co-créateurs (ils modifient tout) et des contributeurs (leurs écritures sont des propositions,
 validées par le créateur ou un co-créateur). Historique de toutes les modifications avec leur auteur et retour en
 arrière ; dans le Studio, chacun voit en direct qui modifie quoi et la version de l'autre avant d'enregistrer. Schéma
-**v29**. Voir [docs/cocreation.md](docs/cocreation.md).
+**v30**. Voir [docs/cocreation.md](docs/cocreation.md).
 
 Univers par chat : le tableau de bord de l'univers (durée, complexité, niveau, manques) est calculé sans IA et partagé
 par le chat et le Studio ; la liste de tâches lance portraits, voix, images de lieux et préparation des scènes ; une

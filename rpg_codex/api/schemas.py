@@ -25,6 +25,7 @@ class ResourceView(BaseModel):
     owner_sub: str | None = None
     edition_id: str | None = None
     rules_system: str | None = None
+    editions: list[str] | None = None
     name: Localized | LocalizedText | None = None
     body: Localized | LocalizedText | None = None
     description: Localized | LocalizedText | None = None

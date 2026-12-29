@@ -23,6 +23,9 @@ class UnavailableRules:
     def editions(self, lang="fr"):
         raise DomainError("service_unavailable")
 
+    def systems(self, lang="fr"):
+        raise DomainError("service_unavailable")
+
     def options(self, edition_id, type, *, q='', lang='en'):
         raise DomainError('service_unavailable')
 
@@ -93,8 +96,22 @@ class RulesProvider:
             name=row.get('name', row.get('title'))
             if isinstance(name,dict): name=next((name[k] for k in ('text',lang,'en','fr') if isinstance(name.get(k),str) and name[k]),row['id'])
             if not isinstance(name,str): name=row['id']
-            items.append({'id':row['id'],'name':name[:200],'text_only':row.get('text_only') is True})
+            system=row.get('system_id')
+            items.append({'id':row['id'],'name':name[:200],'text_only':row.get('text_only') is True,
+                          'system_id':system[:128] if isinstance(system,str) else None})
         return {'items':items}
+
+    def systems(self, lang='fr'):
+        """Systèmes de jeu de rpg-rules : identifiant -> nom dans la langue (rattachement des univers en texte seul, SR-9)."""
+        rows=self._get('/api/v1/systems',lang,attribution_required=False).get('data')
+        if not isinstance(rows,list): raise DomainError('service_unavailable')
+        names={}
+        for row in rows:
+            if not isinstance(row,dict) or not isinstance(row.get('id'),str): raise DomainError('service_unavailable')
+            name=row.get('name')
+            if isinstance(name,dict): name=next((name[k] for k in ('text',lang,'en','fr') if isinstance(name.get(k),str) and name[k]),None)
+            names[row['id'][:128]]=name[:200] if isinstance(name,str) else None
+        return names
 
     def options(self, edition_id, type, *, q='', lang='en'):
         from pydantic import TypeAdapter

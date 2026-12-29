@@ -131,8 +131,29 @@ Univers sans carte : la liste des cartes est vide ; la table montre alors la lis
   `to_link` : PNJ et objets sans `stat_block` ni `rules_ref`, à relier ensuite aux règles. Le nom déclaré est rendu
   dans `previous_rules_system`. L'écriture est celle de `update_universe` : journalisée (annulable) et en attente du
   créateur si l'univers a été corrigé à la main.
-- Campagnes : le hub fixe l'édition d'une campagne à sa création. Après un rattachement, les **nouvelles** campagnes
-  utilisent le système ; une campagne déjà créée en texte seul le reste (la table continue de renvoyer au MJ).
+- Rattachement dès l'arrivée du module (CDC « Systèmes de règles multiples », SR-9) : au démarrage puis toutes les
+  `CODEX_RULES_ATTACH_SECONDS` secondes (300 par défaut, 0 le coupe, 30 au moins), le codex lit les éditions et les
+  systèmes de rpg-rules et note la date où il voit chaque édition pour la première fois (`codex_rules_edition` ; celles
+  du premier passage comptent comme « déjà là »). Un univers de base en texte seul attend depuis sa création ou depuis
+  son retour au texte seul (`codex_text_only_wait`). Il est rattaché à une édition **apparue depuis** quand son
+  `rules_system` désigne **une seule** d'entre elles : même nom ou même identifiant que l'édition ou que son système, à
+  l'identique en lettres et chiffres (casse, accents, espaces et ponctuation ignorés ; 4 lettres ou chiffres au moins).
+  Une édition déjà présente quand le créateur a choisi le texte seul ne le rattache jamais ; revenir au texte seul après
+  un rattachement vaut refus. Plusieurs éditions possibles ou aucune : rien ne change, le créateur choisit avec
+  `attach_rules_system`. C'est une écriture du service (ni provenance, ni journal d'annulation) ; une version de
+  campagne n'est jamais touchée ; un univers modifié pendant la vérification est repris au passage suivant. Les PNJ et
+  objets restent à relier aux règles. Pour qu'un univers « Starfinder » soit rattaché, le module doit porter ce nom
+  (nom du système dans rpg-rules).
+- Systèmes compatibles (SR-6) : `editions` liste les éditions avec lesquelles l'univers se joue, `edition_id` compris
+  (celle des références de règles de ses fiches), 8 au plus, sans doublon ; les autres doivent être des éditions de
+  rpg-rules (`unknown_edition` sinon). Par défaut `[edition_id]`. Un univers en
+  texte seul n'en a pas d'autre (`["text-only"]`). Changer `edition_id` le remplace dans la liste (rattachement
+  compris). Le Studio les propose en cases à cocher (« Se joue aussi avec »), l'IA par `create_universe` /
+  `update_universe`.
+- Campagnes : le hub fixe l'édition d'une campagne à sa création, choisie parmi les `editions` de l'univers (SR-7) ; elle
+  ne change plus ensuite et aucun personnage n'est converti (SR-8). Après un rattachement, les **nouvelles** campagnes
+  utilisent le système ; une campagne déjà créée en texte seul le reste (la table continue de renvoyer au MJ), mais si
+  elle n'a pas sa propre version de l'univers elle lit la base, donc ses fiches reliées aux nouvelles règles.
 
 ## Interfaces
 
