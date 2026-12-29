@@ -1,9 +1,12 @@
 """REST adapts only the verified shared access facade."""
+import asyncio
 import json
 from urllib.parse import urlencode
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
 
@@ -21,7 +24,10 @@ from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, Map
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
+from rpg_codex.domain import live
+from rpg_codex.domain.cocreation import HistoryRestore, PresenceUpdate
 from rpg_codex.domain.access import AccessService
+from rpg_codex.core.actor import VerifiedActor
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
@@ -40,6 +46,8 @@ router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
 Actor = Annotated[object, Depends(actor)]
 Access = Annotated[object, Depends(access)]
 Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
+CoCreation = Annotated[AccessService, Depends(access)]  # typé, de même (partage d'univers, lot 2)
+Member = Annotated[VerifiedActor, Depends(actor)]
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
@@ -143,10 +151,17 @@ def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = N
 
 
 @router.post('/universes/{slug}/entities', status_code=201, **VIEW)
-def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
+def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, response: Response, campaign_ref: Campaign = None):
     value = entity_input(value)
     match(value, slug)
-    return service.create_entity(who, value, campaign_ref=campaign_ref)
+    return proposed(service.create_entity(who, value, campaign_ref=campaign_ref), response)
+
+
+def proposed(result, response):
+    """Création proposée par un contributeur (PU-17) : 202, l'élément n'existe qu'une fois la proposition acceptée."""
+    if 'pending_change' in result:
+        response.status_code = 202
+    return result
 
 
 @router.get('/universes/{slug}/entities/{type}/{entity_slug}', **VIEW)
@@ -163,7 +178,13 @@ def patch_entity(slug: Slug, type: EntityType, entity_slug: Slug, value: EntityP
 
 @router.delete('/universes/{slug}/entities/{type}/{entity_slug}', status_code=204)
 def delete_entity(slug: Slug, type: EntityType, entity_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
-    service.delete_entity(who, uid(slug), type + '/' + entity_slug, expected_revision, campaign_ref=campaign_ref)
+    return deleted(service.delete_entity(who, uid(slug), type + '/' + entity_slug, expected_revision, campaign_ref=campaign_ref))
+
+
+def deleted(result):
+    """Suppression proposée par un contributeur (PU-17) : 202 et la proposition ; sinon 204."""
+    if isinstance(result, dict) and 'pending_change' in result:
+        return JSONResponse(jsonable_encoder(result), status_code=202)
     return Response(status_code=204)
 
 
@@ -175,9 +196,10 @@ def relations(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = 
 
 
 @router.post('/universes/{slug}/relations', status_code=201, **VIEW)
-def create_relation(slug: Slug, value: RelationCreate, who: Actor, service: Access, campaign_ref: Campaign = None):
+def create_relation(slug: Slug, value: RelationCreate, who: Actor, service: Access, response: Response,
+                    campaign_ref: Campaign = None):
     match(value, slug)
-    return service.create_relation(who, value, campaign_ref=campaign_ref)
+    return proposed(service.create_relation(who, value, campaign_ref=campaign_ref), response)
 
 
 @router.get('/universes/{slug}/relations/{relation_slug}', **VIEW)
@@ -192,8 +214,8 @@ def patch_relation(slug: Slug, relation_slug: Slug, value: RelationPatch, who: A
 
 @router.delete('/universes/{slug}/relations/{relation_slug}', status_code=204)
 def delete_relation(slug: Slug, relation_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
-    service.delete_relation(who, uid(slug), 'relation/' + relation_slug, expected_revision, campaign_ref=campaign_ref)
-    return Response(status_code=204)
+    return deleted(service.delete_relation(who, uid(slug), 'relation/' + relation_slug, expected_revision,
+                                           campaign_ref=campaign_ref))
 
 
 @router.get('/universes/{slug}/gm-grants', response_model=PolicyPage[UniverseGMGrant])
@@ -904,6 +926,76 @@ def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Acc
     return service.undo_conversation(who, uid(slug), request, campaign_ref=campaign_ref)
 
 
+# ---- Co-création (partage d'univers, lot 2 : PU-17 à PU-21) ----
+@router.get('/universes/{slug}/history')
+def history(slug: Slug, who: Actor, service: CoCreation, limit: Limit = 50, offset: Offset = 0,
+            resource_id: Annotated[str | None, Query(max_length=200)] = None) -> dict:
+    """Historique des modifications de l'univers de base, le plus récent d'abord, avec auteur, avant et après."""
+    return service.list_history(who, uid(slug), resource_id=resource_id, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/history/{seq}/restore')
+def restore_history(slug: Slug, seq: Annotated[int, Path(ge=1)], request: HistoryRestore, who: Actor,
+                    service: CoCreation) -> dict:
+    """Remet l'élément tel qu'il était avant cette modification (créateur ou co-créateur)."""
+    return service.restore_history(who, uid(slug), seq, request)
+
+
+@router.post('/universes/{slug}/presence')
+def presence(slug: Slug, update: PresenceUpdate, who: Actor, service: CoCreation) -> dict:
+    """Élément ouvert dans le Studio : les autres voient qui modifie quoi (à renvoyer toutes les 15 s)."""
+    return service.announce_presence(who, uid(slug), update)
+
+
+LIVE_KEEPALIVE = 15  # secondes : le flux réautorise le membre et rappelle qu'il vit
+
+
+@router.get('/universes/{slug}/live')
+async def live_stream(slug: Slug, request: Request, who: Member, service: CoCreation):
+    """Server-Sent Events : présence et écritures de l'univers de base, en moins d'une seconde (live.py)."""
+    universe_id = uid(slug)
+    people = await run_in_threadpool(service.live_check, who, universe_id)
+    if not live.HUB.room(universe_id, who.sub):
+        raise DomainError('rate_limited')
+
+    def frame(event):
+        return 'data: ' + json.dumps(event, separators=(',', ':')) + '\n\n'
+
+    async def events():
+        loop = asyncio.get_running_loop()
+        check = loop.time() + LIVE_KEEPALIVE
+        # Abonné seulement une fois le flux parti : un client qui part avant ne laisse aucune place occupée.
+        subscriber = live.HUB.subscribe(universe_id, loop, who.sub)
+        if subscriber is None:
+            return
+        try:
+            yield 'retry: 3000\n' + frame({'type': 'ready', 'people': people})
+            while True:
+                event, waited = None, False
+                try:
+                    event = await asyncio.wait_for(subscriber.queue.get(), max(0.0, check - loop.time()))
+                except asyncio.TimeoutError:
+                    waited = True
+                if waited or loop.time() >= check:
+                    # Échéance fixe, même dans un univers actif : un rôle retiré ou un jeton expiré ferme le flux ;
+                    # le Studio se reconnecte s'il le peut encore.
+                    try:
+                        await run_in_threadpool(service.live_check, who, universe_id)
+                    except DomainError:
+                        return
+                    check = loop.time() + LIVE_KEEPALIVE
+                    if waited:
+                        yield ': keepalive\n\n'
+                        continue
+                if event is None or await request.is_disconnected():
+                    return
+                yield frame(event)
+        finally:
+            live.HUB.unsubscribe(subscriber)
+    return StreamingResponse(events(), media_type='text/event-stream',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
 @router.post('/universes/{slug}/assistant')
 def studio_assistant(slug: Slug, chat: AssistantChat, request: Request, who: Actor, service: Access) -> dict:
     """IA intégrée au Studio avec la clé du membre (lot 7) : créateur et co-créateurs de l'univers de base seulement."""
@@ -1202,8 +1294,7 @@ def detect_map_walls(slug: Slug, map_slug: Slug, who: Actor, service: Access, ca
 
 @router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)
 def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
-    service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)
-    return Response(status_code=204)
+    return deleted(service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref))
 
 
 # ---------- Effets visuels de combat (CDC Effets visuels de combat, lot 1 ; docs/visual-effects.md) ----------

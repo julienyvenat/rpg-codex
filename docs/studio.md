@@ -105,3 +105,14 @@ n'est jamais écrasée par l'IA. Détails et routes : [préparation](preparation
   écritures de cette conversation » les défait toutes.
 
 Voir [univers par chat](universe-chat.md).
+
+## Co-création
+
+- Un **contributeur** utilise les mêmes formulaires ; « Enregistrer » envoie une proposition, que le créateur ou un
+  co-créateur accepte dans **À confirmer** (« Création proposée », « proposé par … »).
+- **Historique** : chaque modification de l'univers de base, son auteur, l'avant et l'après ; « Revenir à avant »
+  (créateur, co-créateurs).
+- **En direct** : qui est dans l'univers et quelle fiche il a ouverte ; quand un autre enregistre la fiche que l'on
+  modifie, « Voir sa version » ou « Reprendre sa version » avant d'enregistrer.
+
+Voir [co-création](cocreation.md).

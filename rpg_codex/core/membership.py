@@ -46,7 +46,8 @@ class HubMembership:
             raise DomainError("service_unavailable") from None
 
     def co_creator(self, subject, universe_id):
-        """Rôle courant de co-créateur d'un univers, lu au hub (GET /api/v1/identity/universe-check)."""
+        """Rôle courant d'un invité sur un univers, co-créateur ou contributeur, lu au hub
+        (GET /api/v1/identity/universe-check)."""
         try:
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False, transport=self.transport) as client:
                 with client.stream('GET', self.client.origin+'/api/v1/identity/universe-check',

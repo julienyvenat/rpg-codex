@@ -91,6 +91,10 @@ expliquées, deux écritures concurrentes, droits, provenance, migration 10).
 - Un co-créateur a les droits du créateur sur l'univers de base : lecture complète, écritures, Studio
   (`studio-context` renvoie `can_edit: true` et `co_creator: true`). Les réglages de l'univers
   restent réservés au créateur : droits MJ, campagnes, délégations de service, versions.
+- **Contributeur** (partage d'univers, lot 2 : PU-17). Claim `{"universe/x": "contributor"}`, rôle courant revérifié
+  de même. Il lit tout l'univers de base ; ses outils d'écriture (`create_entity`, `update_entity`, `delete_entity`,
+  relations, cartes, univers) ne modifient rien : la réponse porte `pending_change` (proposition en attente du créateur
+  ou d'un co-créateur). Voir [co-création](cocreation.md).
 - **Jeton limité à un univers.** La passerelle Claude de rpg-gm-agents (profil « créateur
   d'univers ») reçoit du hub des jetons de 5 min au plus, sans campagne, avec le claim
   `universe`. Tout autre univers répond `not_found`, et `create_universe` n'accepte que cet

@@ -22,7 +22,8 @@ from .maps import MapsMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
-from .pending import PendingMixin
+from .pending import PROPOSING, PendingMixin
+from .cocreation import CoCreationMixin
 from .sharing import SharingMixin
 from .world import WorldMixin
 from .tasks import TasksMixin
@@ -38,9 +39,9 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
 
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
-                    WorldMixin):
+                    WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -76,6 +77,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
     def _author(self, session, actor):
         """Signe les écritures de cette transaction (provenance, UC-9), une fois l'écriture autorisée."""
         session.info[Repository.AUTHOR] = (actor.sub, self._origin, self._conversation)
+        session.info[Repository.AUTHOR_NAME] = actor.name
 
     def _narrow(self, operation, mode):
         return "player" if self._read_as_player and operation == "read" and mode == "full" else mode
@@ -114,16 +116,27 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         à cet univers (passerelle Claude), qui ne dépend ainsi jamais de la fraîcheur du claim."""
         return actor.token_use == "user" and (universe_id in actor.co_created or universe_id == actor.universe_scope)
 
-    def _co_creator(self, actor, universe_id):
-        """Rôle COURANT de co-créateur (hub) ; le claim `universes` du jeton ne fait que désigner les univers à vérifier."""
+    def _co_role(self, actor, universe_id):
+        """Rôle COURANT de l'invité (hub) : « co_creator », « contributor » (partage d'univers, lot 2 : PU-17) ou None ;
+        le claim `universes` du jeton ne fait que désigner les univers à vérifier."""
         try:
             result = self.membership.co_creator(actor.sub, universe_id)
         except Exception:
             raise DomainError("service_unavailable") from None
         if (not isinstance(result, dict) or result.get("subject") != actor.sub or result.get("universe_id") != universe_id
-                or type(result.get("active")) is not bool or result.get("role") not in (None, "co_creator")):
+                or type(result.get("active")) is not bool or result.get("role") not in (None, "co_creator", "contributor")):
             raise DomainError("service_unavailable")
-        return result["active"] and result["role"] == "co_creator"
+        return result["role"] if result["active"] else None
+
+    def _contributes(self, actor, universe_id, campaign_ref):
+        """Vrai si cette écriture est celle d'un contributeur : elle devient une proposition (pending.py)."""
+        if campaign_ref is not None or not self._co_candidate(actor, universe_id):
+            return False
+        with self.repository.transaction() as session:
+            universe = self.repository._universe(session, universe_id)
+            if universe.owner_sub == actor.sub or self._version_of(session, universe_id) is not None:
+                return False
+        return self._co_role(actor, universe_id) == "contributor"
 
     def _context(self, session, actor, universe_id, campaign_ref, operation):
         universe, mode = self._authorize(session, actor, universe_id, campaign_ref, operation)
@@ -162,8 +175,13 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             return universe, self._narrow(operation, "full")
         if campaign_ref is None and self._co_candidate(actor, policy_id):
             # Co-créateur invité (UC-4) : mêmes droits que le créateur sur l'univers de base, jamais ses réglages (_owner).
-            if not self._co_creator(actor, policy_id):
+            # Contributeur (PU-17) : lit tout l'univers de base ; il n'y écrit qu'en proposition (pending.py), jamais en direct.
+            role = self._co_role(actor, policy_id)
+            if role is None:
                 raise DomainError("not_found")
+            if role == "contributor" and operation != "read" and not (operation == "write" and PROPOSING.get()):
+                raise DomainError("forbidden", [detail("role", "contributor_proposes",
+                    "A contributor proposes changes; the creator or a co-creator validates them.")])
             if operation != "read":
                 self._current(actor)
             return universe, self._narrow(operation, "full")
@@ -434,10 +452,14 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             version = self._version_of(session, universe_id)
             policy_id = version.base_id if version is not None else universe_id
             grant = session.get(UniverseGMGrant, (policy_id, actor.sub)) if actor.token_use == 'user' else None
-            co_creator = mode == 'full' and campaign_ref is None and not owner and self._co_candidate(actor, policy_id)
+            invited = mode == 'full' and campaign_ref is None and not owner and self._co_candidate(actor, policy_id)
+            contributor = invited and self._co_role(actor, policy_id) == 'contributor'
+            co_creator = invited and not contributor
             can_edit = mode == 'full' and (owner or co_creator or grant is not None and (grant.can_edit or version is not None))
             return {'can_edit': can_edit, 'can_reveal': can_edit and campaign_ref is not None
                     and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'co_creator': co_creator,
+                    'contributor': contributor, 'can_propose': contributor, 'sub': actor.sub,
+                    'live': mode == 'full' and campaign_ref is None and version is None and actor.token_use == 'user',
                     'full_view': mode == 'full',
                     'campaign_version': version is not None}
 
@@ -518,9 +540,10 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     raise
                 if mode != "full" or self._version_of(session, universe.id) is not None:
                     continue
+                role = "creator" if universe.owner_sub == actor.sub else self._co_role(actor, universe.id)
                 values.append({**self._localize({"id": universe.id, "name": universe.name, "description": universe.description,
                                                  "edition_id": universe.edition_id, "revision": universe.revision}, lang),
-                               "role": "creator" if universe.owner_sub == actor.sub else "co_creator", "lang": lang})
+                               "role": role, "lang": lang})
         return {"items": values, "total": len(values), "lang": lang}
 
     @routed
@@ -708,6 +731,12 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
     @routed_value
     def create_entity(self, actor, value: EntityCreate, *, campaign_ref=None):
         self._actor(actor, "write")
+        if self._contributes(actor, value.universe_id, campaign_ref):  # proposition d'un contributeur (PU-17)
+            return self._with_pending(*self._guard(actor, "entity", value.universe_id, value.id, campaign_ref, "create",
+                lambda: self._create_entity(actor, value, campaign_ref), value.model_dump(mode="json")))
+        return self._create_entity(actor, value, campaign_ref)
+
+    def _create_entity(self, actor, value, campaign_ref):
         with self.repository.transaction() as session:
             self._context(session, actor, value.universe_id, campaign_ref, "write")
             if value.type == "scenario":
@@ -839,9 +868,15 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
     @routed_value
     def create_relation(self, actor, value: RelationCreate, *, campaign_ref=None):
         self._actor(actor, "write")
-        with self.repository.transaction() as session:
-            self._context(session, actor, value.universe_id, campaign_ref, "write")
-            return self.repository.create_relation(value).model_dump()
+
+        def apply():
+            with self.repository.transaction() as session:
+                self._context(session, actor, value.universe_id, campaign_ref, "write")
+                return self.repository.create_relation(value).model_dump()
+        if self._contributes(actor, value.universe_id, campaign_ref):  # proposition d'un contributeur (PU-17)
+            return self._with_pending(*self._guard(actor, "relation", value.universe_id, value.id, campaign_ref, "create",
+                                                   apply, value.model_dump(mode="json")))
+        return apply()
 
     @routed
     def update_relation(self, actor, universe_id, relation_id, patch: RelationPatch, *, campaign_ref=None):

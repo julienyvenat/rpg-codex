@@ -30,13 +30,15 @@ class Membership:
         self.calls = []
 
     co_creators = frozenset()  # (subject, universe_id) : co-créateurs courants selon le hub
+    contributors = frozenset()  # (subject, universe_id) : contributeurs courants (partage d'univers, lot 2)
 
     def co_creator(self, subject, universe_id):
         self.calls.append((subject, universe_id))
         if self.unavailable:
             raise RuntimeError("private upstream message")
-        active = (subject, universe_id) in self.co_creators
-        return {"subject": subject, "universe_id": universe_id, "active": active, "role": "co_creator" if active else None}
+        role = "co_creator" if (subject, universe_id) in self.co_creators else \
+            "contributor" if (subject, universe_id) in self.contributors else None
+        return {"subject": subject, "universe_id": universe_id, "active": role is not None, "role": role}
 
     def check(self, subject, campaign_ref=None):
         self.calls.append((subject, campaign_ref))
@@ -139,8 +141,8 @@ def test_upgrade_preserves_version_one_data_and_freezes_baseline_tables(engine, 
         AccessService(repo)
     with failure("schema_not_initialized"):  # new code refuses to write a pre-7 schema
         repo.create_entity(visible("other", universe="legacy"))
-    assert migrate(engine) == 29 and migrate(engine) == 29
-    assert current_version(engine) == 29
+    assert migrate(engine) == 30 and migrate(engine) == 30
+    assert current_version(engine) == 30
     membership = Membership()
     access = AccessService(Repository(engine), membership, RulesFixture())
     assert access.get_entity(actors(), "universe/legacy", "location/port", lang="fr")["body"]["text"] == "FIELD_SECRET"
