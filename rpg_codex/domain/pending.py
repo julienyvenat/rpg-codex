@@ -96,6 +96,13 @@ class PendingMixin:
         if campaign_ref is not None and self._route(universe_id, campaign_ref) != universe_id:
             raise DomainError("forbidden")
 
+    def _team_only(self, session, universe_id, campaign_ref):
+        """La file et le journal de l'univers de base restent à son équipe : jamais lus depuis la campagne d'un membre qui
+        a reçu l'univers. Une proposition peut nommer un élément qu'il n'a pas reçu (création proposée, relation vers une
+        scène retenue), que le filtre HIDDEN_BY ne connaît pas (partage d'univers, lot 2)."""
+        if self._shared_campaign(session, campaign_ref, universe_id) is not None:
+            raise DomainError("forbidden")
+
     def _direct(self, origin=None, conversation_id=None):
         author = self.as_author(origin, conversation_id) if origin is not None else copy(self)
         author._guarded = False
@@ -202,6 +209,7 @@ class PendingMixin:
         with self.repository.transaction() as session:
             pending_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
+            self._team_only(session, universe_id, campaign_ref)
             query = select(PendingChange).where(PendingChange.universe_id == universe_id)
             if status is not None:
                 query = query.where(PendingChange.status == status)
@@ -290,6 +298,7 @@ class PendingMixin:
         with self.repository.transaction() as session:
             pending_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "read")
+            self._team_only(session, universe_id, campaign_ref)
             query = select(WriteJournal).where(WriteJournal.universe_id == universe_id)
             if conversation_id is not None:
                 query = query.where(WriteJournal.conversation_id == conversation_id)

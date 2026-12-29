@@ -289,9 +289,12 @@ def test_base_tables_naming_a_withheld_scene_stay_hidden(realm, actors):
         session.add(MusicTrack(id="music/abc123abc123", universe_id=U, request_id="music-request/x", asset_ref="asset/1",
                                version=1, version_count=1, title="heist theme", description="heist theme",
                                scene_id="scene/vault", status="kept"))
+    # Propositions et journal de la base : réservés à son équipe (lot 2), jamais lus depuis une campagne partagée.
+    for attempt in (lambda: access.list_pending_changes(friend, U, campaign_ref=FRIEND),
+                    lambda: access.list_conversation_writes(friend, U, campaign_ref=FRIEND)):
+        with failure("forbidden"):
+            attempt()
     for value in (access.list_prepared_elements(friend, U, campaign_ref=FRIEND),
-                  access.list_pending_changes(friend, U, campaign_ref=FRIEND),
-                  access.list_conversation_writes(friend, U, campaign_ref=FRIEND),
                   access.list_universe_music(friend, U, campaign_ref=FRIEND)):
         assert not {"heist", "vault"} & set(json.dumps(value, default=str).replace("/", " ").replace('"', " ").split()), value
     assert "heist theme" in json.dumps(access.list_universe_music(owner, U))  # le créateur, lui, voit tout
@@ -333,3 +336,31 @@ def test_own_changes_of_a_received_campaign_never_betray_a_withheld_id(realm, ac
                              campaign_ref=FRIEND)
     changes = {c["resource_id"] for c in access.version_changes(friend, U, campaign_ref=FRIEND)["items"]}
     assert changes == {"scenario/heist", "scenario/nothing"}
+
+
+def test_cocreation_exits_stay_with_the_universe_team(realm, actors):
+    """Partage d'univers, lot 2 : propositions, journal, historique, présence et flux en direct ne sortent jamais vers
+    un membre qui a reçu l'univers, même quand une proposition nomme un scénario qu'il n'a pas reçu."""
+    from rpg_codex.domain.cocreation import PresenceUpdate
+    from rpg_codex.domain.repository import DomainError
+    from rpg_codex.domain.schemas import RelationPatch
+    access, owner = realm
+    friend = actors("user/friend", campaigns={FRIEND: "gm"})
+    access.set_sharing(owner, U, "people")
+    access.add_share_recipient(owner, U, "user/friend")
+    access.link_campaign(friend, U, FRIEND, version_from="base")
+    access.membership.contributors = frozenset({("user/eve", U)})
+    eve = actors("user/eve", campaigns={}, universes={U: "contributor"})
+    access.create_entity(eve, EntityCreate(id="scene/traitor", universe_id=U, type="scene", name={"en": "The mayor is the traitor"},
+                                           data={"act_id": "act/heist-1", "position": 1, "location_id": "location/castle"}))
+    access.update_relation(eve, U, "relation/legend-vault", RelationPatch(expected_revision=1, visibility="players"))
+    assert len(access.list_pending_changes(owner, U)["items"]) == 2
+    for attempt in (lambda: access.list_pending_changes(friend, U, campaign_ref=FRIEND),
+                    lambda: access.list_conversation_writes(friend, U, campaign_ref=FRIEND)):
+        with failure("forbidden"):
+            attempt()
+    for who in (friend, actors("user/friend", campaigns={})):
+        for attempt in (lambda: access.list_history(who, U), lambda: access.live_check(who, U),
+                        lambda: access.announce_presence(who, U, PresenceUpdate(resource_id=None))):
+            with pytest.raises(DomainError):
+                attempt()

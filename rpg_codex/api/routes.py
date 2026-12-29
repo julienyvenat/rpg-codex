@@ -961,18 +961,27 @@ async def live_stream(slug: Slug, request: Request, who: Actor, service: CoCreat
         return 'data: ' + json.dumps(event, separators=(',', ':')) + '\n\n'
 
     async def events():
+        loop = asyncio.get_running_loop()
+        check = loop.time() + LIVE_KEEPALIVE
         try:
             yield 'retry: 3000\n' + frame({'type': 'ready', 'people': people})
             while True:
+                event, waited = None, False
                 try:
-                    event = await asyncio.wait_for(subscriber.queue.get(), LIVE_KEEPALIVE)
+                    event = await asyncio.wait_for(subscriber.queue.get(), max(0.0, check - loop.time()))
                 except asyncio.TimeoutError:
-                    try:  # un rôle retiré ou un jeton expiré ferme le flux ; le Studio se reconnecte s'il le peut encore
+                    waited = True
+                if waited or loop.time() >= check:
+                    # Échéance fixe, même dans un univers actif : un rôle retiré ou un jeton expiré ferme le flux ;
+                    # le Studio se reconnecte s'il le peut encore.
+                    try:
                         await run_in_threadpool(service.live_check, who, universe_id)
                     except DomainError:
                         return
-                    yield ': keepalive\n\n'
-                    continue
+                    check = loop.time() + LIVE_KEEPALIVE
+                    if waited:
+                        yield ': keepalive\n\n'
+                        continue
                 if event is None or await request.is_disconnected():
                     return
                 yield frame(event)

@@ -264,3 +264,30 @@ def test_live_stream_refuses_players_and_strangers(http):
     for headers in ({"Authorization": "Bearer " + token("user/player", campaigns={"campaign/a": "player"})},
                     {"Authorization": "Bearer " + token("user/stranger", campaigns={})}):
         assert client.get("/api/v1/universes/coast/live", headers=headers).status_code == 404
+
+
+def test_a_removed_member_loses_the_live_stream_even_in_a_busy_universe(server, monkeypatch):
+    """La revérification du flux a une échéance fixe : des événements continus ne la repoussent pas."""
+    from rpg_codex.api import routes
+    monkeypatch.setattr(routes, "LIVE_KEEPALIVE", 0.5)
+    origin, (client, token, access, membership, owner) = server
+    membership.co_creators = frozenset({(CORA, COAST)})
+    cora = {"Authorization": "Bearer " + token(CORA, campaigns={}, universes={COAST: "co_creator"}, name="Cora")}
+    closed, opened = threading.Event(), threading.Event()
+
+    def listen():
+        with httpx.stream("GET", origin + "/api/v1/universes/coast/live", headers=cora, timeout=10) as response:
+            for line in response.iter_lines():
+                if line.startswith("data: "):
+                    opened.set()
+        closed.set()
+    threading.Thread(target=listen, daemon=True).start()
+    assert opened.wait(5)
+    membership.co_creators = frozenset()  # retirée par le créateur
+    deadline = time.monotonic() + 5
+    while not closed.is_set() and time.monotonic() < deadline:
+        client.post("/api/v1/universes/coast/presence", json={"resource_id": "location/port" if int(time.monotonic() * 10) % 2
+                                                              else None})
+        time.sleep(0.1)
+    assert closed.is_set()
+    live.HUB.announce(COAST, "user/owner", None, "leave")

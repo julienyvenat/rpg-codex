@@ -25,7 +25,9 @@ pour une création ou une suppression proposée, `200` avec `pending_change` pou
 pas. Les autres écritures (préparation, tâches, révélations, annulation d'une conversation…) sont refusées (`403`).
 
 `GET /universes/{slug}/pending-changes` liste les propositions (avec leur auteur), `POST …/decision {accept|reject}` :
-créateur ou co-créateur seulement. Acceptée, la proposition est appliquée au nom de celui qui l'accepte ; l'historique
+créateur ou co-créateur (ou MJ autorisé à modifier l'univers de base, qui peut déjà l'écrire directement). La file et le
+journal de l'IA ne se lisent jamais depuis la campagne d'un membre qui a reçu l'univers : une proposition peut nommer un
+scénario qu'il n'a pas reçu (`403`). Acceptée, la proposition est appliquée au nom de celui qui l'accepte ; l'historique
 garde le contributeur (`proposed_by`). Une proposition dépassée (élément changé, id pris) ne peut plus que se refuser ;
 une nouvelle proposition ne remplace que celles de son propre auteur sur le même élément.
 
@@ -50,7 +52,7 @@ Le retour en arrière est une nouvelle écriture (`restored_from`), qui se défa
   un membre qui a reçu l'univers ni un service). Événements `ready` et `presence` (`people` : `sub`, nom, élément
   ouvert), `change` (élément, opération, révision, auteur ; jamais le contenu, que le Studio relit avec ses droits),
   `proposals`. Publiés après la validation de la transaction, en moins d'une seconde. Le flux réautorise le membre
-  toutes les 15 s et se ferme si son rôle est retiré ou son jeton expiré ; le navigateur se reconnecte.
+  toutes les 15 s, à échéance fixe même dans un univers actif, et se ferme si son rôle est retiré ou son jeton expiré ; le navigateur se reconnecte.
 - `POST /universes/{slug}/presence {resource_id}` : élément ouvert (`null` : aucun, `leave` : départ), renvoyé toutes
   les 15 s par le Studio ; sans nouvelle depuis 40 s, la présence disparaît.
 - Rien n'est conservé hors mémoire : un seul processus codex sert le Studio ; un redémarrage vide les présences.
