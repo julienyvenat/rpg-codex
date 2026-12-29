@@ -232,7 +232,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -260,6 +260,9 @@ class ArchiveService:
                 values.pop("rules_system")  # only text-only universes carry it: older archives stay identical
             if values.get("editions") in (None, [values["edition_id"]]):
                 values.pop("editions")  # only universes with several systems carry them (SR-6)
+            for field in ("genre", "cover"):
+                if values.get(field) is None:
+                    values.pop(field)  # fiche de la bibliothèque publique (migration 32), absente des archives antérieures
             records = [("universe", values)]
             for kind, model in MODELS.items():
                 if kind == "universe" or kind in SCHEMA_OF and current_version_in_session(session) < SCHEMA_OF[kind]:
@@ -290,6 +293,8 @@ class ArchiveService:
             if kind == "universe":
                 resource.setdefault("rules_system", None)  # archives written before migration 13
                 resource.setdefault("editions", [resource.get("edition_id")])  # one system, or written before migration 29
+                resource.setdefault("genre", None)  # pas de fiche de bibliothèque, ou écrite avant la migration 32
+                resource.setdefault("cover", None)
             if set(resource) != set(MODELS[kind].model_fields):
                 raise DomainError("validation_error")
             if kind != "universe" and resource["universe_id"] != universe_id:
@@ -304,6 +309,7 @@ class ArchiveService:
                 raise DomainError("validation_error")
             if kind == "universe":
                 UniverseCreate.model_validate({key: resource[key] for key in UniverseCreate.model_fields})
+                UniversePatch.model_validate({"expected_revision": 1, "genre": resource["genre"], "cover": resource["cover"]})
             elif kind == "entity":
                 EntityCreate.model_validate({key: resource[key] for key in EntityCreate.model_fields})
             elif kind == "relation":
@@ -537,6 +543,8 @@ class ArchiveService:
                         MODELS[kind], {"id": value["id"], "universe_id": universe_id})
                     schema = {"universe": UniverseCreate, "entity": EntityCreate, "relation": RelationCreate}[kind]
                     fields = {key: deepcopy(value[key]) for key in schema.model_fields}
+                    if kind == "universe":
+                        fields.update(genre=deepcopy(value["genre"]), cover=value["cover"])
                     mutable = {key: child for key, child in fields.items() if key not in {"id", "universe_id", "owner_sub", "type"}}
                     extension = session.get(ArchiveExtension, (universe_id, record["path"]))
                     extension_changed = (extension.payload if extension else {}) != record["extensions"]
@@ -554,7 +562,12 @@ class ArchiveService:
                     desired = universe_record["resource"]
                     self.access.update_universe(actor, universe_id, UniversePatch(expected_revision=current_universe.revision,
                         name=desired["name"], description=desired["description"], edition_id=desired["edition_id"],
-                        rules_system=desired["rules_system"], editions=desired["editions"]), campaign_ref=campaign_ref)
+                        rules_system=desired["rules_system"], editions=desired["editions"], genre=desired["genre"],
+                        cover=desired["cover"]), campaign_ref=campaign_ref)
+                elif fresh_universe and (universe_record["resource"]["genre"] or universe_record["resource"]["cover"]):
+                    desired = universe_record["resource"]
+                    self.access.update_universe(actor, universe_id, UniversePatch(expected_revision=current_universe.revision,
+                        genre=desired["genre"], cover=desired["cover"]), campaign_ref=campaign_ref)
                 self._restore_metadata(session, current_universe, universe_record["resource"], fresh_universe)
                 entities = [record for record in records if record["kind"] == "entity"]
                 priority = {"location": 0, "npc": 0, "faction": 0, "item": 0, "ability": 0, "lore": 0, "scenario": 0,

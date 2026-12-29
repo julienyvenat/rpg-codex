@@ -15,22 +15,28 @@ Lot 1 (PU-13 à PU-16) :
   n'a pas reçus ; l'original n'est jamais touché. La copie garde, par élément, le contenu de l'original qu'elle a vu en
   dernier : ce que le créateur améliore ensuite lui est **proposé**, comme aux campagnes, jamais appliqué d'office.
 - Retirer le partage ou la permission ne reprend rien : copies et campagnes commencées restent telles quelles.
+- Bibliothèque publique (lot 4, PU-22) : tout membre lit la fiche d'aperçu des univers `public` et de leurs scénarios
+  `public`, rien d'autre. La modération de rpg-hub (PU-24) retire un univers ou un scénario : il repasse en privé et ne
+  peut plus être republié tant que le retrait tient.
 """
 from __future__ import annotations
 
+import math
 import re
 
 from sqlalchemy import and_, event, not_, or_
 from sqlalchemy.orm import Session, with_loader_criteria
 from sqlmodel import select
 
+from .dashboard import MAX_LEVEL, challenge
 from .models import (DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
                      PreparationRequest, PreparedElement, Provenance, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
-                     ShareRecipient, SharedCampaign, Song, Universe, UniverseCopy, UniverseTask, WriteJournal, CopyBaseline, HistoryEntry)
+                     ShareRecipient, SharedCampaign, Song, Universe, UniverseCopy, UniverseTask, WriteJournal, CopyBaseline, HistoryEntry,
+                     utc_now)
 from .preparation import enqueue
-from .repository import PARENTS, DomainError, current_version_in_session
+from .repository import PARENTS, DomainError, current_version_in_session, detail
 from .versions import content
-from .schemas import SLUG
+from .schemas import GENRE, SLUG
 
 LEVELS = ("private", "people", "public")
 SCENARIO_TYPES = ("scenario", "act", "scene", "encounter", "clue")
@@ -151,14 +157,19 @@ class SharingMixin:
         with self.repository.transaction() as session:
             self._owner(session, actor, universe_id)
             self._share_resource(session, universe_id, "")
-            levels = {row.resource_id: row.level for row in session.exec(select(Share).where(Share.universe_id == universe_id))}
+            existing = set(session.exec(select(Entity.id).where(Entity.universe_id == universe_id, Entity.type == "scenario")))
+            levels = {row.resource_id: row.level for row in session.exec(select(Share).where(Share.universe_id == universe_id))
+                      if not row.resource_id or row.resource_id in existing}  # sans la marque d'un scénario retiré supprimé
             recipients = {}
             for row in session.exec(select(ShareRecipient).where(ShareRecipient.universe_id == universe_id)
                                     .order_by(ShareRecipient.user_sub)):
                 recipients.setdefault(row.resource_id, []).append(row.user_sub)
             scenarios = sorted(resource_id for resource_id in set(levels) | set(recipients) if resource_id)
+            universe_share = session.get(Share, (universe_id, ""))
+            withdrawn = universe_share is not None and self._withdrawn(session, universe_share)
             return {"universe_id": universe_id, "level": levels.get("", "private"), "recipients": recipients.get("", []),
                     "copy_allowed": self._copy_allowed(session, universe_id),
+                    "withdrawn": withdrawn,
                     "scenarios": [{"scenario_id": resource_id, "level": levels.get(resource_id, "private"),
                                    "recipients": recipients.get(resource_id, [])} for resource_id in scenarios]}
 
@@ -179,6 +190,9 @@ class SharingMixin:
             self._owner(session, actor, universe_id, write=True)
             self._share_resource(session, universe_id, resource_id)
             row = session.get(Share, (universe_id, resource_id)) or Share(universe_id=universe_id, resource_id=resource_id)
+            if level == "public" and self._withdrawn_lineage(session, universe_id, resource_id):
+                raise DomainError("conflict", [detail("level", "withdrawn", "Withdrawn by the moderation of the public "
+                                                      "library: it cannot be made public again.")])
             row.level = level
             if copy_allowed is not None:
                 row.copy_allowed = copy_allowed
@@ -209,12 +223,17 @@ class SharingMixin:
                 raise DomainError("not_found")
             session.delete(row)
 
-    @staticmethod
-    def _forget_shares(session, universe_id, resource_id):
-        """Un scénario supprimé emporte son partage."""
+    @classmethod
+    def _forget_shares(cls, session, universe_id, resource_id):
+        """Un scénario supprimé emporte son partage ; retiré par la modération, il garde sa marque (privé) : restauré
+        depuis l'historique, l'annulation ou une archive, il ne redevient pas publiable."""
         for model in (Share, ShareRecipient):
             for row in session.exec(select(model).where(model.universe_id == universe_id, model.resource_id == resource_id)):
-                session.delete(row)
+                if model is Share and cls._withdrawn(session, row):
+                    row.level = "private"
+                    session.add(row)
+                else:
+                    session.delete(row)
 
     # ---- copies à soi (PU-14, PU-15) ----
     def copy_universe(self, actor, universe_id, new_id):
@@ -299,3 +318,155 @@ class SharingMixin:
             for change in selected:
                 self._rebase(session, copy, change["resource_id"], change["kind"], wanted[change["resource_id"]])
             return {"universe_id": universe_id, "decision": decision, "resource_ids": [change["resource_id"] for change in selected]}
+
+    # ---- retrait par la modération (lot 4 : PU-24) ----
+    @staticmethod
+    def _withdrawn(session, row):
+        return current_version_in_session(session) >= 32 and row.withdrawn_at is not None
+
+    def _withdrawn_lineage(self, session, universe_id, resource_id):
+        """Retrait de l'univers ou du scénario, ou de l'univers dont il est la copie, de proche en proche : une copie
+        faite avant le retrait ne le contourne pas (mêmes ids de scénario dans la copie)."""
+        seen = set()
+        while universe_id is not None and universe_id not in seen:
+            seen.add(universe_id)
+            for key in {"", resource_id}:
+                row = session.get(Share, (universe_id, key))
+                if row is not None and self._withdrawn(session, row):
+                    return True
+            copy = session.get(UniverseCopy, universe_id) if self._copies_ready(session) else None
+            universe_id = copy.base_id if copy is not None else None
+        return False
+
+    def withdraw(self, actor, universe_id, withdrawn, *, scenario_id=None):
+        """Retrait décidé par la modération de rpg-hub, appelé avec le jeton de l'admin qui décide (rôle global `admin`).
+        Retiré : l'univers (ses scénarios publics avec lui) ou le seul scénario repasse en privé et ne peut plus être
+        rendu `public` ; les campagnes commencées gardent leur version (PU-16). Levé : republication possible."""
+        self._actor(actor, "write")
+        resource_id = self._share_target(scenario_id)
+        if type(withdrawn) is not bool:
+            raise DomainError("validation_error")
+        if actor.token_use != "user" or actor.universe_scope is not None or "admin" not in actor.roles:
+            raise DomainError("forbidden")
+        self._current(actor)
+        with self.repository.transaction() as session:
+            self.repository._universe(session, universe_id)
+            if self._version_of(session, universe_id) is not None:
+                raise DomainError("not_found")
+            self._share_resource(session, universe_id, resource_id)
+            if current_version_in_session(session) < 32:
+                raise DomainError("schema_not_initialized")
+            row = session.get(Share, (universe_id, resource_id)) or Share(universe_id=universe_id, resource_id=resource_id)
+            if withdrawn:
+                row.level, row.withdrawn_at = "private", row.withdrawn_at or utc_now()
+                if not resource_id:
+                    for other in session.exec(select(Share).where(Share.universe_id == universe_id, Share.resource_id != "",
+                                                                  Share.level == "public")):
+                        other.level, other.updated_at = "private", utc_now()
+                        session.add(other)
+            else:
+                row.withdrawn_at = None
+            row.updated_at = utc_now()
+            session.add(row)
+            return {"universe_id": universe_id, "scenario_id": scenario_id, "withdrawn": withdrawn, "level": row.level}
+
+    # ---- bibliothèque publique (lot 4 : PU-22) ----
+    def library(self, actor, *, genre=None, lang="en", limit=50, offset=0):
+        """Fiche d'aperçu des univers `public` et de leurs scénarios `public`, pour tout membre connecté. Un scénario
+        public d'un univers qui ne l'est pas est rendu à part (`orphan_scenarios`). Jamais un scénario non public, un
+        secret, une personne choisie ni une proposition de la préparation."""
+        self._actor(actor, "read")
+        self._lang(lang)
+        if actor.token_use != "user":
+            raise DomainError("forbidden")
+        if actor.universe_scope is not None:
+            raise DomainError("not_found")  # jeton de la passerelle Claude : limité à son univers
+        if genre is not None and (not isinstance(genre, str) or not re.fullmatch(GENRE, genre)):
+            raise DomainError("validation_error")
+        with self.repository.transaction() as session:
+            if current_version_in_session(session) < 32:
+                raise DomainError("schema_not_initialized")
+            universes, scenarios = set(), {}
+            for row in session.exec(select(Share).where(Share.level == "public")):
+                if row.resource_id:
+                    scenarios.setdefault(row.universe_id, set()).add(row.resource_id)
+                else:
+                    universes.add(row.universe_id)
+            cards, orphans = [], []
+            for universe in session.exec(select(Universe).where(Universe.id.in_(sorted(universes | set(scenarios))))
+                                         .order_by(Universe.id)):
+                if self._version_of(session, universe.id) is not None or self._withdrawn_lineage(session, universe.id, ""):
+                    continue
+                shown = [self._library_scenario(row) for row in session.exec(select(Entity).where(
+                    Entity.universe_id == universe.id, Entity.type == "scenario",
+                    Entity.id.in_(sorted(scenarios.get(universe.id, ())))).order_by(Entity.id))
+                         if not self._withdrawn_lineage(session, universe.id, row.id)]
+                if universe.id not in universes:
+                    orphans += [{"universe_id": universe.id, **value} for value in shown]
+                elif genre is None or genre in (universe.genre or []):
+                    cards.append({"id": universe.id, "owner_sub": universe.owner_sub, "name": universe.name,
+                                  "description": universe.description, "edition_id": universe.edition_id,
+                                  "rules_system": universe.rules_system, "genre": list(universe.genre or []),
+                                  "cover": universe.cover, "recommended_level": None, "share_level": "public",
+                                  "scenarios": shown})
+            page = self._page(cards, limit, offset, lang)
+            creatures = {card["id"]: self._public_encounters(session, card["id"], {value["id"] for value in card["scenarios"]})
+                         for card in page["items"]}
+        # rpg-rules (facteurs de puissance) est lu hors de la transaction ; injoignable, il n'est plus interrogé.
+        rules = {"down": False}
+        for card in page["items"]:
+            card["recommended_level"] = self._recommended_level(creatures[card["id"]], rules)
+        return {**page, "items": self._localize(page["items"], lang), "orphan_scenarios": self._localize(orphans, lang)}
+
+    @staticmethod
+    def _library_scenario(row):
+        """Nom, résumé et thèmes sensibles DÉCLARÉS par le créateur (un thème retiré du scénario n'y est plus)."""
+        data = row.data or {}
+        declared = [{"theme": value["theme"], "treatment": value.get("treatment", "normal")}
+                    for value in data.get("sensitive_themes") or [] if value.get("treatment", "normal") != "removed"]
+        return {"id": row.id, "name": row.name, "summary": data.get("summary"), "sensitive_themes": declared}
+
+    @staticmethod
+    def _public_encounters(session, universe_id, public):
+        """Créatures de chaque rencontre des seuls scénarios publics : le niveau ne dit rien des autres."""
+        rows = {row.id: row for row in session.exec(select(Entity.id, Entity.type, Entity.data).where(
+            Entity.universe_id == universe_id, Entity.type.in_(("act", "scene", "encounter"))))}
+        values = []
+        for row in rows.values():
+            if row.type != "encounter":
+                continue
+            node = row  # rencontre → scène → acte → scénario
+            for _ in range(len(PARENTS)):
+                parent = (node.data or {}).get(PARENTS[node.type][0])
+                if parent in public:
+                    values.append([creature["rules_ref"] for creature in (row.data or {}).get("creatures", [])
+                                   if isinstance(creature, dict) and isinstance(creature.get("rules_ref"), dict)])
+                    break
+                node = rows.get(parent)
+                if node is None:
+                    break
+        return values
+
+    def _recommended_level(self, encounters, rules):
+        """Niveau conseillé de départ : celui de la rencontre la plus faible (règle du tableau de bord, UC-13) ; None si
+        rpg-rules ne répond pas."""
+        levels = []
+        for creatures in encounters:
+            values = []
+            for reference in creatures:
+                if rules["down"]:
+                    return None
+                try:
+                    value = challenge(self.rules, reference)
+                except DomainError as error:
+                    if error.code == "service_unavailable":
+                        rules["down"] = True
+                        return None
+                    value = None
+                except (KeyError, TypeError):
+                    value = None
+                if value is not None:
+                    values.append(value)
+            if values:
+                levels.append(min(MAX_LEVEL, max(1, math.ceil(max(values)))))
+        return min(levels) if levels else None

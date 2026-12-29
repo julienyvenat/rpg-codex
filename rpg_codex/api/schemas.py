@@ -28,6 +28,9 @@ class ResourceView(BaseModel):
     edition_id: str | None = None
     rules_system: str | None = None
     editions: list[str] | None = None
+    # Fiche de la bibliothèque publique (partage d'univers, PU-22) : genres et illustration de l'univers.
+    genre: list[str] | None = None
+    cover: str | None = None
     name: Localized | LocalizedText | None = None
     body: Localized | LocalizedText | None = None
     description: Localized | LocalizedText | None = None
@@ -133,6 +136,12 @@ class ShareSet(StrictModel):
 
 class UniverseCopyCreate(StrictModel):
     id: LocalId
+
+
+class Withdrawal(StrictModel):
+    """Retrait de la bibliothèque publique décidé par la modération de rpg-hub (PU-24), ou sa levée."""
+    withdrawn: bool
+    scenario_id: ScenarioRef | None = None
 
 
 class ShareRecipientAdd(StrictModel):

@@ -184,7 +184,7 @@ def test_rest_and_mcp(http, actors):  # noqa: F811
 def test_migration_25_adds_songs(engine):  # noqa: F811
     from sqlalchemy import inspect
     assert migrate(engine, target_version=24) == 24
-    assert migrate(engine) == 31 and current_version(engine) == 31 and migrate(engine) == 31
+    assert migrate(engine) == 32 and current_version(engine) == 32 and migrate(engine) == 32
     assert "codex_song" in inspect(engine).get_table_names()
     assert "song" in {c["name"] for c in inspect(engine).get_columns("codex_music_track")}
     assert {"song_id", "song"} <= {c["name"] for c in inspect(engine).get_columns("codex_music_request")}

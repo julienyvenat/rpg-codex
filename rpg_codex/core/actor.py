@@ -51,6 +51,12 @@ class VerifiedActor:
         return self._claims["name"]
 
     @property
+    def roles(self):
+        """Rôles globaux du hub (`user`, `admin`, `service`) : `admin` ne sert qu'à la modération (retrait de la
+        bibliothèque), jamais à lire le contenu d'un univers ou d'une campagne."""
+        return self._claims["roles"]
+
+    @property
     def universe_scope(self):
         """Jeton limité à un seul univers (claim `universe`, jetons de la passerelle Claude) ; None sinon."""
         return self._claims["universe"]

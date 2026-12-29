@@ -444,6 +444,14 @@ class UniverseCreate(StrictModel):
         return self
 
 
+# Bibliothèque publique (CDC « Partage d'univers », PU-22) : genres (mêmes identifiants que le filtre de rpg-hub) et
+# illustration de l'univers, un média de rpg-media.
+GENRE = r"^[a-z0-9_-]{1,64}$"
+Genre = Annotated[str, StringConstraints(pattern=GENRE)]
+MAX_GENRES = 5
+CoverAsset = Annotated[str, StringConstraints(pattern=rf"^media:asset/{UUID_RE}$", max_length=60)]
+
+
 class UniversePatch(StrictModel):
     expected_revision: int = Field(ge=1)
     name: Localized | None = None
@@ -451,6 +459,14 @@ class UniversePatch(StrictModel):
     edition_id: EditionId | None = None
     rules_system: RulesSystemName | None = None
     editions: list[EditionId] | None = None
+    genre: list[Genre] | None = Field(default=None, max_length=MAX_GENRES)
+    cover: CoverAsset | None = None
+
+    @model_validator(mode="after")
+    def unique_genres(self):
+        if self.genre and len(set(self.genre)) != len(self.genre):
+            raise ValueError("Duplicate genre")
+        return self
 
 
 class EntityCreate(StrictModel):

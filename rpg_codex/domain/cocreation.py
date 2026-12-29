@@ -116,7 +116,8 @@ class CoCreationMixin:
                         self._prepare_after_entity(session, restored)
                         self._tasks_after_create(session, restored)
                 else:
-                    fields = {name: entry.before.get(name) for name in EDITABLE[kind]}
+                    # Un champ absent de l'instantané (écrit avant sa migration, ex. `genre`) reste tel quel.
+                    fields = {name: entry.before.get(name) for name in EDITABLE[kind] if name in entry.before}
                     if kind == "universe":
                         direct.update_universe(actor, universe_id, UniversePatch.model_validate(
                             {**fields, "expected_revision": current.revision}))

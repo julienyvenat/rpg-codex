@@ -161,7 +161,7 @@ def test_migration_21_adds_the_table(engine):  # noqa: F811
     from sqlalchemy import inspect
     assert migrate(engine, target_version=20) == 20
     assert "codex_random_table" not in inspect(engine).get_table_names()
-    assert migrate(engine) == 31 and current_version(engine) == 31 and migrate(engine) == 31
+    assert migrate(engine) == 32 and current_version(engine) == 32 and migrate(engine) == 32
     assert "codex_random_table" in inspect(engine).get_table_names()
 
 
@@ -306,7 +306,7 @@ def test_migration_22_admits_the_proposal_task(engine, actors):  # noqa: F811
     with engine.begin() as connection:
         connection.execute(insert, {"u": G, "k": "npc_portrait", "t": "npc/a"})
     fails("schema_not_initialized", access.request_random_table_proposal, owner, G)
-    assert migrate(engine) == 31 and current_version(engine) == 31  # contrainte reconstruite, tâches gardées
+    assert migrate(engine) == 32 and current_version(engine) == 32  # contrainte reconstruite, tâches gardées
     with engine.begin() as connection:
         connection.execute(insert, {"u": G, "k": "random_tables", "t": G})
         assert connection.execute(text("SELECT count(*) FROM codex_universe_task")).scalar() == 2
