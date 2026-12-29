@@ -144,8 +144,9 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             self._author(session, actor)
         return universe, mode
 
-    def _authorize(self, session, actor, universe_id, campaign_ref, operation):
-        self._actor(actor, operation)
+    def _authorize(self, session, actor, universe_id, campaign_ref, operation, *, scope=None):
+        """`scope` : opération dont le jeton doit porter le scope, quand elle diffère des droits vérifiés (monde partagé)."""
+        self._actor(actor, scope or operation)
         universe = self.repository._universe(session, universe_id)
         version = self._version_of(session, universe_id)
         policy_id = universe_id

@@ -63,7 +63,8 @@ class WorldMixin:
         (PU-12). Un joueur, ou un MJ d'une autre campagne, reçoit la même réponse qu'une campagne inconnue (PU-6)."""
         self._actor(actor, operation)
         self._campaign(campaign_ref)
-        _, mode = self._authorize(session, actor, universe_id, campaign_ref, "read")
+        # Droits de lecture sur la campagne, scope de l'opération seul : le MJ IA demande un jeton par outil (codex:write).
+        _, mode = self._authorize(session, actor, universe_id, campaign_ref, "read", scope=operation)
         if mode != "full" or actor.campaigns.get(campaign_ref) != "gm" or self._version_of(session, universe_id) is not None:
             raise DomainError("not_found")
         self._world_ready(session)

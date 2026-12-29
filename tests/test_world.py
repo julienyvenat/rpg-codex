@@ -229,3 +229,25 @@ def test_current_gm_role_is_checked_even_for_reading(world, actors):
     access.membership.denied.add((owner.sub, A))
     with failure("forbidden"):
         access.world_events(owner, U, campaign_ref=A)
+
+
+def test_the_ai_gm_writes_with_the_single_scope_its_tool_asks_for(world, actors):
+    """gm-agents demande au hub un jeton par outil, avec le seul scope de l'outil (`codex:write` pour proposer et marquer
+    les nouvelles vues, `codex:read` pour les lire), comme pour toute autre écriture du codex."""
+    access, owner, bob = world
+    writer = actors("service/gm-agents", campaigns={A: "gm"}, scopes=["codex:write"])
+    event = access.propose_world_events(writer, U, campaign_ref=A, proposals=[DRAGON])["created"][0]
+    access.validate_world_event(owner, U, event["id"], campaign_ref=A, decision="official")
+    reader = actors("service/gm-agents", campaigns={B: "gm"}, scopes=["codex:read"])
+    news = access.world_news(reader, U, campaign_ref=B)
+    assert [item["id"] for item in news["items"]] == [event["id"]]
+    marker = actors("service/gm-agents", campaigns={B: "gm"}, scopes=["codex:write"])
+    assert access.mark_world_news_seen(marker, U, campaign_ref=B, upto_seq=news["upto_seq"])["seen_seq"] == news["upto_seq"]
+    assert access.world_news(reader, U, campaign_ref=B)["items"] == []
+    with failure("forbidden"):  # lire reste réservé au scope de lecture
+        access.world_news(marker, U, campaign_ref=B)
+    with failure("forbidden"):  # marquer reste une écriture
+        access.mark_world_news_seen(reader, U, campaign_ref=B, upto_seq=news["upto_seq"])
+    other = access.propose_world_events(marker, U, campaign_ref=B, proposals=[DRAGON])["created"][0]
+    with failure("forbidden"):  # le MJ IA propose, seul un MJ humain valide, quel que soit le scope
+        access.validate_world_event(marker, U, other["id"], campaign_ref=B, decision="official")

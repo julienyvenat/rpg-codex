@@ -202,7 +202,7 @@
      "title": {"fr": "L'embuscade des naufrageurs", "en": "The wreckers' ambush"},
      "feature": {"fr": "Combat : initiative, jets d'attaque et de dégâts, état « empoisonné », zone d'effet, mesure des distances, portée et déplacement dans la boue", "en": "Combat: initiative, attack and damage rolls, poisoned condition, area of effect, distance measuring, range and movement through mud"},
      "cdc": ["JDR 4.0 - CDC Moteur de règles exploitable par des routines", "JDR 4.0 - CDC Zones d'effet", "JDR 4.0 - CDC Mesure des distances"]},
-    {"id": "butin", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 2,
+    {"id": "butin", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
      "title": {"fr": "Le butin de Gwen", "en": "Gwen's loot"},
      "feature": {"fr": "Objets remis par le MJ et ajoutés à la fiche d'un personnage", "en": "Items handed out by the GM and added to a character sheet"},
      "cdc": ["JDR 4.0 - Refonte table de jeu virtuelle"]},
@@ -289,7 +289,11 @@
     {"id": "systemes-de-regles", "scene_id": "scene/l-embuscade", "enabled": true, "minutes": 1,
      "title": {"fr": "Deux systèmes en même temps", "en": "Two systems at once"},
      "feature": {"fr": "Pendant l'embuscade en 5e, une autre campagne se joue en Starfinder 2e sur la Station Kepler : système choisi parmi ceux de l'univers et gardé, trois actions et une réaction, quatre degrés de réussite, aucun avantage, les états de Starfinder ; la partie 5e n'en voit rien", "en": "During the 5e ambush, another campaign is played in Starfinder 2e on Kepler Station: system chosen among the universe's and kept, three actions and one reaction, four degrees of success, no advantage, Starfinder's conditions; the 5e game sees none of it"},
-     "cdc": ["JDR 4.0 - CDC Systèmes de règles multiples"]}
+     "cdc": ["JDR 4.0 - CDC Systèmes de règles multiples"]},
+    {"id": "partage-univers", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "Un univers partagé", "en": "A shared universe"},
+     "feature": {"fr": "Partage d'univers : « L'Archipel des Vents » (univers de test créé par la recette) partagé par un lien, sans le scénario que son créateur garde ; le créateur joueur chez l'ami n'y voit que la vue joueur ; partage retiré sans toucher la campagne en cours ; deux campagnes dans un même monde, conflit tranché par le créateur, nouvelle et rumeur chez l'autre ; un contributeur propose, la co-créatrice valide, historique et crédits", "en": "Universe sharing: “The Wind Archipelago” (test universe created by the acceptance run) shared through a link, without the scenario its creator keeps; the creator, a player at the friend's table, only gets the player view; sharing withdrawn without touching the running campaign; two campaigns in one world, a conflict settled by the creator, news and rumour on the other side; a contributor proposes, the co-creator accepts, history and credits"},
+     "cdc": ["JDR 4.0 - CDC Partage d'univers, monde partagé et co-création"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
