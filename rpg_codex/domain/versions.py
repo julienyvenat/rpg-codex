@@ -258,6 +258,9 @@ class VersionsMixin:
     def _diff(self, session, version, against_base):
         """Changements locaux de la version (against_base=False) ou de la base (True), relativement à la référence."""
         baselines = self._baselines(session, version.universe_id)
+        # Campagne d'un univers reçu : un scénario qu'elle ne reçoit pas (ou plus) n'est ni proposé ni retiré (sharing.py).
+        # Les changements propres de la campagne, eux, se listent tous : y filtrer trahirait les ids retenus de la base.
+        hidden = session.info.get("codex_withheld", {}).get(version.base_id, set()) if against_base else set()
         current = self._elements(session, version.base_id if against_base else version.universe_id)
         other = self._elements(session, version.universe_id if against_base else version.base_id)
         changes = []
@@ -265,6 +268,9 @@ class VersionsMixin:
             kind, resource = current.get(resource_id, (baselines[resource_id].kind if resource_id in baselines else None, None))
             now = content(resource) if resource is not None else None
             reference = baselines[resource_id].content if resource_id in baselines else None
+            if hidden and (resource_id in hidden or {(now or {}).get("source_id"), (now or {}).get("target_id"),
+                                                     (reference or {}).get("source_id"), (reference or {}).get("target_id")} & hidden):
+                continue
             if same(now, reference):
                 continue
             change = "added" if reference is None else "deleted" if now is None else "modified"

@@ -44,6 +44,8 @@ class ResourceView(BaseModel):
     resolved_rules: dict[str, Any] | None = None
     # Écriture de l'IA mise en attente (élément corrigé à la main, univers par chat UC-8) : l'élément reste inchangé.
     pending_change: dict[str, Any] | None = None
+    # Univers reçu d'un autre membre (partage d'univers, PU-1) : son créateur reste crédité par `owner_sub`.
+    shared: bool | None = None
 
 
 class Page(BaseModel):
@@ -114,6 +116,20 @@ class ServiceGrant(StrictModel):
     service_sub: str = Field(pattern=rf'^service/{SLUG}$', max_length=200)
     campaign_ref: CampaignRef
     operations: list[Literal['read', 'write', 'reveal']] = Field(min_length=1, max_length=3)
+
+
+ScenarioRef = Annotated[str, StringConstraints(pattern=rf'^scenario/{SLUG}$', max_length=200)]
+
+
+class ShareSet(StrictModel):
+    """Niveau de partage de l'univers, ou d'un de ses scénarios partagé à part (PU-1, PU-3)."""
+    level: Literal['private', 'people', 'public']
+    scenario_id: ScenarioRef | None = None
+
+
+class ShareRecipientAdd(StrictModel):
+    user_sub: UserSub
+    scenario_id: ScenarioRef | None = None
 
 
 class CampaignLink(StrictModel):
