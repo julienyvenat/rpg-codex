@@ -119,7 +119,7 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | Route | Rôle |
 |---|---|
 | `GET /rule-editions` | Éditions de rpg-rules ; `text_only` marque l'édition `text-only` (système absent). |
-| `POST /universes/{slug}/attach-rules` | `{edition_id, expected_revision}` : rattache un système à un univers en texte seul ; rend `to_link`. |
+| `POST /universes/{slug}/attach-rules` | `{edition_id, expected_revision}` : rattache un système à un univers en texte seul ; rend `to_link`. Le codex le fait aussi seul dès que rpg-rules publie le système ([texte seul](universe-maps.md)). |
 | `GET /universes/{slug}/maps` | Cartes de l'univers et lieux placés (vue joueur : cartes `players`, lieux révélés). |
 | `POST /universes/{slug}/maps/import` | Carte PNG, JPEG ou WebP (`image_base64`) et lieux placés. 201. |
 | `POST /universes/{slug}/maps/foundry` | Scène Foundry VTT (`scene`) et son image de fond (`image_base64`). 201. |

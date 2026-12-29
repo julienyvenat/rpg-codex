@@ -213,7 +213,10 @@ AUTHORING_CONVENTIONS = [
     'After each step, read get_universe_dashboard and tell the creator its summary and its important gaps.',
     'Rules system: ask it first (list_rule_editions). If it is not on the platform, create the universe with edition_id '
     '"text-only" and name the system in rules_system (e.g. "Starfinder"): the table then refers every action to the GM. '
-    'When the system is added later, attach it with attach_rules_system, then link NPCs and items to its rules.',
+    'When the system is added later, the codex attaches it as soon as rpg-rules publishes it (attach_rules_system does it by '
+    'hand), then link NPCs and items to its rules.',
+    'Ask which systems the universe is played with: edition_id is the one its rules references use, editions lists them '
+    'all (edition_id included); each campaign picks one of them when it is created and keeps it.',
     'Maps: generate_map (from the discussion), import_map (PNG/JPEG/WebP in base64) or import_foundry_scene (Foundry VTT '
     'scene export + its background image). Place existing locations with fractions x, y in [0, 1] of the image '
     '(0, 0 = top left) via place_locations; world=true marks the world map shown by the table.',
@@ -482,15 +485,17 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                     'schemas': schemas, 'conventions': AUTHORING_CONVENTIONS}
         return await authoring(ctx, read)
 
-    @server.tool(description='Créer un univers dont l’appelant (jeton utilisateur) devient le créateur. universe_id `universe/slug`, nom {en, fr}, edition_id du système de règles (list_rule_editions) ; système absent de la plateforme : edition_id "text-only" et rules_system (ex. "Starfinder"). Provenance « ai » ; conversation_id facultatif.', annotations=WRITE)
+    @server.tool(description='Créer un univers dont l’appelant (jeton utilisateur) devient le créateur. universe_id `universe/slug`, nom {en, fr}, edition_id du système de règles (list_rule_editions) et, s’il se joue avec plusieurs systèmes, editions (edition_id compris ; la campagne en choisit un) ; système absent de la plateforme : edition_id "text-only" et rules_system (ex. "Starfinder"). Provenance « ai » ; conversation_id facultatif.', annotations=WRITE)
     async def create_universe(universe_id: LocalId, name: Localized, edition_id: EditionId, ctx: Context,
                               description: Localized | None = None, rules_system: RulesSystemName | None = None,
+                              editions: list[EditionId] | None = None,
                               conversation_id: ConversationId | None = None) -> ResourceView:
         def write(service, who):
             if who.token_use != 'user':
                 raise DomainError('forbidden')
             value = UniverseCreate.model_validate({'id': universe_id, 'owner_sub': who.sub, 'edition_id': edition_id,
-                                                   'name': name, 'description': description, 'rules_system': rules_system})
+                                                   'name': name, 'description': description, 'rules_system': rules_system,
+                                                   'editions': editions})
             return service.create_universe(who, value)
         return await authoring(ctx, write, conversation_id)
 
@@ -504,7 +509,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await authoring(ctx, lambda service, who: service.get_universe(who, universe_id, campaign_ref=campaign_ref,
                                                                              lang=lang, bilingual=bilingual))
 
-    @server.tool(description='Modifier nom, description, edition_id ou rules_system (système nommé d’un univers en texte seul) d’un univers. expected_revision obligatoire : refus `conflict` si l’univers a changé depuis la lecture. Provenance « ai ».', annotations=UPDATE)
+    @server.tool(description='Modifier nom, description, edition_id, editions (systèmes compatibles, edition_id compris) ou rules_system (système nommé d’un univers en texte seul) d’un univers. expected_revision obligatoire : refus `conflict` si l’univers a changé depuis la lecture. Provenance « ai ».', annotations=UPDATE)
     async def update_universe(universe_id: LocalId, patch: UniversePatch, ctx: Context, campaign_ref: CampaignRef | None = None,
                               conversation_id: ConversationId | None = None) -> ResourceView:
         return await authoring(ctx, lambda service, who: service.update_universe(who, universe_id, patch, campaign_ref=campaign_ref),

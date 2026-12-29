@@ -28,6 +28,9 @@ class Settings:
     # `fake-music` (piles de test sans carte graphique).
     music_provider: str = "default"
     animation_provider: str = "default"
+    # Rattachement des univers en texte seul dès que rpg-rules publie leur système (CDC « Systèmes de règles
+    # multiples », SR-9) : intervalle de vérification en secondes, 0 pour le couper.
+    rules_attach_seconds: int = 300
 
     def __post_init__(self):
         if self.jwks_file and not self.development or not self.development and self.issuer.startswith('urn:rpg:dev:'):
@@ -55,6 +58,9 @@ class Settings:
             raise ValueError("Invalid CODEX_MUSIC_PROVIDER")
         if self.animation_provider not in ("default", "fake-animation"):
             raise ValueError("Invalid CODEX_ANIMATION_PROVIDER")
+
+        if type(self.rules_attach_seconds) is not int or not (self.rules_attach_seconds == 0 or 30 <= self.rules_attach_seconds <= 86400):
+            raise ValueError("Invalid CODEX_RULES_ATTACH_SECONDS")
 
         if self.gm_agents_origin is not None:
             from rpg_codex.core.assistant import StudioAssistant
@@ -92,4 +98,5 @@ class Settings:
                    media_origin=os.environ.get('CODEX_MEDIA_ORIGIN') or None,
                    gm_agents_origin=os.environ.get('CODEX_GM_AGENTS_ORIGIN') or None,
                    music_provider=os.environ.get('CODEX_MUSIC_PROVIDER') or 'default',
-                   animation_provider=os.environ.get('CODEX_ANIMATION_PROVIDER') or 'default')
+                   animation_provider=os.environ.get('CODEX_ANIMATION_PROVIDER') or 'default',
+                   rules_attach_seconds=int(os.environ.get('CODEX_RULES_ATTACH_SECONDS') or '300'))
