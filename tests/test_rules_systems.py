@@ -184,9 +184,15 @@ def test_migration_29_gives_existing_universes_their_edition(engine, actors):
     old.create_universe(owner, UniverseCreate(id='universe/old', owner_sub=owner.sub, edition_id=DND, name={'en': 'Old'}))
     old.create_universe(owner, UniverseCreate(id='universe/two', owner_sub=owner.sub, edition_id=DND, editions=[DND, SF],
                                               name={'en': 'Two'}))
+    old.create_universe(owner, UniverseCreate(id='universe/pact', owner_sub=owner.sub, edition_id='text-only',
+                                              rules_system='Starfinder', name={'en': 'Pact'}))
     with engine.begin() as connection:  # universes written before migration 29 carry no systems
         connection.execute(text("UPDATE codex_universe SET editions = NULL WHERE id = 'universe/old'"))
     assert migrate(engine) == 29
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     assert access.get_universe(owner, 'universe/old')['editions'] == [DND]
     assert access.get_universe(owner, 'universe/two')['editions'] == [DND, SF]
+    # Le texte seul existant attend son système depuis sa création : une édition publiée ensuite le rattache.
+    assert access.attach_arrived_rules() == []
+    access.rules.arrived.append(STARFINDER)
+    assert [row['universe_id'] for row in access.attach_arrived_rules()] == ['universe/pact']
