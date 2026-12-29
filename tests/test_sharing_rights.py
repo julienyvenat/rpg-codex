@@ -258,3 +258,22 @@ def test_rest_copy_and_updates(http):  # noqa: F811
     assert client.post('/api/v1/universes/mine/copy-updates', json={'resource_ids': ['npc/x'], 'decision': 'accept'}).status_code == 404
     client.headers['Authorization'] = owner_token
     assert client.get('/api/v1/universes/mine/copy-updates').status_code == 404
+
+
+def test_a_co_creator_can_copy_and_the_copy_keeps_neither_history_nor_pending_proposals(realm, actors):
+    access, owner = realm
+    cora, eve = actors("user/cora", campaigns={}, universes={U: "co_creator"}, name="Cora"), \
+        actors("user/eve", campaigns={}, universes={U: "contributor"}, name="Eve")
+    access.membership.co_creators = frozenset({("user/cora", U)})
+    access.membership.contributors = frozenset({("user/eve", U)})
+    _share_with_friend(access, owner)
+    access.add_share_recipient(owner, U, "user/cora")
+    access.update_entity(cora, U, "npc/king", EntityPatch(expected_revision=1, tags=["crowned"]))
+    access.update_entity(eve, U, "npc/king", EntityPatch(expected_revision=2, tags=["eve"]))  # reste une proposition
+    assert access.list_history(owner, U)["items"] and access.list_pending_changes(owner, U)["items"]
+
+    copy = access.copy_universe(cora, U, "universe/cora-realm")
+    assert copy["owner_sub"] == "user/cora" and copy["creator_sub"] == owner.sub
+    assert access.get_entity(cora, "universe/cora-realm", "npc/king")["tags"] == ["crowned"]
+    assert access.list_history(cora, "universe/cora-realm")["items"] == []
+    assert access.list_pending_changes(cora, "universe/cora-realm")["items"] == []
