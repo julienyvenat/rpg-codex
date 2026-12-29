@@ -44,7 +44,7 @@ ses événements non validés ; ses événements officiels restent dans l'histoi
 | --- | --- |
 | Créateur | Créer, renommer un monde, y relier ou en retirer ses campagnes ou celles des membres qui ont reçu l'univers ; voir les événements officiels, en conflit et rejetés ; trancher un conflit |
 | MJ humain de la campagne | Proposer, valider, écarter ses événements ; lire la chronique officielle et les nouvelles ; les marquer comme vues |
-| MJ IA délégué (`service-grants` de la campagne) | Lire les nouvelles (`read`) ; proposer des événements et marquer les nouvelles comme vues (`write`) |
+| MJ IA délégué (`service-grants` de la campagne, `read` suffit) | Lire les nouvelles ; avec le scope `codex:write` de son jeton, proposer des événements et marquer les nouvelles comme vues (rien n'est écrit dans l'univers ni dans la version) |
 | Joueur (y compris le MJ d'une autre campagne, PU-6) | Rien : `404`, comme une campagne inconnue. Les joueurs entendent la rumeur par la narration |
 
 ## REST

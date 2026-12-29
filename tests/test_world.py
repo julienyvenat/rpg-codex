@@ -45,8 +45,8 @@ def world(engine, actors):
     access.set_world(owner, U, W, "Shared realm")
     for campaign in (A, B):
         access.link_world_campaign(owner, U, W, campaign)
-    access.grant_service(owner, U, "service/gm-agents", A, ["read", "write"])
-    access.grant_service(bob, U, "service/gm-agents", B, ["read", "write"])
+    access.grant_service(owner, U, "service/gm-agents", A, ["read"])  # comme le hub au lancement de la partie
+    access.grant_service(bob, U, "service/gm-agents", B, ["read"])
     return access, owner, bob
 
 
@@ -166,10 +166,16 @@ def test_settings_stay_with_the_creator(world, actors):
         access.link_world_campaign(owner, U, "world/two", A)  # une campagne vit dans un seul monde
     with failure("not_found"):
         access.link_world_campaign(owner, U, W, "campaign/unknown")
-    readonly = actors("service/gm-agents", campaigns={B: "gm"})
+    # Le MJ IA délégué en lecture seule (le hub ne lui accorde que `read`) propose avec le scope codex:write de son jeton.
     access.grant_service(bob, U, "service/gm-agents", B, ["read"])
+    assert access.propose_world_events(ai(actors, B), U, campaign_ref=B, proposals=[DRAGON])["created"]
+    reader = actors("service/gm-agents", campaigns={B: "gm"}, scopes=["codex:read"])
     with failure("forbidden"):
-        access.propose_world_events(readonly, U, campaign_ref=B, proposals=[DRAGON])
+        access.propose_world_events(reader, U, campaign_ref=B, proposals=[DRAGON])
+    assert access.world_news(reader, U, campaign_ref=B)["items"] == []
+    access.revoke_service(bob, U, "service/gm-agents", B)
+    with failure("not_found"):
+        access.world_news(ai(actors, B), U, campaign_ref=B)  # sans délégation pour la campagne : rien
 
 
 def test_rest_and_mcp_round_trip(http):
@@ -181,7 +187,7 @@ def test_rest_and_mcp_round_trip(http):
     assert client.put("/api/v1/universes/coast/worlds/one", json={"name": "Shared coast"}).status_code == 200
     for ref in ("campaign/a", "campaign/b"):
         assert client.post("/api/v1/universes/coast/worlds/one/campaigns", json={"campaign_ref": ref}).status_code == 201
-    access.grant_service(owner, "universe/coast", "service/gm-agents", "campaign/a", ["read", "write"])
+    access.grant_service(owner, "universe/coast", "service/gm-agents", "campaign/a", ["read"])
     gm_a = "Bearer " + client.headers["Authorization"].split()[1]
     client.headers["Authorization"] = "Bearer " + token("service/gm-agents", campaigns={"campaign/a": "gm"})
     assert call(client, "get_world_news", {"universe_id": "universe/coast", "campaign_ref": "campaign/a"})[

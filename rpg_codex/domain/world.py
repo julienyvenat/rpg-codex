@@ -18,7 +18,7 @@ from uuid import uuid4
 from sqlalchemy import func
 from sqlmodel import select
 
-from .models import CampaignUniverse, Entity, UniverseServiceGrant, UniverseVersion, World, WorldCampaign, WorldEvent, utc_now
+from .models import CampaignUniverse, Entity, UniverseVersion, World, WorldCampaign, WorldEvent, utc_now
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG
 from .sharing import SCENARIO_TYPES
@@ -68,10 +68,8 @@ class WorldMixin:
             raise DomainError("not_found")
         self._world_ready(session)
         if operation != "read":
-            if actor.token_use == "service":
-                grant = session.get(UniverseServiceGrant, (universe_id, actor.sub, campaign_ref))
-                if grant is None or "write" not in grant.operations:
-                    raise DomainError("forbidden")
+            # Un service délégué pour la campagne (même en lecture seule, comme le MJ IA) peut proposer et marquer les
+            # nouvelles vues, avec le scope codex:write de son jeton : rien de cela n'écrit dans l'univers ni sa version.
             self._current(actor, campaign_ref, role="gm")
         link = session.get(WorldCampaign, (campaign_ref, universe_id))
         if link is None:
