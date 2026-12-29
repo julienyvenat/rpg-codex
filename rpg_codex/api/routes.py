@@ -5,7 +5,8 @@ from urllib.parse import urlencode
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
 
@@ -44,6 +45,7 @@ router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
 Actor = Annotated[object, Depends(actor)]
 Access = Annotated[object, Depends(access)]
 Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
+CoCreation = Annotated[AccessService, Depends(access)]  # typé, de même (partage d'univers, lot 2)
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
@@ -174,7 +176,13 @@ def patch_entity(slug: Slug, type: EntityType, entity_slug: Slug, value: EntityP
 
 @router.delete('/universes/{slug}/entities/{type}/{entity_slug}', status_code=204)
 def delete_entity(slug: Slug, type: EntityType, entity_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
-    service.delete_entity(who, uid(slug), type + '/' + entity_slug, expected_revision, campaign_ref=campaign_ref)
+    return deleted(service.delete_entity(who, uid(slug), type + '/' + entity_slug, expected_revision, campaign_ref=campaign_ref))
+
+
+def deleted(result):
+    """Suppression proposée par un contributeur (PU-17) : 202 et la proposition ; sinon 204."""
+    if isinstance(result, dict) and 'pending_change' in result:
+        return JSONResponse(jsonable_encoder(result), status_code=202)
     return Response(status_code=204)
 
 
@@ -204,8 +212,8 @@ def patch_relation(slug: Slug, relation_slug: Slug, value: RelationPatch, who: A
 
 @router.delete('/universes/{slug}/relations/{relation_slug}', status_code=204)
 def delete_relation(slug: Slug, relation_slug: Slug, who: Actor, service: Access, expected_revision: Revision, campaign_ref: Campaign = None):
-    service.delete_relation(who, uid(slug), 'relation/' + relation_slug, expected_revision, campaign_ref=campaign_ref)
-    return Response(status_code=204)
+    return deleted(service.delete_relation(who, uid(slug), 'relation/' + relation_slug, expected_revision,
+                                           campaign_ref=campaign_ref))
 
 
 @router.get('/universes/{slug}/gm-grants', response_model=PolicyPage[UniverseGMGrant])
@@ -918,7 +926,7 @@ def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Acc
 
 # ---- Co-création (partage d'univers, lot 2 : PU-17 à PU-21) ----
 @router.get('/universes/{slug}/history')
-def history(slug: Slug, who: Actor, service: Access, limit: Limit = 50, offset: Offset = 0,
+def history(slug: Slug, who: Actor, service: CoCreation, limit: Limit = 50, offset: Offset = 0,
             resource_id: Annotated[str | None, Query(max_length=200)] = None) -> dict:
     """Historique des modifications de l'univers de base, le plus récent d'abord, avec auteur, avant et après."""
     return service.list_history(who, uid(slug), resource_id=resource_id, limit=limit, offset=offset)
@@ -926,13 +934,13 @@ def history(slug: Slug, who: Actor, service: Access, limit: Limit = 50, offset: 
 
 @router.post('/universes/{slug}/history/{seq}/restore')
 def restore_history(slug: Slug, seq: Annotated[int, Path(ge=1)], request: HistoryRestore, who: Actor,
-                    service: Access) -> dict:
+                    service: CoCreation) -> dict:
     """Remet l'élément tel qu'il était avant cette modification (créateur ou co-créateur)."""
     return service.restore_history(who, uid(slug), seq, request)
 
 
 @router.post('/universes/{slug}/presence')
-def presence(slug: Slug, update: PresenceUpdate, who: Actor, service: Access) -> dict:
+def presence(slug: Slug, update: PresenceUpdate, who: Actor, service: CoCreation) -> dict:
     """Élément ouvert dans le Studio : les autres voient qui modifie quoi (à renvoyer toutes les 15 s)."""
     return service.announce_presence(who, uid(slug), update)
 
@@ -941,7 +949,7 @@ LIVE_KEEPALIVE = 15  # secondes : le flux réautorise le membre et rappelle qu'i
 
 
 @router.get('/universes/{slug}/live')
-async def live_stream(slug: Slug, request: Request, who: Actor, service: Access):
+async def live_stream(slug: Slug, request: Request, who: Actor, service: CoCreation):
     """Server-Sent Events : présence et écritures de l'univers de base, en moins d'une seconde (live.py)."""
     universe_id = uid(slug)
     people = await run_in_threadpool(service.live_check, who, universe_id)

@@ -586,7 +586,7 @@ class PendingChange(SQLModel, table=True):
     proposed_by_name: str | None = Field(default=None, max_length=100)
 
 
-class HistoryEntry(SQLModel, table=True):
+class HistoryEntry(SQLModel, table=True):  # type: ignore[call-arg]
     """Historique des modifications de l'univers de base (partage d'univers, lot 2 : PU-19) : une ligne par élément
     écrit, avec son auteur, l'avant et l'après ; un retour en arrière est une nouvelle ligne (`restored_from`).
 

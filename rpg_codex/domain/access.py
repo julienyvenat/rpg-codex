@@ -452,7 +452,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             can_edit = mode == 'full' and (owner or co_creator or grant is not None and (grant.can_edit or version is not None))
             return {'can_edit': can_edit, 'can_reveal': can_edit and campaign_ref is not None
                     and actor.campaigns.get(campaign_ref) == 'gm', 'owner': owner, 'co_creator': co_creator,
-                    'contributor': contributor, 'can_propose': contributor,
+                    'contributor': contributor, 'can_propose': contributor, 'sub': actor.sub,
                     'live': mode == 'full' and campaign_ref is None and version is None and actor.token_use == 'user',
                     'full_view': mode == 'full',
                     'campaign_version': version is not None}

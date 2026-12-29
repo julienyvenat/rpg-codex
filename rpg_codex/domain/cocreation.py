@@ -80,7 +80,7 @@ class CoCreationMixin:
             return {"universe_id": universe_id, "items": [history_view(row) for row in rows], "total": total,
                     "limit": limit, "offset": offset}
 
-    def restore_history(self, actor, universe_id, seq, request: HistoryRestore):
+    def restore_history(self, actor, universe_id, seq, request):
         """Remet l'élément tel qu'il était avant l'entrée `seq` (création : il est supprimé)."""
         self._actor(actor, "write")
         request = HistoryRestore.model_validate(request.model_dump())
@@ -141,7 +141,7 @@ class CoCreationMixin:
             self._team(session, actor, universe_id, "read")
         return live.HUB.present(universe_id)
 
-    def announce_presence(self, actor, universe_id, update: PresenceUpdate):
+    def announce_presence(self, actor, universe_id, update):
         update = PresenceUpdate.model_validate(update.model_dump())
         if update.resource_id is not None and update.resource_id != "leave" and (
                 len(update.resource_id) > 200 or not RESOURCE.match(update.resource_id)):
