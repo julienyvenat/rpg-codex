@@ -323,3 +323,13 @@ def test_a_received_campaign_starts_from_the_base_and_keeps_a_revoked_scenario(r
     later = actors("user/friend", campaigns={FRIEND: "gm", "campaign/next": "gm"})
     with failure("forbidden"):
         access.link_campaign(later, U, "campaign/next", version_from=FRIEND)
+
+
+def test_own_changes_of_a_received_campaign_never_betray_a_withheld_id(realm, actors):
+    access, owner = realm
+    friend = _received(access, owner, actors)
+    for ident in ("scenario/heist", "scenario/nothing"):
+        access.create_entity(friend, EntityCreate(id=ident, universe_id=U, type="scenario", name={"en": "x", "fr": "x"}),
+                             campaign_ref=FRIEND)
+    changes = {c["resource_id"] for c in access.version_changes(friend, U, campaign_ref=FRIEND)["items"]}
+    assert changes == {"scenario/heist", "scenario/nothing"}

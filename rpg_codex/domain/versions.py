@@ -259,7 +259,8 @@ class VersionsMixin:
         """Changements locaux de la version (against_base=False) ou de la base (True), relativement à la référence."""
         baselines = self._baselines(session, version.universe_id)
         # Campagne d'un univers reçu : un scénario qu'elle ne reçoit pas (ou plus) n'est ni proposé ni retiré (sharing.py).
-        hidden = session.info.get("codex_withheld", {}).get(version.base_id, set())
+        # Les changements propres de la campagne, eux, se listent tous : y filtrer trahirait les ids retenus de la base.
+        hidden = session.info.get("codex_withheld", {}).get(version.base_id, set()) if against_base else set()
         current = self._elements(session, version.base_id if against_base else version.universe_id)
         other = self._elements(session, version.universe_id if against_base else version.base_id)
         changes = []

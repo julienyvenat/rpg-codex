@@ -17,7 +17,7 @@ from sqlalchemy import and_, event, not_, or_
 from sqlalchemy.orm import Session, with_loader_criteria
 from sqlmodel import select
 
-from .models import (DocumentSegment, Entity, Improvisation, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
+from .models import (DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
                      PreparationRequest, PreparedElement, Provenance, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
                      ShareRecipient, SharedCampaign, Song, UniverseTask, WriteJournal)
 from .repository import PARENTS, DomainError, current_version_in_session
@@ -33,7 +33,7 @@ HIDDEN_BY = (
     (MusicTrack, ("scene_id",)), (Song, ("scene_id",)), (PreparedElement, ("owner_id",)), (PreparationRequest, ("owner_id",)),
     (PendingChange, ("resource_id",)), (WriteJournal, ("resource_id",)), (Improvisation, ("resource_id",)),
     (ScenarioUsage, ("scenario_id", "resource_id")), (UniverseTask, ("target_id",)), (NpcIdentity, ("owner_id",)),
-    (ReservedId, ("id",)),  # une version copiée ne réserve pas leurs ids : aucun conflit ne trahit leur existence
+    (IndexJob, ("resource_id",)), (ReservedId, ("id",)),  # une version copiée ne réserve pas leurs ids : aucun conflit ne trahit leur existence
 )
 
 
