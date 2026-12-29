@@ -18,12 +18,13 @@ from time import monotonic
 
 PRESENCE_TTL = 40
 MAX_SUBSCRIBERS = 50  # par univers
+MAX_PER_MEMBER = 5  # flux d'un même membre sur un univers (onglets) : un membre ne bloque pas les autres
 QUEUE_SIZE = 200  # un abonné qui ne lit plus est déconnecté plutôt que de retenir la mémoire
 
 
 class Subscriber:
-    def __init__(self, universe_id, loop):
-        self.universe_id, self.loop = universe_id, loop
+    def __init__(self, universe_id, loop, sub):
+        self.universe_id, self.loop, self.sub = universe_id, loop, sub
         self.queue: asyncio.Queue = asyncio.Queue(QUEUE_SIZE)
         self.closed = False
 
@@ -50,13 +51,20 @@ class LiveHub:
         self._subscribers: dict[str, set[Subscriber]] = {}
         self._presence: dict[str, dict[str, dict]] = {}
 
-    def subscribe(self, universe_id, loop) -> Subscriber | None:
+    def _room(self, universe_id, sub):
+        current = self._subscribers.get(universe_id, set())
+        return len(current) < MAX_SUBSCRIBERS and sum(value.sub == sub for value in current) < MAX_PER_MEMBER
+
+    def room(self, universe_id, sub):
         with self._lock:
-            current = self._subscribers.setdefault(universe_id, set())
-            if len(current) >= MAX_SUBSCRIBERS:
+            return self._room(universe_id, sub)
+
+    def subscribe(self, universe_id, loop, sub) -> Subscriber | None:
+        with self._lock:
+            if not self._room(universe_id, sub):
                 return None
-            subscriber = Subscriber(universe_id, loop)
-            current.add(subscriber)
+            subscriber = Subscriber(universe_id, loop, sub)
+            self._subscribers.setdefault(universe_id, set()).add(subscriber)
             return subscriber
 
     def unsubscribe(self, subscriber):

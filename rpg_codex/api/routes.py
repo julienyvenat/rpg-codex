@@ -27,6 +27,7 @@ from rpg_codex.domain.pending import PendingDecision, UndoRequest
 from rpg_codex.domain import live
 from rpg_codex.domain.cocreation import HistoryRestore, PresenceUpdate
 from rpg_codex.domain.access import AccessService
+from rpg_codex.core.actor import VerifiedActor
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
@@ -46,6 +47,7 @@ Actor = Annotated[object, Depends(actor)]
 Access = Annotated[object, Depends(access)]
 Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
 CoCreation = Annotated[AccessService, Depends(access)]  # typé, de même (partage d'univers, lot 2)
+Member = Annotated[VerifiedActor, Depends(actor)]
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
@@ -949,12 +951,11 @@ LIVE_KEEPALIVE = 15  # secondes : le flux réautorise le membre et rappelle qu'i
 
 
 @router.get('/universes/{slug}/live')
-async def live_stream(slug: Slug, request: Request, who: Actor, service: CoCreation):
+async def live_stream(slug: Slug, request: Request, who: Member, service: CoCreation):
     """Server-Sent Events : présence et écritures de l'univers de base, en moins d'une seconde (live.py)."""
     universe_id = uid(slug)
     people = await run_in_threadpool(service.live_check, who, universe_id)
-    subscriber = live.HUB.subscribe(universe_id, asyncio.get_running_loop())
-    if subscriber is None:
+    if not live.HUB.room(universe_id, who.sub):
         raise DomainError('rate_limited')
 
     def frame(event):
@@ -963,6 +964,10 @@ async def live_stream(slug: Slug, request: Request, who: Actor, service: CoCreat
     async def events():
         loop = asyncio.get_running_loop()
         check = loop.time() + LIVE_KEEPALIVE
+        # Abonné seulement une fois le flux parti : un client qui part avant ne laisse aucune place occupée.
+        subscriber = live.HUB.subscribe(universe_id, loop, who.sub)
+        if subscriber is None:
+            return
         try:
             yield 'retry: 3000\n' + frame({'type': 'ready', 'people': people})
             while True:
@@ -1289,8 +1294,7 @@ def detect_map_walls(slug: Slug, map_slug: Slug, who: Actor, service: Access, ca
 
 @router.delete('/universes/{slug}/maps/{map_slug}', status_code=204)
 def delete_map(slug: Slug, map_slug: Slug, expected_revision: Revision, who: Actor, service: Access, campaign_ref: Campaign = None):
-    service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref)
-    return Response(status_code=204)
+    return deleted(service.delete_map(who, uid(slug), map_id(map_slug), expected_revision, campaign_ref=campaign_ref))
 
 
 # ---------- Effets visuels de combat (CDC Effets visuels de combat, lot 1 ; docs/visual-effects.md) ----------

@@ -291,3 +291,27 @@ def test_a_removed_member_loses_the_live_stream_even_in_a_busy_universe(server, 
         time.sleep(0.1)
     assert closed.is_set()
     live.HUB.announce(COAST, "user/owner", None, "leave")
+
+
+def test_one_member_cannot_fill_the_live_slots_of_a_universe():
+    import asyncio
+    hub, loop = live.LiveHub(), asyncio.new_event_loop()
+    try:
+        mine = [hub.subscribe("universe/x", loop, "user/a") for _ in range(live.MAX_PER_MEMBER)]
+        assert all(mine) and hub.subscribe("universe/x", loop, "user/a") is None and not hub.room("universe/x", "user/a")
+        assert hub.room("universe/x", "user/b") and hub.subscribe("universe/x", loop, "user/b") is not None
+        hub.unsubscribe(mine[0])
+        assert hub.room("universe/x", "user/a")
+    finally:
+        loop.close()
+
+
+def test_a_proposed_creation_on_a_reserved_id_is_stale(setup, actors):
+    access, membership, owner = setup
+    cora, eve = team(actors, membership)
+    proposal = access.create_entity(eve, visible("tower"))["pending_change"]
+    access.create_entity(cora, visible("tower"))
+    access.delete_entity(cora, COAST, "location/tower", 1)  # l'id reste réservé, jamais réutilisé
+    assert access.list_pending_changes(owner, COAST)["items"][0]["stale"] is True
+    with failure("conflict"):
+        access.decide_pending_change(owner, COAST, proposal["id"], PendingDecision(decision="accept"))

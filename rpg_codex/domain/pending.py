@@ -30,7 +30,7 @@ from pydantic import StringConstraints
 from sqlmodel import select
 
 from .maps import AreasUpdate, MapPatch, PlacesUpdate, WallsUpdate
-from .models import (Entity, PendingChange, Provenance, Relation, ScenarioPosition, Universe, UniverseMap, UniverseVersion,
+from .models import (Entity, PendingChange, ReservedId, Provenance, Relation, ScenarioPosition, Universe, UniverseMap, UniverseVersion,
                      WriteJournal, utc_now)
 from .preparation import iso
 from .repository import (ENTITY_FIELDS, PARENTS, RELATION_FIELDS, DomainError, Repository, current_version_in_session,
@@ -222,6 +222,8 @@ class PendingMixin:
         current = session.get(Universe, row.universe_id) if row.resource_kind == "universe" else session.get(
             MODELS[row.resource_kind], {"id": row.resource_id, "universe_id": row.universe_id})
         value = pending_view(row, current)
+        if row.operation == "create" and session.get(ReservedId, (row.resource_id, row.universe_id)) is not None:
+            value["stale"] = True  # id pris entre-temps, même par un élément supprimé depuis : jamais réutilisé
         value["name"] = getattr(current, "name", None) if current is not None and row.operation != "create" else \
             (row.before or row.after or {}).get("name")
         value["type"] = current.type if isinstance(current, Entity) else (row.after or {}).get("type") \
