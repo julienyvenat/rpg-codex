@@ -27,8 +27,8 @@ campagne est écarté en silence, l'événement le raconte par son texte.
    devient **officiel** (`official`, numéro `seq`), ou il est **écarté** (`dismissed`, reste dans la campagne). Le MJ IA
    ne valide jamais (PU-9).
 3. **Conflit** (`conflict`) : à la validation, l'événement touche un élément qu'un événement officiel d'une autre campagne,
-   pas encore vu par celle-ci, ou un événement déjà en conflit, a touché (deux groupes qui tuent le même PNJ la même
-   semaine). Il ne part nulle part ; le créateur le voit et **tranche** : officiel (éventuellement réécrit) ou rejeté
+   pas encore vu par celle-ci, a touché (deux groupes qui tuent le même PNJ la même semaine). Un événement d'une autre
+   campagne encore en conflit n'est pas publié : il n'entre jamais en compte, rien ne le trahit. Il ne part nulle part ; le créateur le voit et **tranche** : officiel (éventuellement réécrit) ou rejeté
    (`rejected`) (PU-11).
 4. **Nouvelles** : à la séance suivante d'une autre campagne du monde, son MJ lit les événements officiels qu'il n'a pas vus
    (`world/news`), avec la rumeur pour ses joueurs, puis les marque comme vus. Le MJ IA le fait en début de séance
@@ -44,7 +44,7 @@ ses événements non validés ; ses événements officiels restent dans l'histoi
 | --- | --- |
 | Créateur | Créer, renommer un monde, y relier ou en retirer ses campagnes ou celles des membres qui ont reçu l'univers ; voir les événements officiels, en conflit et rejetés ; trancher un conflit |
 | MJ humain de la campagne | Proposer, valider, écarter ses événements ; lire la chronique officielle et les nouvelles ; les marquer comme vues |
-| MJ IA délégué (`service-grants` de la campagne, `read` suffit) | Lire les nouvelles ; avec le scope `codex:write` de son jeton, proposer des événements et marquer les nouvelles comme vues (rien n'est écrit dans l'univers ni dans la version) |
+| MJ IA délégué (`service-grants` de la campagne, `read` suffit : c'est ce que le hub accorde au lancement de la partie) | Lire les nouvelles ; avec le scope `codex:write` de son jeton, proposer des événements et marquer les nouvelles comme vues (rien n'est écrit dans l'univers ni dans la version). Les nouvelles qu'il a marquées vues restent dans la chronique du MJ humain |
 | Joueur (y compris le MJ d'une autre campagne, PU-6) | Rien : `404`, comme une campagne inconnue. Les joueurs entendent la rumeur par la narration |
 
 ## REST

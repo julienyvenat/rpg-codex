@@ -7,7 +7,7 @@
 - Les autres campagnes du monde en tiennent compte à leur séance suivante : leur MJ (humain ou IA) lit les nouvelles
   officielles qu'il n'a pas encore vues, avec la rumeur qu'en entendent leurs joueurs (PU-10).
 - Un événement validé qui touche un élément du monde déjà touché par un événement officiel qu'elle n'avait pas encore vu
-  (ou en conflit) est **en conflit** : il ne part dans aucune campagne tant que le créateur n'a pas tranché (PU-11).
+  est **en conflit** : il ne part dans aucune campagne tant que le créateur n'a pas tranché (PU-11).
 - Tout passe par le MJ de la campagne : un joueur, même MJ d'une autre campagne du monde, n'en voit rien (PU-6).
 """
 from __future__ import annotations
@@ -67,10 +67,10 @@ class WorldMixin:
         if mode != "full" or actor.campaigns.get(campaign_ref) != "gm" or self._version_of(session, universe_id) is not None:
             raise DomainError("not_found")
         self._world_ready(session)
-        if operation != "read":
-            # Un service délégué pour la campagne (même en lecture seule, comme le MJ IA) peut proposer et marquer les
-            # nouvelles vues, avec le scope codex:write de son jeton : rien de cela n'écrit dans l'univers ni sa version.
-            self._current(actor, campaign_ref, role="gm")
+        # Rôle COURANT de MJ, même en lecture (le créateur n'y passe pas autrement). Un service délégué pour la campagne,
+        # même en lecture seule comme le MJ IA, propose et marque les nouvelles vues avec le scope codex:write de son
+        # jeton (`_actor`) : rien de cela n'écrit dans l'univers ni dans sa version.
+        self._current(actor, campaign_ref, role="gm")
         link = session.get(WorldCampaign, (campaign_ref, universe_id))
         if link is None:
             raise DomainError("not_found")
@@ -281,7 +281,8 @@ class WorldMixin:
         """Le MJ humain de la campagne rend l'événement officiel (relu, corrigé) ou l'écarte (PU-9, PU-12).
 
         Officiel, il part dans les autres campagnes, sauf s'il touche un élément du monde qu'un événement officiel encore
-        inconnu de cette campagne (ou en conflit) a déjà changé : il est alors en conflit, et le créateur tranche (PU-11)."""
+        inconnu de cette campagne a déjà changé : il est alors en conflit, et le créateur tranche (PU-11). Un événement
+        d'une autre campagne encore en conflit n'entre pas en compte : il n'est pas publié, rien ne doit le trahir."""
         if decision not in ("official", "dismissed"):
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
@@ -303,8 +304,8 @@ class WorldMixin:
                 touched = set(row.resource_ids)
                 clash = [other.id for other in session.exec(select(WorldEvent).where(
                     WorldEvent.universe_id == universe_id, WorldEvent.world_id == link.world_id,
-                    WorldEvent.origin_campaign_ref != campaign_ref, WorldEvent.status.in_(("official", "conflict"))))
-                    if touched & set(other.resource_ids) and (other.status == "conflict" or other.seq > link.seen_seq)]
+                    WorldEvent.origin_campaign_ref != campaign_ref, WorldEvent.status == "official",
+                    WorldEvent.seq > link.seen_seq)) if touched & set(other.resource_ids)]
                 row.conflict_with = sorted(clash)
                 row.status = "conflict" if clash else "official"
                 row.seq = None if clash else self._next_seq(session, universe_id, link.world_id)

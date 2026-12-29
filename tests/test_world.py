@@ -209,3 +209,23 @@ def test_rest_and_mcp_round_trip(http):
     client.headers["Authorization"] = "Bearer " + token("user/player", campaigns={"campaign/b": "player"})
     assert client.get("/api/v1/universes/coast/world/news?campaign_ref=campaign/b").status_code == 404
     assert client.get("/api/v1/universes/coast/worlds").status_code == 404
+
+
+def test_a_pending_conflict_of_another_campaign_never_shows(world, actors):
+    """Revue : un événement en conflit n'est pas publié ; la validation d'une autre campagne ne doit pas le trahir."""
+    access, owner, bob = world
+    first = access.propose_world_events(owner, U, campaign_ref=A, proposals=[DRAGON])["created"][0]
+    second = access.propose_world_events(bob, U, campaign_ref=B, proposals=[DRAGON])["created"][0]
+    access.validate_world_event(owner, U, first["id"], campaign_ref=A, decision="official")
+    assert access.validate_world_event(bob, U, second["id"], campaign_ref=B, decision="official")["status"] == "conflict"
+    later = access.propose_world_events(owner, U, campaign_ref=A, proposals=[{**DRAGON, "title": "Hoard"}])["created"][0]
+    assert access.validate_world_event(owner, U, later["id"], campaign_ref=A, decision="official")["status"] == "official"
+
+
+def test_current_gm_role_is_checked_even_for_reading(world, actors):
+    """Revue : le hub retire au créateur son rôle de MJ de A ; son jeton encore valide ne lit plus les propositions."""
+    access, owner, bob = world
+    access.propose_world_events(owner, U, campaign_ref=A, proposals=[DRAGON])
+    access.membership.denied.add((owner.sub, A))
+    with failure("forbidden"):
+        access.world_events(owner, U, campaign_ref=A)
