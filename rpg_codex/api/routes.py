@@ -31,7 +31,7 @@ from rpg_codex.core.actor import VerifiedActor
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
-                                     RelationKind, RelationPatch, ReorderRequest, StrictModel, UniverseCreate, UniversePatch)
+                                     RelationKind, RelationPatch, ReorderRequest, StrictModel, UniverseCreate, UniversePatch, GENRE)
 from rpg_codex.core.assistant import AssistantChat
 from rpg_codex.core.auth import member_token
 from .dependencies import access, actor, strict_query
@@ -39,7 +39,7 @@ from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGran
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
                       NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
                       SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, StartLocation, VersionSelection, BaseUpdateDecision,
-                      WorldEventProposals, WorldEventResolution, WorldEventValidation, WorldLink, WorldNewsSeen, WorldSet)
+                      Withdrawal, WorldEventProposals, WorldEventResolution, WorldEventValidation, WorldLink, WorldNewsSeen, WorldSet)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
     responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
@@ -255,6 +255,19 @@ def remove_share_recipient(slug: Slug, user_slug: Slug, who: Actor, service: Sha
                            scenario_id: Annotated[ScenarioRef | None, Query()] = None):
     service.remove_share_recipient(who, uid(slug), 'user/' + user_slug, scenario_id=scenario_id)
     return Response(status_code=204)
+
+
+@router.put('/universes/{slug}/withdrawal')
+def withdrawal(slug: Slug, value: Withdrawal, who: Member, service: Sharing) -> dict:
+    """Retrait par la modération (PU-24) : jeton de l'admin de rpg-hub qui le décide (rôle global `admin`)."""
+    return service.withdraw(who, uid(slug), value.withdrawn, scenario_id=value.scenario_id)
+
+
+@router.get('/library')
+def library(who: Member, service: Sharing, genre: Annotated[str | None, Query(pattern=GENRE)] = None, lang: Lang = 'en',
+            limit: Limit = 50, offset: Offset = 0) -> dict:
+    """Bibliothèque publique (PU-22) : fiche d'aperçu des univers et scénarios `public`, pour tout membre connecté."""
+    return service.library(who, genre=genre, lang=lang, limit=limit, offset=offset)
 
 
 EventHex = Annotated[str, Path(pattern='^[0-9a-f]{32}$')]

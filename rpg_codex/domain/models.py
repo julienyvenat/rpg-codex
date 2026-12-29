@@ -45,6 +45,10 @@ class Universe(Versioned, table=True):
     rules_system: str | None = Field(default=None, max_length=100)
     # Systèmes compatibles (SR-6), `edition_id` compris : la campagne en choisit un à sa création (migration 29).
     editions: list | None = Field(default=None, sa_column=Column(JSON))
+    # Fiche de la bibliothèque publique (CDC « Partage d'univers », PU-22, migration 31) : genres et illustration
+    # (`media:asset/<uuid>`), posés par le créateur.
+    genre: list | None = Field(default=None, sa_column=Column(JSON))
+    cover: str | None = Field(default=None, max_length=60)
 
 
 
@@ -139,6 +143,8 @@ class Share(SQLModel, table=True):  # type: ignore[call-arg]
     resource_id: str = Field(primary_key=True, default="", max_length=200)
     level: str = "private"
     updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+    # Retiré par la modération (PU-24, migration 31) : privé, plus jamais `public` tant que le retrait tient.
+    withdrawn_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class ShareRecipient(SQLModel, table=True):  # type: ignore[call-arg]
