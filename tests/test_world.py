@@ -246,3 +246,8 @@ def test_the_ai_gm_writes_with_the_single_scope_its_tool_asks_for(world, actors)
     assert access.world_news(reader, U, campaign_ref=B)["items"] == []
     with failure("forbidden"):  # lire reste réservé au scope de lecture
         access.world_news(marker, U, campaign_ref=B)
+    with failure("forbidden"):  # marquer reste une écriture
+        access.mark_world_news_seen(reader, U, campaign_ref=B, upto_seq=news["upto_seq"])
+    other = access.propose_world_events(marker, U, campaign_ref=B, proposals=[DRAGON])["created"][0]
+    with failure("forbidden"):  # le MJ IA propose, seul un MJ humain valide, quel que soit le scope
+        access.validate_world_event(marker, U, other["id"], campaign_ref=B, decision="official")
