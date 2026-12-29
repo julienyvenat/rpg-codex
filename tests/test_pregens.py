@@ -89,7 +89,7 @@ def test_create_and_update_check_rules_refs(setup):
 def sf_pregen(id="nadia", **over):
     """Prêt-à-jouer Starfinder 2e (YVE-505, YVE-506) : ascendance (et héritage au besoin) au lieu de l'espèce."""
     return {"id": id, "name": {"en": "Nadia", "fr": "Nadia"}, "class_ref": "class/operative", "ancestry_ref": "ancestry/human",
-            "heritage_ref": "heritage/urbanite-human", "background_ref": "background/bounty-hunter", **over}
+            "heritage_ref": "heritage/skilled-human", "background_ref": "background/bounty-hunter", **over}
 
 
 def test_starfinder_pregens_name_an_ancestry_instead_of_a_species(setup):
@@ -98,13 +98,13 @@ def test_starfinder_pregens_name_an_ancestry_instead_of_a_species(setup):
     for bad in ([sf_pregen(species_ref="species/dwarf")],  # espèce ou ascendance, pas les deux
                 [sf_pregen(ancestry_ref=None)],  # héritage sans ascendance
                 [sf_pregen(ancestry_ref="species/human")], [sf_pregen(heritage_ref="ancestry/human")],
-                [rules_pregen(heritage_ref="heritage/urbanite-human")]):  # héritage avec une espèce
+                [rules_pregen(heritage_ref="heritage/skilled-human")]):  # héritage avec une espèce
         with pytest.raises(ValidationError):
             ScenarioData.model_validate({"pregens": bad})
     access, _, owner = setup
     access.create_entity(owner, story_entity("scenario", "kepler", {"pregens": [sf_pregen()]}))
     assert sorted(c["check"] for c in access.rules.calls) == ["ancestry/human", "background/bounty-hunter", "class/operative",
-                                                              "heritage/urbanite-human"]
+                                                              "heritage/skilled-human"]
 
 
 def test_unconfigured_rules_refuses_rules_pregens_but_not_text_ones(engine, actors):
