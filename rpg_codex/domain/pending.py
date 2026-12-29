@@ -173,8 +173,13 @@ class PendingMixin:
             session.flush()
             session.info.setdefault(Repository.LIVE, []).append((universe_id, {"type": "proposals"}))
             if proposal:
-                return (current and (self._map_view(session, current, "full", campaign_ref, "en") if kind == "map" else
-                                     snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at})), {
+                if current is None:  # création proposée : l'élément n'existe pas encore
+                    unchanged = {"id": resource_id, "universe_id": universe_id,
+                                 **({"type": after["type"]} if kind == "entity" else {})}
+                else:
+                    unchanged = self._map_view(session, current, "full", campaign_ref, "en") if kind == "map" else \
+                        snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at}
+                return unchanged, {
                     "id": change.id, "status": "pending", "message": {
                         "en": "You contribute to this universe: your change is a proposal, waiting for the creator or a "
                               "co-creator to accept it (Studio, « À confirmer »). Do not retry it.",

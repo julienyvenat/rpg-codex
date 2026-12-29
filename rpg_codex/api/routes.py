@@ -147,10 +147,17 @@ def entities(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = N
 
 
 @router.post('/universes/{slug}/entities', status_code=201, **VIEW)
-def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, campaign_ref: Campaign = None):
+def create_entity(slug: Slug, value: EntityInput, who: Actor, service: Access, response: Response, campaign_ref: Campaign = None):
     value = entity_input(value)
     match(value, slug)
-    return service.create_entity(who, value, campaign_ref=campaign_ref)
+    return proposed(service.create_entity(who, value, campaign_ref=campaign_ref), response)
+
+
+def proposed(result, response):
+    """Création proposée par un contributeur (PU-17) : 202, l'élément n'existe qu'une fois la proposition acceptée."""
+    if 'pending_change' in result:
+        response.status_code = 202
+    return result
 
 
 @router.get('/universes/{slug}/entities/{type}/{entity_slug}', **VIEW)
@@ -179,9 +186,10 @@ def relations(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = 
 
 
 @router.post('/universes/{slug}/relations', status_code=201, **VIEW)
-def create_relation(slug: Slug, value: RelationCreate, who: Actor, service: Access, campaign_ref: Campaign = None):
+def create_relation(slug: Slug, value: RelationCreate, who: Actor, service: Access, response: Response,
+                    campaign_ref: Campaign = None):
     match(value, slug)
-    return service.create_relation(who, value, campaign_ref=campaign_ref)
+    return proposed(service.create_relation(who, value, campaign_ref=campaign_ref), response)
 
 
 @router.get('/universes/{slug}/relations/{relation_slug}', **VIEW)
