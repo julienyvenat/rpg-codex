@@ -38,9 +38,12 @@ Un scénario peut proposer jusqu'à 6 personnages prêts à jouer dans
 Chaque entrée porte un `id` slug unique dans le scénario, un `name` et un
 `summary` bilingues (accroche montrée dans « Rejoindre »), puis :
 
-- soit les trois références de création rules `class_ref` (`class/<slug>`),
+- soit les références de création rules `class_ref` (`class/<slug>`),
   `species_ref` (`species/<slug>`) et `background_ref` (`background/<slug>`),
-  ensemble ou pas du tout ;
+  ensemble ou pas du tout ; en Starfinder 2e, `ancestry_ref`
+  (`ancestry/<slug>`) et, au besoin, `heritage_ref` (`heritage/<slug>`)
+  remplacent `species_ref` (l'un ou l'autre, jamais les deux ; le hub en tire
+  la fiche à règles calculée par rpg-characters, YVE-505, YVE-506) ;
 - soit une `text_sheet` bilingue (fiche en texte seul, univers sans système
   de règles, ≤ 20000 caractères par langue) ; les deux sont permis ;
 - `portrait_prompt` (≤ 600 caractères) et `portrait_asset`

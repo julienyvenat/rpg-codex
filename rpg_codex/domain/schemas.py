@@ -155,17 +155,22 @@ class LoreData(StrictModel):
     summary: Localized | None = None
 
 
-PREGEN_REFS = {"class_ref": "class", "species_ref": "species", "background_ref": "background"}
+# Références rules d'un prêt-à-jouer : la 5e nomme une espèce, Starfinder 2e une ascendance et, au besoin, un héritage.
+PREGEN_REFS = {"class_ref": "class", "species_ref": "species", "ancestry_ref": "ancestry", "heritage_ref": "heritage",
+               "background_ref": "background"}
 UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 class Pregen(StrictModel):
-    """Personnage prêt à jouer d'un scénario (« Rejoindre ») : références rules (les trois) ou fiche en texte seul, ou les deux."""
+    """Personnage prêt à jouer d'un scénario (« Rejoindre ») : références rules (classe, historique, et l'espèce ou
+    l'ascendance avec son héritage éventuel) ou fiche en texte seul, ou les deux."""
     id: Annotated[str, StringConstraints(pattern=rf"^{SLUG}$", max_length=100)]
     name: Localized
     summary: Localized | None = None
     class_ref: Annotated[str, StringConstraints(pattern=rf"^class/{SLUG}$", max_length=128)] | None = None
     species_ref: Annotated[str, StringConstraints(pattern=rf"^species/{SLUG}$", max_length=128)] | None = None
+    ancestry_ref: Annotated[str, StringConstraints(pattern=rf"^ancestry/{SLUG}$", max_length=128)] | None = None
+    heritage_ref: Annotated[str, StringConstraints(pattern=rf"^heritage/{SLUG}$", max_length=128)] | None = None
     background_ref: Annotated[str, StringConstraints(pattern=rf"^background/{SLUG}$", max_length=128)] | None = None
     text_sheet: Localized | None = None
     portrait_prompt: str | None = Field(default=None, min_length=1, max_length=600)
@@ -173,9 +178,13 @@ class Pregen(StrictModel):
 
     @model_validator(mode="after")
     def sheet(self):
-        refs = [getattr(self, key) is not None for key in PREGEN_REFS]
+        refs = [getattr(self, key) is not None for key in ("class_ref", "background_ref")]
+        origin = [getattr(self, key) is not None for key in ("species_ref", "ancestry_ref")]
+        refs.append(any(origin))
+        if all(origin) or (self.heritage_ref is not None and self.ancestry_ref is None):
+            raise ValueError("A pregen names a species, or an ancestry with its optional heritage")
         if any(refs) and not all(refs):
-            raise ValueError("A pregen needs its class, species and background references together")
+            raise ValueError("A pregen needs its class, species (or ancestry) and background references together")
         if not all(refs) and self.text_sheet is None:
             raise ValueError("A pregen needs rules references or a text sheet")
         # bornes compatibles avec rpg-characters (nom ≤ 200, description ≤ 16000) : un siège ne doit jamais échouer
