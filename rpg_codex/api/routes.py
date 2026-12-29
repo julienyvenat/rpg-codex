@@ -32,7 +32,8 @@ from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
                       NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
-                      SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, StartLocation, VersionSelection, BaseUpdateDecision)
+                      SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, StartLocation, VersionSelection, BaseUpdateDecision,
+                      WorldEventProposals, WorldEventResolution, WorldEventValidation, WorldLink, WorldNewsSeen, WorldSet)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
     responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
@@ -232,6 +233,77 @@ def remove_share_recipient(slug: Slug, user_slug: Slug, who: Actor, service: Sha
                            scenario_id: Annotated[ScenarioRef | None, Query()] = None):
     service.remove_share_recipient(who, uid(slug), 'user/' + user_slug, scenario_id=scenario_id)
     return Response(status_code=204)
+
+
+EventHex = Annotated[str, Path(pattern='^[0-9a-f]{32}$')]
+CampaignQuery = Annotated[CampaignRef, Query()]
+
+
+@router.get('/universes/{slug}/worlds')
+def worlds(slug: Slug, who: Actor, service: Sharing) -> dict:
+    """Mondes partagés de l'univers, leurs campagnes et leurs conflits à trancher (créateur seul, PU-8, PU-11)."""
+    return service.list_worlds(who, uid(slug))
+
+
+@router.put('/universes/{slug}/worlds/{world_slug}')
+def set_world(slug: Slug, world_slug: Slug, value: WorldSet, who: Actor, service: Sharing) -> dict:
+    return service.set_world(who, uid(slug), 'world/' + world_slug, value.name)
+
+
+@router.post('/universes/{slug}/worlds/{world_slug}/campaigns', status_code=201)
+def link_world_campaign(slug: Slug, world_slug: Slug, value: WorldLink, who: Actor, service: Sharing) -> dict:
+    return service.link_world_campaign(who, uid(slug), 'world/' + world_slug, value.campaign_ref)
+
+
+@router.delete('/universes/{slug}/worlds/{world_slug}/campaigns/{campaign_slug}', status_code=204)
+def unlink_world_campaign(slug: Slug, world_slug: Slug, campaign_slug: Slug, who: Actor, service: Sharing):
+    service.unlink_world_campaign(who, uid(slug), 'world/' + world_slug, 'campaign/' + campaign_slug)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/world-events')
+def world_conflicts(slug: Slug, who: Actor, service: Sharing) -> dict:
+    """Événements officiels, en conflit ou rejetés de tous les mondes de l'univers (créateur seul)."""
+    return service.world_conflicts(who, uid(slug))
+
+
+@router.post('/universes/{slug}/world-events/{event_hex}/resolve')
+def resolve_world_event(slug: Slug, event_hex: EventHex, value: WorldEventResolution, who: Actor, service: Sharing) -> dict:
+    """Le créateur tranche un conflit : officiel (réécrit au besoin) ou rejeté (PU-11)."""
+    return service.resolve_world_event(who, uid(slug), 'event/' + event_hex, value.decision,
+                                       **value.model_dump(exclude={'decision'}))
+
+
+@router.get('/universes/{slug}/world')
+def world_events(slug: Slug, who: Actor, service: Sharing, campaign_ref: CampaignQuery) -> dict:
+    """Monde de la campagne pour son MJ : ses événements et la chronique officielle des autres campagnes."""
+    return service.world_events(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/world/events', status_code=201)
+def propose_world_events(slug: Slug, value: WorldEventProposals, who: Actor, service: Sharing, campaign_ref: CampaignQuery) -> dict:
+    """Événements marquants proposés par le MJ IA ou le MJ ; rien ne sort de la campagne avant validation (PU-9)."""
+    return service.propose_world_events(who, uid(slug), campaign_ref=campaign_ref,
+                                        proposals=[item.model_dump() for item in value.proposals])
+
+
+@router.post('/universes/{slug}/world/events/{event_hex}/validate')
+def validate_world_event(slug: Slug, event_hex: EventHex, value: WorldEventValidation, who: Actor, service: Sharing,
+                         campaign_ref: CampaignQuery) -> dict:
+    """Le MJ humain de la campagne rend l'événement officiel ou l'écarte (PU-9, PU-12)."""
+    return service.validate_world_event(who, uid(slug), 'event/' + event_hex, campaign_ref=campaign_ref,
+                                        **value.model_dump())
+
+
+@router.get('/universes/{slug}/world/news')
+def world_news(slug: Slug, who: Actor, service: Sharing, campaign_ref: CampaignQuery) -> dict:
+    """Nouvelles du monde que le MJ de la campagne n'a pas encore vues, avec la rumeur pour ses joueurs (PU-10)."""
+    return service.world_news(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/world/news/seen')
+def mark_world_news_seen(slug: Slug, value: WorldNewsSeen, who: Actor, service: Sharing, campaign_ref: CampaignQuery) -> dict:
+    return service.mark_world_news_seen(who, uid(slug), campaign_ref=campaign_ref, upto_seq=value.upto_seq)
 
 
 @router.get('/universes/{slug}/campaigns', response_model=PolicyPage[CampaignUniverse])

@@ -132,6 +132,55 @@ class ShareRecipientAdd(StrictModel):
     scenario_id: ScenarioRef | None = None
 
 
+class WorldSet(StrictModel):
+    """Monde partagé de l'univers, créé ou renommé par son créateur (PU-8)."""
+    name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class WorldLink(StrictModel):
+    campaign_ref: CampaignRef
+
+
+Title = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+Summary = Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+Rumor = Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+WorldResources = Annotated[list[LocalId], Field(max_length=20)]
+
+
+class WorldEventProposal(StrictModel):
+    """Événement marquant proposé (IA ou MJ) ; `origin_key` : entrée de la mémoire de campagne d'où il vient."""
+    title: Title
+    summary: Summary
+    rumor: Rumor
+    resource_ids: WorldResources = []
+    origin_key: Annotated[str | None, StringConstraints(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$')] = None
+
+
+class WorldEventProposals(StrictModel):
+    proposals: Annotated[list[WorldEventProposal], Field(min_length=1, max_length=20)]
+
+
+class WorldEventValidation(StrictModel):
+    """Décision du MJ de la campagne (PU-9), avec ses corrections."""
+    decision: Literal['official', 'dismissed']
+    title: Title | None = None
+    summary: Summary | None = None
+    rumor: Rumor | None = None
+    resource_ids: WorldResources | None = None
+
+
+class WorldEventResolution(StrictModel):
+    """Le créateur tranche un conflit (PU-11)."""
+    decision: Literal['official', 'rejected']
+    title: Title | None = None
+    summary: Summary | None = None
+    rumor: Rumor | None = None
+
+
+class WorldNewsSeen(StrictModel):
+    upto_seq: Annotated[int, Field(ge=0)]
+
+
 class CampaignLink(StrictModel):
     campaign_ref: CampaignRef
     # Version de l'univers propre à la campagne (MC-12, MC-13) : copiée de la base (`base`) ou de la version d'une

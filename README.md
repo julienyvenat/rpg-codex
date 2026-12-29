@@ -137,6 +137,12 @@ Le créateur partage son univers (privé, personnes choisies, public) sans ses s
 part. Qui le reçoit le rattache à sa campagne : elle a sa version, copiée sans les scénarios non reçus, et ne lit
 jamais rien d'autre. Voir [docs/sharing.md](docs/sharing.md).
 
+## Monde partagé (partage d'univers, lot 3)
+
+Le créateur relie plusieurs campagnes à un même monde. Les événements marquants d'une campagne, proposés par le MJ IA à
+partir de la mémoire de campagne, deviennent officiels quand son MJ les valide et parviennent aux autres campagnes à leur
+séance suivante ; un conflit est tranché par le créateur. Voir [docs/shared-world.md](docs/shared-world.md).
+
 Univers par chat : le tableau de bord de l'univers (durée, complexité, niveau, manques) est calculé sans IA et partagé
 par le chat et le Studio ; la liste de tâches lance portraits, voix, images de lieux et préparation des scènes ; une
 modification de l'IA sur un élément corrigé à la main attend le créateur (avant / après) et les écritures d'une
