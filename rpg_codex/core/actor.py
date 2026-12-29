@@ -10,6 +10,8 @@ from rpg_kit.identity import InvalidIdentity
 _SEAL = object()
 UNIVERSE = re.compile(r"universe/[a-z0-9]+(?:[_-][a-z0-9]+)*\Z")
 MAX_CO_CREATED = 100
+ROLES = ("co_creator", "contributor")  # rôles d'un invité sur un univers (partage d'univers, lot 2 : PU-17)
+MAX_NAME = 100
 
 
 class VerifiedActor:
@@ -38,8 +40,15 @@ class VerifiedActor:
 
     @property
     def co_created(self):
-        """Univers dont le hub dit l'utilisateur co-créateur (claim `universes`) ; le rôle COURANT est revérifié."""
+        """Univers dont le hub dit l'utilisateur co-créateur ou contributeur (claim `universes`) ; le rôle COURANT est
+        revérifié."""
         return self._claims["universes"]
+
+    @property
+    def name(self):
+        """Nom affiché du membre (claim `name` des jetons du codex émis par le hub), None s'il manque : qui modifie quoi
+        et auteur de l'historique (PU-18, PU-19). Jamais une preuve d'identité, seulement un libellé."""
+        return self._claims["name"]
 
     @property
     def universe_scope(self):
@@ -62,13 +71,16 @@ def _from_verified_claims(claims):
     # Claims facultatifs de la co-création d'univers : une forme inattendue invalide le jeton entier.
     universes = claims.get("universes", {})
     scope = claims.get("universe")
+    name = claims.get("name")
     if (not isinstance(universes, dict) or len(universes) > MAX_CO_CREATED
-            or any(not isinstance(k, str) or not UNIVERSE.match(k) or v != "co_creator" for k, v in universes.items())
+            or any(not isinstance(k, str) or not UNIVERSE.match(k) or v not in ROLES for k, v in universes.items())
+            or name is not None and (not isinstance(name, str) or not 0 < len(name) <= MAX_NAME or not name.isprintable())
             or scope is not None and (not isinstance(scope, str) or not UNIVERSE.match(scope))
             or (universes or scope is not None) and claims["token_use"] != "user"):
         raise InvalidIdentity("Invalid identity")
     copied["universes"] = frozenset(universes)
     copied["universe"] = scope
+    copied["name"] = name
     actor = object.__new__(VerifiedActor)
     object.__setattr__(actor, "_claims", MappingProxyType(copied))
     object.__setattr__(actor, "_seal", _SEAL)

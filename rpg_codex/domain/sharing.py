@@ -19,7 +19,7 @@ from sqlmodel import select
 
 from .models import (DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
                      PreparationRequest, PreparedElement, Provenance, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
-                     ShareRecipient, SharedCampaign, Song, UniverseTask, WriteJournal)
+                     ShareRecipient, SharedCampaign, Song, UniverseTask, WriteJournal, HistoryEntry)
 from .repository import PARENTS, DomainError, current_version_in_session
 from .schemas import SLUG
 
@@ -31,7 +31,7 @@ HIDDEN_BY = (
     (Entity, ("id",)), (Relation, ("source_id", "target_id")), (ScenarioPosition, ("entity_id", "parent_id")),
     (DocumentSegment, ("resource_id",)), (Provenance, ("resource_id",)), (MusicRequest, ("scene_id",)),
     (MusicTrack, ("scene_id",)), (Song, ("scene_id",)), (PreparedElement, ("owner_id",)), (PreparationRequest, ("owner_id",)),
-    (PendingChange, ("resource_id",)), (WriteJournal, ("resource_id",)), (Improvisation, ("resource_id",)),
+    (PendingChange, ("resource_id",)), (WriteJournal, ("resource_id",)), (HistoryEntry, ("resource_id",)), (Improvisation, ("resource_id",)),
     (ScenarioUsage, ("scenario_id", "resource_id")), (UniverseTask, ("target_id",)), (NpcIdentity, ("owner_id",)),
     (IndexJob, ("resource_id",)), (ReservedId, ("id",)),  # une version copiée ne réserve pas leurs ids : aucun conflit ne trahit leur existence
 )

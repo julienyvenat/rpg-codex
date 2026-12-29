@@ -555,12 +555,16 @@ class ScenarioUsage(SQLModel, table=True):
 class PendingChange(SQLModel, table=True):
     """Modification de l'IA d'un élément corrigé à la main, en attente du choix du créateur (univers par chat, UC-8).
 
-    `before` et `after` sont les contenus éditables avant et après (`after` vide : suppression) ; `patch` est l'écriture
-    à rejouer, telle que validée à la proposition, sur la révision `base_revision`. Règles dans domain/pending.py."""
+    `before` et `after` sont les contenus éditables avant et après (`after` vide : suppression ; `before` vide et
+    `base_revision` 0 : création) ; `patch` est l'écriture à rejouer, telle que validée à la proposition, sur la révision
+    `base_revision`. Règles dans domain/pending.py.
+
+    Partage d'univers, lot 2 (PU-17) : même file pour les PROPOSITIONS d'un contributeur (création comprise) ; `origin`
+    est la provenance de l'écriture proposée (« ai » ou « manual »), rejouée telle quelle à la validation."""
     __tablename__ = "codex_pending_change"
     __table_args__ = (
         CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_pending_kind"),
-        CheckConstraint("operation IN ('update','delete')", name="codex_pending_operation"),
+        CheckConstraint("operation IN ('create','update','delete')", name="codex_pending_operation"),
         CheckConstraint("status IN ('pending','accepted','rejected','superseded')", name="codex_pending_status"),
     )
     id: str = Field(primary_key=True, max_length=200)
@@ -578,6 +582,37 @@ class PendingChange(SQLModel, table=True):
     proposed_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
     decided_by: str | None = Field(default=None, max_length=200)
     decided_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    origin: str = Field(default="ai", max_length=20)
+    proposed_by_name: str | None = Field(default=None, max_length=100)
+
+
+class HistoryEntry(SQLModel, table=True):
+    """Historique des modifications de l'univers de base (partage d'univers, lot 2 : PU-19) : une ligne par élément
+    écrit, avec son auteur, l'avant et l'après ; un retour en arrière est une nouvelle ligne (`restored_from`).
+
+    Les versions de campagne n'y entrent pas. Une carte y figure sans son image (`before` des cartes sans
+    `image_base64`, `after` vide) et ne se rétablit pas depuis l'historique."""
+    __tablename__ = "codex_history"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('universe','entity','relation','map')", name="codex_history_kind"),
+        CheckConstraint("operation IN ('create','update','delete')", name="codex_history_operation"),
+        Index("ix_codex_history_resource", "universe_id", "resource_id"),
+    )
+    seq: int | None = Field(default=None, primary_key=True)
+    universe_id: str = Field(foreign_key="codex_universe.id", index=True, max_length=200)
+    resource_id: str = Field(max_length=200)
+    resource_kind: str
+    operation: str
+    before: dict | None = Field(default=None, sa_column=Column(JSON))
+    after: dict | None = Field(default=None, sa_column=Column(JSON))
+    revision: int | None = None  # révision laissée par l'écriture (None : suppression)
+    actor_sub: str = Field(max_length=200)
+    actor_name: str | None = Field(default=None, max_length=100)
+    origin: str = Field(max_length=20)
+    proposed_by: str | None = Field(default=None, max_length=200)  # contributeur dont la proposition a été validée
+    proposed_by_name: str | None = Field(default=None, max_length=100)
+    restored_from: int | None = None
+    at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
 class WriteJournal(SQLModel, table=True):

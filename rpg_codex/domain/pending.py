@@ -10,9 +10,17 @@ n'est retenu : l'IA continue d'écrire directement tout ce qu'elle a écrit elle
 révision d'après) dans sa transaction. Annuler les N derniers appels d'une conversation rétablit, du plus récent au plus
 ancien, chaque élément tel qu'il était (création → suppression, modification → contenu d'avant, suppression → élément
 recréé avec son id), en une seule transaction : un élément modifié depuis par quelqu'un d'autre bloque tout (`conflict`).
+
+**Propositions d'un contributeur** (CDC « Partage d'univers, monde partagé et co-création », lot 2 : PU-17) : toute
+écriture d'un contributeur sur l'univers de base (création, modification, suppression d'un élément, d'une relation, d'une
+carte ou de l'univers), depuis le Studio, la REST ou son IA, suit le même chemin : validée comme une écriture puis mise
+en attente. Le créateur ou un co-créateur l'accepte (appliquée en son nom, l'historique garde le contributeur) ou la
+refuse ; le contributeur ne décide jamais. Une nouvelle proposition ne remplace que les propositions en attente de SON
+auteur sur le même élément.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
 from copy import copy
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -27,7 +35,7 @@ from .models import (Entity, PendingChange, Provenance, Relation, ScenarioPositi
 from .preparation import iso
 from .repository import (ENTITY_FIELDS, PARENTS, RELATION_FIELDS, DomainError, Repository, current_version_in_session,
                          detail, snapshot)
-from .schemas import EntityPatch, RelationPatch, StrictModel, UniversePatch
+from .schemas import EntityCreate, EntityPatch, RelationCreate, RelationPatch, StrictModel, UniversePatch
 
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "map": UniverseMap}
 # Champs modifiables (avant / après) : ce que l'IA et le Studio écrivent.
@@ -36,6 +44,8 @@ EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system"),
             "entity": tuple(name for name in ENTITY_FIELDS if name not in ("id", "universe_id", "type")),
             "relation": tuple(name for name in RELATION_FIELDS if name not in ("id", "universe_id"))}
 MAX_GROUPS = 100
+# Vrai pendant la validation et l'enregistrement d'une proposition de contributeur : seule écriture qu'il puisse faire.
+PROPOSING: ContextVar[bool] = ContextVar("codex_proposing", default=False)
 
 
 class PendingDecision(StrictModel):
@@ -66,9 +76,11 @@ def pending_view(row: PendingChange, current) -> dict:
     return {"id": row.id, "universe_id": row.universe_id, "resource_id": row.resource_id, "resource_kind": row.resource_kind,
             "operation": row.operation, "status": row.status, "base_revision": row.base_revision,
             "current_revision": current.revision if current is not None else None,
-            # Obsolète : l'élément a changé (ou a disparu) depuis la proposition ; il ne reste qu'à la refuser.
-            "stale": current is None or current.revision != row.base_revision,
-            "before": row.before, "after": row.after, "proposed_by": row.proposed_by, "conversation_id": row.conversation_id,
+            # Obsolète : l'élément a changé (ou a disparu, ou son id est pris pour une création) depuis la proposition ;
+            # il ne reste qu'à la refuser.
+            "stale": current is not None if row.operation == "create" else current is None or current.revision != row.base_revision,
+            "before": row.before if row.operation != "create" else None, "after": row.after, "proposed_by": row.proposed_by,
+            "proposed_by_name": row.proposed_by_name, "origin": row.origin, "conversation_id": row.conversation_id,
             "proposed_at": iso(row.proposed_at), "decided_by": row.decided_by,
             "decided_at": iso(row.decided_at) if row.decided_at else None}
 
@@ -107,12 +119,26 @@ class PendingMixin:
         """Écrit directement, ou met en attente une modification de l'IA sur un élément corrigé à la main (UC-8)."""
         # `universe_id` est déjà routé : une version de campagne n'est jamais retenue (_hand_corrected), la base l'est
         # toujours, avec ou sans campagne (un co-créateur écrit avec la sienne).
-        if self._origin != "ai" or not self._guarded or not self._hand_corrected(kind, universe_id, resource_id):
+        proposal = self._contributes(actor, universe_id, campaign_ref)
+        if not proposal and (self._origin != "ai" or not self._guarded
+                             or not self._hand_corrected(kind, universe_id, resource_id)):
             return apply(), None
+        token = PROPOSING.set(proposal)
+        try:
+            return self._propose(actor, kind, universe_id, resource_id, campaign_ref, operation, apply, patch, proposal)
+        finally:
+            PROPOSING.reset(token)
+
+    def _propose(self, actor, kind, universe_id, resource_id, campaign_ref, operation, apply, patch, proposal):
+        def read(session):
+            if kind == "universe":
+                return self.repository._universe(session, universe_id)
+            if operation == "create":
+                return session.get(MODELS[kind], {"id": resource_id, "universe_id": universe_id})
+            return self.repository._resource(session, MODELS[kind], universe_id, resource_id)
         with self.repository.transaction() as session:
-            current = self.repository._universe(session, universe_id) if kind == "universe" else \
-                self.repository._resource(session, MODELS[kind], universe_id, resource_id)
-            before = self._map_state(session, current) if kind == "map" else snapshot(current)
+            current = read(session)
+            before = None if operation == "create" else self._map_state(session, current) if kind == "map" else snapshot(current)
         # Mêmes droits et validations qu'une écriture directe, dans une transaction annulée.
         try:
             with self.repository.transaction() as session:
@@ -120,27 +146,40 @@ class PendingMixin:
                 if kind == "map":  # avant / après dans la même forme que l'avant (textes {en, fr}, lieux placés)
                     card = session.get(UniverseMap, {"id": resource_id, "universe_id": universe_id})
                     result = self._map_state(session, card) if card is not None else None
+                elif operation == "create":
+                    result = snapshot(session.get(MODELS[kind], {"id": resource_id, "universe_id": universe_id}))
                 raise _DryRun(result)
         except _DryRun as dry:
             after = dry.result
         with self.repository.transaction() as session:
             self._context(session, actor, universe_id, campaign_ref, "write")
-            current = self.repository._universe(session, universe_id) if kind == "universe" else \
-                self.repository._resource(session, MODELS[kind], universe_id, resource_id)
-            if current.revision != before["revision"]:
+            current = read(session)
+            if operation == "create" and current is not None or operation != "create" and current.revision != before["revision"]:
                 raise DomainError("conflict", [detail("expected_revision", "stale_revision",
                     f"The element changed while your change was checked (current revision {current.revision}). Read it "
                     "again and retry.", current_revision=current.revision)])
             for row in session.exec(select(PendingChange).where(PendingChange.universe_id == universe_id,
-                    PendingChange.resource_id == resource_id, PendingChange.status == "pending")):
+                    PendingChange.resource_id == resource_id, PendingChange.status == "pending",
+                    PendingChange.proposed_by == actor.sub)):
                 row.status, row.decided_by, row.decided_at = "superseded", actor.sub, utc_now()
                 session.add(row)
             change = PendingChange(id="pending/" + uuid4().hex[:16], universe_id=universe_id, resource_id=resource_id,
-                                   resource_kind=kind, operation=operation, base_revision=before["revision"],
-                                   before=editable(kind, before), after=editable(kind, after), patch=patch,
-                                   proposed_by=actor.sub, conversation_id=self._conversation)
+                                   resource_kind=kind, operation=operation,
+                                   base_revision=0 if before is None else before["revision"],
+                                   before=editable(kind, before) or {}, after=editable(kind, after), patch=patch,
+                                   proposed_by=actor.sub, proposed_by_name=actor.name, origin=self._origin,
+                                   conversation_id=self._conversation)
             session.add(change)
             session.flush()
+            session.info.setdefault(Repository.LIVE, []).append((universe_id, {"type": "proposals"}))
+            if proposal:
+                return (current and (self._map_view(session, current, "full", campaign_ref, "en") if kind == "map" else
+                                     snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at})), {
+                    "id": change.id, "status": "pending", "message": {
+                        "en": "You contribute to this universe: your change is a proposal, waiting for the creator or a "
+                              "co-creator to accept it (Studio, « À confirmer »). Do not retry it.",
+                        "fr": "Vous contribuez à cet univers : votre modification est une proposition, en attente de "
+                              "validation par le créateur ou un co-créateur (Studio, « À confirmer »). Ne la renvoyez pas."}}
             unchanged = self._map_view(session, current, "full", campaign_ref, "en") if kind == "map" else \
                 snapshot(current) | {"created_at": current.created_at, "updated_at": current.updated_at}
             return unchanged, {
@@ -170,8 +209,10 @@ class PendingMixin:
         current = session.get(Universe, row.universe_id) if row.resource_kind == "universe" else session.get(
             MODELS[row.resource_kind], {"id": row.resource_id, "universe_id": row.universe_id})
         value = pending_view(row, current)
-        value["name"] = getattr(current, "name", None) if current is not None else (row.before or {}).get("name")
-        value["type"] = current.type if isinstance(current, Entity) else row.resource_kind
+        value["name"] = getattr(current, "name", None) if current is not None and row.operation != "create" else \
+            (row.before or row.after or {}).get("name")
+        value["type"] = current.type if isinstance(current, Entity) else (row.after or {}).get("type") \
+            if row.resource_kind == "entity" and row.operation == "create" else row.resource_kind
         return value
 
     def decide_pending_change(self, actor, universe_id, change_id, decision: PendingDecision, *, campaign_ref=None):
@@ -194,9 +235,17 @@ class PendingMixin:
                 if value["stale"]:
                     raise DomainError("conflict", [detail("change_id", "stale_pending", "The element changed since the "
                         "proposal; keep the current version (reject) and ask the AI again if needed.")])
-                author = self._direct("ai", row.conversation_id)
+                author = self._direct(row.origin, row.conversation_id)
                 where = {"campaign_ref": campaign_ref}
-                if row.operation == "delete":
+                # L'historique garde l'auteur de la proposition, appliquée au nom de celui qui l'accepte (PU-19).
+                session.info[Repository.PROPOSED_BY] = (row.proposed_by, row.proposed_by_name) \
+                    if row.proposed_by != actor.sub else None
+                if row.operation == "create":
+                    if row.resource_kind == "entity":
+                        author.create_entity(actor, EntityCreate.model_validate(row.patch), **where)
+                    else:
+                        author.create_relation(actor, RelationCreate.model_validate(row.patch), **where)
+                elif row.operation == "delete":
                     delete = {"relation": author.delete_relation, "map": author.delete_map}.get(row.resource_kind,
                                                                                               author.delete_entity)
                     delete(actor, universe_id, row.resource_id, row.base_revision, **where)
@@ -221,10 +270,12 @@ class PendingMixin:
                 else:
                     author.update_relation(actor, universe_id, row.resource_id, RelationPatch.model_validate(
                         {**row.patch, "expected_revision": row.base_revision}), **where)
+            session.info.pop(Repository.PROPOSED_BY, None)
             row.status = "accepted" if decision.decision == "accept" else "rejected"
             row.decided_by, row.decided_at = actor.sub, utc_now()
             session.add(row)
             session.flush()
+            session.info.setdefault(Repository.LIVE, []).append((universe_id, {"type": "proposals"}))
             return self._pending_value(session, row)
 
     # ---------- annulation par conversation (UC-10) ----------

@@ -8,13 +8,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime
+import json
 from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
+from . import live
 from .database import current_version, index_job_id
-from .models import (Entity, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+from .models import (Entity, HistoryEntry, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
                      Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
                       UniverseCreate, UniversePatch, rules_system_issue)
@@ -38,6 +40,10 @@ def resource_kind(resource):
     if isinstance(resource, UniverseMap):
         return "map"
     return "universe" if isinstance(resource, Universe) else "relation" if isinstance(resource, Relation) else "entity"
+
+
+def json_value(value):
+    return None if value is None else json.loads(json.dumps(value, default=str))
 
 
 def snapshot(resource):
@@ -79,7 +85,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -98,6 +104,9 @@ class Repository:
                         yield session
                     finally:
                         self._session.reset(token)
+                # Validée : les Studio ouverts sur l'univers l'apprennent (live.py) ; une transaction annulée ne dit rien.
+                for universe_id, event in session.info.pop(self.LIVE, ()):
+                    live.HUB.publish(universe_id, event)
         except IntegrityError:
             raise DomainError("conflict") from None
 
@@ -538,9 +547,10 @@ class Repository:
 
     def _journal(self, session, universe_id, resource, operation, before=None):
         author = session.info.get(self.AUTHOR)
-        if author is None or author[1] != "ai" or not author[2] or session.info.get(self.JOURNAL_OFF):
+        if author is None or current_version_in_session(session) < 12 or session.get(UniverseVersion, universe_id) is not None:
             return
-        if current_version_in_session(session) < 12 or session.get(UniverseVersion, universe_id) is not None:
+        self._history(session, universe_id, resource, operation, before, author)
+        if author[1] != "ai" or not author[2] or session.info.get(self.JOURNAL_OFF):
             return
         group = session.info.setdefault(self.GROUP, uuid4().hex)
         previous = session.get(Provenance, {"universe_id": universe_id, "resource_id": resource.id})
@@ -549,6 +559,34 @@ class Repository:
                                  before_provenance=provenance_snapshot(previous) if operation != "create" else None,
                                  after_revision=None if operation == "delete" else resource.revision, actor_sub=author[0]))
         session.flush()
+
+    # Historique (co-création, lot 2 : PU-19) et édition simultanée (PU-18) : toute écriture signée de l'univers de base,
+    # quels que soient son auteur et sa provenance, entre dans l'historique et sera annoncée aux Studio ouverts.
+    AUTHOR_NAME = "codex_author_name"
+    PROPOSED_BY = "codex_proposed_by"  # (sub, nom) du contributeur dont la proposition est appliquée
+    RESTORED_FROM = "codex_restored_from"
+    LIVE = "codex_live_events"
+
+    def _history(self, session, universe_id, resource, operation, before, author):
+        kind = resource_kind(resource)
+        if current_version_in_session(session) < 29:
+            return
+        if kind == "map":  # sans l'image : l'historique dit qui a changé la carte, il ne la rétablit pas
+            before = {key: value for key, value in before.items() if key != "image_base64"} if before else None
+            after = None
+        else:
+            after = None if operation == "delete" else snapshot(resource)
+        proposed = session.info.get(self.PROPOSED_BY) or (None, None)
+        entry = HistoryEntry(universe_id=universe_id, resource_id=resource.id, resource_kind=kind, operation=operation,
+                             before=json_value(before), after=json_value(after),
+                             revision=None if operation == "delete" else resource.revision, actor_sub=author[0],
+                             actor_name=session.info.get(self.AUTHOR_NAME), origin=author[1], proposed_by=proposed[0],
+                             proposed_by_name=proposed[1], restored_from=session.info.get(self.RESTORED_FROM))
+        session.add(entry)
+        session.flush()
+        session.info.setdefault(self.LIVE, []).append((universe_id, {
+            "type": "change", "seq": entry.seq, "resource_id": resource.id, "resource_kind": kind, "operation": operation,
+            "revision": entry.revision, "by": {"sub": entry.actor_sub, "name": entry.actor_name}}))
 
     @staticmethod
     def restore_provenance(session, universe_id, resource_id, value):
@@ -591,6 +629,7 @@ class Repository:
             if kind == "entity":
                 self._sync_position(session, resource)
                 self._enqueue_index(session, resource)
+            self._journal(session, universe_id, resource, "create")
             return resource
 
     @staticmethod

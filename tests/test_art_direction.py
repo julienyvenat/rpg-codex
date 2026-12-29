@@ -121,7 +121,7 @@ def test_migration_26_keeps_the_effects_style(engine):  # noqa: F811
         connection.execute(text("INSERT INTO codex_art_direction (universe_id, effects, updated_by, revision, created_at, updated_at) "
                                 "VALUES ('universe/old', '{\"render\": \"smoky\"}', 'user/owner', 4, "
                                 "'2026-01-01 00:00:00', '2026-01-01 00:00:00')"))
-    assert migrate(engine) == 28 == current_version(engine) and migrate(engine) == 28
+    assert migrate(engine) == 29 == current_version(engine) and migrate(engine) == 29
     assert {"status", "images", "sound", "voice", "interface", "gm_notes"} <= {
         column["name"] for column in inspect(engine).get_columns("codex_art_direction")}
     with engine.connect() as connection:

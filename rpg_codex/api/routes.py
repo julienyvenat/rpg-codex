@@ -1,9 +1,11 @@
 """REST adapts only the verified shared access facade."""
+import asyncio
 import json
 from urllib.parse import urlencode
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field, ValidationError
 
@@ -21,6 +23,8 @@ from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, Map
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
+from rpg_codex.domain import live
+from rpg_codex.domain.cocreation import HistoryRestore, PresenceUpdate
 from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
@@ -902,6 +906,64 @@ def conversation_writes(slug: Slug, who: Actor, service: Access, campaign_ref: C
 @router.post('/universes/{slug}/conversations/undo')
 def undo_conversation(slug: Slug, request: UndoRequest, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     return service.undo_conversation(who, uid(slug), request, campaign_ref=campaign_ref)
+
+
+# ---- Co-création (partage d'univers, lot 2 : PU-17 à PU-21) ----
+@router.get('/universes/{slug}/history')
+def history(slug: Slug, who: Actor, service: Access, limit: Limit = 50, offset: Offset = 0,
+            resource_id: Annotated[str | None, Query(max_length=200)] = None) -> dict:
+    """Historique des modifications de l'univers de base, le plus récent d'abord, avec auteur, avant et après."""
+    return service.list_history(who, uid(slug), resource_id=resource_id, limit=limit, offset=offset)
+
+
+@router.post('/universes/{slug}/history/{seq}/restore')
+def restore_history(slug: Slug, seq: Annotated[int, Path(ge=1)], request: HistoryRestore, who: Actor,
+                    service: Access) -> dict:
+    """Remet l'élément tel qu'il était avant cette modification (créateur ou co-créateur)."""
+    return service.restore_history(who, uid(slug), seq, request)
+
+
+@router.post('/universes/{slug}/presence')
+def presence(slug: Slug, update: PresenceUpdate, who: Actor, service: Access) -> dict:
+    """Élément ouvert dans le Studio : les autres voient qui modifie quoi (à renvoyer toutes les 15 s)."""
+    return service.announce_presence(who, uid(slug), update)
+
+
+LIVE_KEEPALIVE = 15  # secondes : le flux réautorise le membre et rappelle qu'il vit
+
+
+@router.get('/universes/{slug}/live')
+async def live_stream(slug: Slug, request: Request, who: Actor, service: Access):
+    """Server-Sent Events : présence et écritures de l'univers de base, en moins d'une seconde (live.py)."""
+    universe_id = uid(slug)
+    people = await run_in_threadpool(service.live_check, who, universe_id)
+    subscriber = live.HUB.subscribe(universe_id, asyncio.get_running_loop())
+    if subscriber is None:
+        raise DomainError('rate_limited')
+
+    def frame(event):
+        return 'data: ' + json.dumps(event, separators=(',', ':')) + '\n\n'
+
+    async def events():
+        try:
+            yield 'retry: 3000\n' + frame({'type': 'ready', 'people': people})
+            while True:
+                try:
+                    event = await asyncio.wait_for(subscriber.queue.get(), LIVE_KEEPALIVE)
+                except asyncio.TimeoutError:
+                    try:  # un rôle retiré ou un jeton expiré ferme le flux ; le Studio se reconnecte s'il le peut encore
+                        await run_in_threadpool(service.live_check, who, universe_id)
+                    except DomainError:
+                        return
+                    yield ': keepalive\n\n'
+                    continue
+                if event is None or await request.is_disconnected():
+                    return
+                yield frame(event)
+        finally:
+            live.HUB.unsubscribe(subscriber)
+    return StreamingResponse(events(), media_type='text/event-stream',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
 
 
 @router.post('/universes/{slug}/assistant')

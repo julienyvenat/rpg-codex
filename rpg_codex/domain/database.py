@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
+from .models import (DEFAULT_WALL_HEIGHT, Entity, HistoryEntry, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, ScenarioPosition, SchemaVersion, Song, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -44,6 +44,7 @@ MIGRATION_TABLES = {
     26: (),  # fiche « direction artistique » complète, CDC Direction artistique par univers, lot 0 (DAU-1, DAU-2)
     27: ("codex_share", "codex_share_recipient", "codex_shared_campaign"),  # partage d'univers, lot 0 (PU-1 à PU-4)
     28: ("codex_world", "codex_world_campaign", "codex_world_event"),  # monde partagé, lot 3 (PU-8 à PU-12)
+    29: ("codex_history",),  # co-création, lot 2 (PU-17 à PU-21) : historique, propositions des contributeurs
 }
 
 
@@ -567,6 +568,31 @@ def _prepared_loot_v17(connection):
             raise ValueError("Prepared element migration did not preserve the data")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 29 (CDC « Partage d'univers, monde partagé et co-création », lot 2) : historique des modifications (PU-19) ;
+# propositions des contributeurs dans la file de l'avant / après (PU-17) : création possible, provenance et nom.
+# ---------------------------------------------------------------------------------------------------------------------
+def _cocreation_v29(connection):
+    table = PendingChange.__table__
+    present = {value["name"] for value in inspect(connection).get_columns(table.name)}
+    added = {"origin": "'ai'", "proposed_by_name": "NULL"}  # les propositions existantes viennent toutes de l'IA
+    if connection.dialect.name == "postgresql":
+        for name, kind in (("origin", "VARCHAR(20) NOT NULL DEFAULT 'ai'"), ("proposed_by_name", "VARCHAR(100)")):
+            if name not in present:
+                connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {name} {kind}")
+        check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_pending_operation")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT codex_pending_operation")
+        connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT codex_pending_operation CHECK ({check.sqltext})")
+    else:
+        quote = connection.dialect.identifier_preparer.quote
+        before = _count(connection, table.name)
+        _sqlite_rebuild(connection, table, ", ".join(quote(column.name) if column.name in present else added[column.name]
+                                                     for column in table.columns))
+        if _count(connection, table.name) != before:
+            raise ValueError("Pending change migration did not preserve the data")
+    HistoryEntry.__table__.create(connection)
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -617,6 +643,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _songs_v25(connection)
             elif version == 26:
                 _art_direction_v26(connection)
+            elif version == 29:
+                _cocreation_v29(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":
