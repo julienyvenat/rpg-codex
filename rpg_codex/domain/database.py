@@ -12,9 +12,9 @@ from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, Entity, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
-                     ReservedId, ScenarioPosition, SchemaVersion, Song, UniverseMap, UniverseTask, WriteJournal, utc_now)
+                     ReservedId, ScenarioPosition, SchemaVersion, Song, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -44,6 +44,7 @@ MIGRATION_TABLES = {
     26: (),  # fiche « direction artistique » complète, CDC Direction artistique par univers, lot 0 (DAU-1, DAU-2)
     27: ("codex_share", "codex_share_recipient", "codex_shared_campaign"),  # partage d'univers, lot 0 (PU-1 à PU-4)
     28: ("codex_world", "codex_world_campaign", "codex_world_event"),  # monde partagé, lot 3 (PU-8 à PU-12)
+    29: (),  # systèmes compatibles d'un univers, CDC Systèmes de règles multiples, lot 3 (SR-6)
 }
 
 
@@ -551,6 +552,19 @@ def _art_direction_v26(connection):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Migration 29 (CDC « Systèmes de règles multiples », lot 3) : systèmes compatibles d'un univers (SR-6). Chaque univers
+# existant se joue avec sa seule édition ; une base créée d'un coup porte déjà la colonne (table univers du modèle courant).
+# ---------------------------------------------------------------------------------------------------------------------
+def _universe_editions_v29(connection):
+    if "editions" not in {value["name"] for value in inspect(connection).get_columns("codex_universe")}:
+        connection.exec_driver_sql("ALTER TABLE codex_universe ADD COLUMN editions JSON")
+    table = Universe.__table__
+    for universe_id, edition_id, editions in connection.execute(select(table.c.id, table.c.edition_id, table.c.editions)).all():
+        if editions is None:
+            connection.execute(table.update().where(table.c.id == universe_id).values(editions=[edition_id]))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Migration 17 (CDC « Butin, inventaire de groupe et commerce », lot 2) : type d'élément préparé « loot » (BU-8, BU-9).
 # Migration 18 (lot 4) rejoue la même reconstruction pour le type « merchant » (BU-15).
 # ---------------------------------------------------------------------------------------------------------------------
@@ -617,6 +631,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _songs_v25(connection)
             elif version == 26:
                 _art_direction_v26(connection)
+            elif version == 29:
+                _universe_editions_v29(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

@@ -31,7 +31,7 @@ from .schemas import EntityPatch, RelationPatch, StrictModel, UniversePatch
 
 MODELS = {"universe": Universe, "entity": Entity, "relation": Relation, "map": UniverseMap}
 # Champs modifiables (avant / après) : ce que l'IA et le Studio écrivent.
-EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system"),
+EDITABLE = {"universe": ("name", "description", "edition_id", "rules_system", "editions"),
             "map": ("name", "visibility", "world", "level", "areas", "places", "walls", "lights", "difficult_terrain", "elevation_zones", "wall_height"),
             "entity": tuple(name for name in ENTITY_FIELDS if name not in ("id", "universe_id", "type")),
             "relation": tuple(name for name in RELATION_FIELDS if name not in ("id", "universe_id"))}

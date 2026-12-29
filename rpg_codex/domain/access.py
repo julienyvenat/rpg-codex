@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from copy import copy, deepcopy
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from sqlmodel import select
 from rpg_codex.core.actor import VerifiedActor
 from rpg_kit.identity import InvalidIdentity, SERVICE_NAMES
 from rpg_codex.core.membership import UnavailableMembership
+from rpg_codex.core.observability import LOGGER
 from rpg_codex.core.rules import UnavailableRules, apply_overrides
 from .database import current_version
 from .house_rules import HouseRulesMixin
@@ -36,7 +38,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
                     WorldMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -416,7 +418,8 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             if bilingual and mode != 'full':
                 raise DomainError('forbidden')
             values = resource.model_dump() if mode == "full" else {
-                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id, "rules_system": resource.rules_system}
+                "id": resource.id, "name": resource.name, "edition_id": resource.edition_id, "rules_system": resource.rules_system,
+                "editions": resource.editions or [resource.edition_id]}
             return {**(values if bilingual else self._localize(values, lang)), "lang": lang}
 
     @routed
@@ -478,7 +481,8 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                         continue
                     raise
                 fields = universe.model_dump() if mode == "full" else {
-                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id, "rules_system": universe.rules_system}
+                    "id": universe.id, "name": universe.name, "edition_id": universe.edition_id, "rules_system": universe.rules_system,
+                    "editions": universe.editions or [universe.edition_id]}
                 if mode != "full" and campaign_ref is None and self._recipient(session, actor, universe):
                     # Univers reçu (PU-1) : son créateur reste crédité (PU-13).
                     fields.update(description=universe.description, owner_sub=universe.owner_sub, shared=True)
@@ -565,6 +569,44 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 if not (row.data.get("stat_block") or row.data.get("rules_ref"))]
         value = {"universe": result, "previous_rules_system": declared, "to_link": to_link}
         return value if pending is None else {**value, "pending_change": pending}
+
+    def attach_arrived_rules(self):
+        """Rattache chaque univers en texte seul à son système dès que rpg-rules en publie le module (SR-9, UC-24).
+
+        Le système nommé par le créateur (`rules_system`) doit désigner une seule édition de rpg-rules, par son nom, celui
+        de son système ou leur identifiant (casse, accents et ponctuation ignorés ; « Starfinder » désigne aussi
+        « Starfinder 2e »). Plusieurs éditions possibles : rien n'est rattaché, le créateur choisit avec
+        attach_rules_system. Écriture du service, hors journal d'annulation ; les campagnes déjà créées gardent leur
+        édition (SR-7). Rend les univers rattachés."""
+        with self.repository.transaction() as session:
+            versions = select(UniverseVersion.universe_id)
+            waiting = [(row.id, row.revision, row.rules_system) for row in session.exec(select(Universe).where(
+                Universe.edition_id == TEXT_ONLY_EDITION, Universe.id.not_in(versions)).order_by(Universe.id))]
+        if not waiting:
+            return []
+        names = {}
+        for lang in ("en", "fr"):
+            systems = self.rules.systems(lang)
+            for edition in self.rules.editions(lang)["items"]:
+                if not edition.get("text_only") and edition["id"] != TEXT_ONLY_EDITION:
+                    names.setdefault(edition["id"], set()).update(
+                        (edition["id"], edition["name"], edition.get("system_id"), systems.get(edition.get("system_id"))))
+        attached = []
+        for universe_id, revision, declared in waiting:
+            matches = sorted(edition_id for edition_id, known in names.items()
+                             if any(_designates(declared, name) for name in known if name))
+            if len(matches) != 1:
+                continue
+            try:
+                with self.repository.transaction() as session:
+                    self.repository.update_universe(universe_id, UniversePatch(expected_revision=revision, edition_id=matches[0]))
+                    self._prepare_after_universe(session, universe_id)
+            except DomainError as error:  # modifié entre-temps : nouvel essai au prochain passage
+                LOGGER.warning("Rules attachment deferred", extra={"code": error.code})
+                continue
+            LOGGER.info("Rules system attached")
+            attached.append({"universe_id": universe_id, "edition_id": matches[0], "previous_rules_system": declared})
+        return attached
 
     @staticmethod
     def _rules_bindings(entity_type, data):
@@ -1246,3 +1288,16 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         self._base_only(actor, universe_id, campaign_ref)
         return ArchiveService(self).import_archive(actor, universe_id, payload, dry_run=dry_run,
             expected_revisions=expected_revisions, restore_consent=restore_consent, campaign_ref=campaign_ref)
+
+
+def _words(text):
+    plain = "".join(char for char in unicodedata.normalize("NFKD", text) if not unicodedata.combining(char))
+    return " ".join(re.sub(r"[^0-9a-z]+", " ", plain.casefold()).split())
+
+
+def _designates(declared, name):
+    """Le système nommé par le créateur désigne ce nom : égal, début de nom (« Starfinder » pour « Starfinder 2e ») ou
+    même suite de lettres et chiffres (« SF2e » pour « sf2e »)."""
+    wanted, known = _words(declared or ""), _words(name)
+    return bool(wanted) and (known == wanted or known.startswith(wanted + " ")
+                             or known.replace(" ", "") == wanted.replace(" ", ""))

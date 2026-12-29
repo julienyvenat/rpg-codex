@@ -17,7 +17,7 @@ from .database import current_version, index_job_id
 from .models import (Entity, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
                      Provenance, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
-                      UniverseCreate, UniversePatch, rules_system_issue)
+                      UniverseCreate, UniversePatch, editions_issue, rules_system_issue)
 
 
 PARENTS = {"act": ("scenario_id", "scenario"), "scene": ("act_id", "act"),
@@ -29,7 +29,7 @@ def current_version_in_session(session):
 
 
 # Contenu éditable d'un élément, tel que le journal d'annulation et l'avant / après le conservent (univers par chat, lot 5).
-UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description", "rules_system")
+UNIVERSE_FIELDS = ("id", "owner_sub", "edition_id", "name", "description", "rules_system", "editions")
 ENTITY_FIELDS = tuple(EntityCreate.model_fields)
 RELATION_FIELDS = tuple(RelationCreate.model_fields)
 
@@ -79,7 +79,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -158,8 +158,10 @@ class Repository:
             resource = self._universe(session, universe_id)
             before = snapshot(resource)
             changes = patch.model_dump(exclude_unset=True, exclude={"expected_revision"})
-            if any(changes.get(field, "missing") is None for field in ("name", "edition_id")):
+            if any(changes.get(field, "missing") is None for field in ("name", "edition_id", "editions")):
                 raise DomainError("validation_error")
+            if "editions" in changes and current_version_in_session(session) < 29:
+                raise DomainError("schema_not_initialized")
             if changes.get("rules_system") is not None and current_version_in_session(session) < 13:
                 raise DomainError("schema_not_initialized")
             # Leaving text-only (late attachment, UC-24) forgets the declared system unless the patch names one.
@@ -170,6 +172,14 @@ class Repository:
                                        changes.get("rules_system", resource.rules_system))
             if issue:
                 raise DomainError("validation_error", [detail("rules_system", "rules_system_mismatch", issue)])
+            # Changing the edition replaces it among the compatible systems (SR-6) unless the patch lists them.
+            current = resource.editions or [resource.edition_id]
+            if patch.edition_id and patch.edition_id != resource.edition_id and "editions" not in changes:
+                changes["editions"] = list(dict.fromkeys(patch.edition_id if value == resource.edition_id else value
+                                                         for value in current))
+            issue = editions_issue(changes.get("edition_id", resource.edition_id), changes.get("editions", current))
+            if issue:
+                raise DomainError("validation_error", [detail("editions", "editions_mismatch", issue)])
             # Edition migration of referenced rules is delivered by ticket 05.
             if patch.edition_id and patch.edition_id != resource.edition_id:
                 for entity in session.exec(select(Entity).where(Entity.universe_id == universe_id)):

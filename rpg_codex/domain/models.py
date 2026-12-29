@@ -43,6 +43,8 @@ class Universe(Versioned, table=True):
     description: dict | None = Field(default=None, sa_column=Column(JSON))
     # Système de règles absent de la plateforme, nommé par le créateur (édition « text-only » seulement, migration 13).
     rules_system: str | None = Field(default=None, max_length=100)
+    # Systèmes compatibles (SR-6), `edition_id` compris : la campagne en choisit un à sa création (migration 29).
+    editions: list | None = Field(default=None, sa_column=Column(JSON))
 
 
 class Entity(Versioned, table=True):

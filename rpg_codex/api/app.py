@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import threading
@@ -35,12 +36,25 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts,
             allowed_origins=["http://localhost:*", "http://127.0.0.1:*"]))
 
+    async def attach_rules():
+        """Univers en texte seul rattachés dès que rpg-rules publie leur système (SR-9) : au démarrage, puis à intervalle."""
+        from starlette.concurrency import run_in_threadpool
+        while True:
+            try:
+                await run_in_threadpool(lambda: runtime.get().attach_arrived_rules())
+            except Exception as error:  # règles ou base injoignables : nouvel essai au prochain passage
+                LOGGER.warning('Rules attachment failed', extra={'code': getattr(error, 'code', type(error).__name__)})
+            await asyncio.sleep(settings.rules_attach_seconds)
+
     @asynccontextmanager
     async def lifespan(app):
+        attaching = asyncio.create_task(attach_rules()) if settings.rules_origin and settings.rules_attach_seconds else None
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
         finally:
+            if attaching is not None:
+                attaching.cancel()
             runtime.close()
 
     app = FastAPI(title="rpg-codex", version="0.1.0", docs_url="/api/docs", redoc_url=None,

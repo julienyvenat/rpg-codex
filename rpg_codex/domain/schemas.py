@@ -16,6 +16,8 @@ RelationKind = Literal["contains", "member_of", "located_in", "knows", "allied_w
 # par chat », UC-23). Le système choisi est alors nommé dans `rules_system` ; la table renvoie tout au MJ.
 TEXT_ONLY_EDITION = "text-only"
 RulesSystemName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+# Systèmes compatibles d'un univers (CDC « Systèmes de règles multiples », SR-6) : chaque campagne en choisit un (SR-7).
+MAX_EDITIONS = 8
 
 
 class StrictModel(BaseModel):
@@ -401,6 +403,17 @@ def rules_system_issue(edition_id, rules_system):
     return None
 
 
+def editions_issue(edition_id, editions):
+    """Systèmes compatibles (SR-6) : l'édition de l'univers en fait partie ; un univers en texte seul n'en a pas d'autre."""
+    if len(editions) != len(set(editions)) or not 1 <= len(editions) <= MAX_EDITIONS:
+        return f"editions lists 1 to {MAX_EDITIONS} distinct rules editions."
+    if edition_id not in editions:
+        return "editions must include the edition_id of the universe (the edition its rules references use)."
+    if TEXT_ONLY_EDITION in editions and editions != [TEXT_ONLY_EDITION]:
+        return "A text-only universe plays with no other edition; attach the rules system first (attach_rules_system)."
+    return None
+
+
 class UniverseCreate(StrictModel):
     id: LocalId
     owner_sub: UserSub
@@ -408,12 +421,15 @@ class UniverseCreate(StrictModel):
     name: Localized
     description: Localized | None = None
     rules_system: RulesSystemName | None = None
+    editions: list[EditionId] | None = None
 
     @model_validator(mode="after")
     def universe_id(self):
         if not self.id.startswith("universe/"):
             raise ValueError("Expected a universe id")
-        issue = rules_system_issue(self.edition_id, self.rules_system)
+        if self.editions is None:
+            self.editions = [self.edition_id]
+        issue = rules_system_issue(self.edition_id, self.rules_system) or editions_issue(self.edition_id, self.editions)
         if issue:
             raise ValueError(issue)
         return self
@@ -425,6 +441,7 @@ class UniversePatch(StrictModel):
     description: Localized | None = None
     edition_id: EditionId | None = None
     rules_system: RulesSystemName | None = None
+    editions: list[EditionId] | None = None
 
 
 class EntityCreate(StrictModel):
