@@ -331,7 +331,9 @@ class SharingMixin:
                 try:
                     value = challenge(self.rules, reference)
                 except DomainError as error:
-                    rules["down"] = error.code == "service_unavailable"
+                    if error.code == "service_unavailable":
+                        rules["down"] = True
+                        return None
                     value = None
                 except (KeyError, TypeError):
                     value = None
