@@ -246,3 +246,58 @@ def test_migration_31_adds_the_library_columns(engine):  # noqa: F811
     with engine.connect() as connection:
         assert connection.exec_driver_sql("SELECT genre, cover FROM codex_universe").all() == [(None, None)]
         assert connection.exec_driver_sql("SELECT level, withdrawn_at FROM codex_share").all() == [("public", None)]
+
+
+def test_a_withdrawn_scenario_stays_withdrawn_after_delete_and_restore(library, actors):
+    from rpg_codex.domain.cocreation import HistoryRestore
+    access, owner = library
+    admin = actors("user/admin", campaigns={}, roles=["admin"])
+    member = actors("user/member", campaigns={})
+    for slug in ("solo", "other"):
+        entity(owner, access, f"scenario/{slug}", "scenario", {"summary": {"en": slug, "fr": None}})
+        access.set_sharing(owner, U, "public", scenario_id=f"scenario/{slug}")
+    access.withdraw(admin, U, True, scenario_id="scenario/solo")
+    for _ in range(2):  # supprimé puis restauré deux fois : le retrait tient
+        revision = access.get_entity(owner, U, "scenario/solo")["revision"]
+        access.delete_entity(owner, U, "scenario/solo", revision)
+        assert "scenario/solo" not in {s["scenario_id"] for s in access.get_sharing(owner, U)["scenarios"]}
+        history = access.list_history(owner, U, resource_id="scenario/solo")["items"]
+        access.restore_history(owner, U, max(h["seq"] for h in history if h["operation"] == "delete"),
+                               HistoryRestore(expected_revision=None))
+    with failure("conflict"):
+        access.set_sharing(owner, U, "public", scenario_id="scenario/solo")
+    assert [s["id"] for s in access.library(member)["items"][0]["scenarios"]] == ["scenario/other", "scenario/rescue"]
+    # Un scénario jamais retiré emporte toujours son partage quand il est supprimé.
+    access.delete_entity(owner, U, "scenario/other", access.get_entity(owner, U, "scenario/other")["revision"])
+    from rpg_codex.domain.models import Share
+    with access.repository.transaction() as session:
+        assert session.get(Share, (U, "scenario/other")) is None
+
+
+def test_restoring_an_older_history_entry_keeps_genre_and_cover(library, actors):
+    from rpg_codex.domain.cocreation import HistoryRestore
+    from rpg_codex.domain.models import HistoryEntry
+    from sqlmodel import select
+    access, owner = library
+    universe = access.get_universe(owner, U, bilingual=True)
+    access.update_universe(owner, U, UniversePatch(expected_revision=universe["revision"],
+                                                   description={"en": "New", "fr": None}))
+    with access.repository.transaction() as session:  # instantané écrit avant la migration 31 : sans genre ni cover
+        entry = session.exec(select(HistoryEntry).where(HistoryEntry.resource_id == U).order_by(
+            HistoryEntry.seq.desc())).first()
+        entry.before = {key: value for key, value in entry.before.items() if key not in ("genre", "cover")}
+        session.add(entry)
+        seq = entry.seq
+    access.restore_history(owner, U, seq, HistoryRestore(expected_revision=universe["revision"] + 1))
+    restored = access.get_universe(owner, U)
+    assert restored["genre"] == ["fantasy", "intrigue"] and restored["cover"] == COVER
+
+
+def test_library_stops_asking_rules_once_it_is_down(library, actors):
+    access, owner = library
+    entity(owner, access, "encounter/ogres", "encounter", {"scene_id": "scene/tower", "position": 2, "creatures": [
+        {"rules_ref": {"ref": "rules:monster/ogre", "edition_id": "dnd5e-srd-5.2.1"}, "count": 2}]})
+    access.rules.unavailable = True
+    calls = len(access.rules.calls)
+    card = access.library(actors("user/member", campaigns={}))["items"][0]
+    assert card["recommended_level"] is None and len(access.rules.calls) - calls == 1

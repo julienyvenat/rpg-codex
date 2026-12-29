@@ -138,7 +138,9 @@ class SharingMixin:
         with self.repository.transaction() as session:
             self._owner(session, actor, universe_id)
             self._share_resource(session, universe_id, "")
-            levels = {row.resource_id: row.level for row in session.exec(select(Share).where(Share.universe_id == universe_id))}
+            existing = set(session.exec(select(Entity.id).where(Entity.universe_id == universe_id, Entity.type == "scenario")))
+            levels = {row.resource_id: row.level for row in session.exec(select(Share).where(Share.universe_id == universe_id))
+                      if not row.resource_id or row.resource_id in existing}  # sans la marque d'un scénario retiré supprimé
             recipients = {}
             for row in session.exec(select(ShareRecipient).where(ShareRecipient.universe_id == universe_id)
                                     .order_by(ShareRecipient.user_sub)):
@@ -192,12 +194,17 @@ class SharingMixin:
                 raise DomainError("not_found")
             session.delete(row)
 
-    @staticmethod
-    def _forget_shares(session, universe_id, resource_id):
-        """Un scénario supprimé emporte son partage."""
+    @classmethod
+    def _forget_shares(cls, session, universe_id, resource_id):
+        """Un scénario supprimé emporte son partage ; retiré par la modération, il garde sa marque (privé) : restauré
+        depuis l'historique, l'annulation ou une archive, il ne redevient pas publiable."""
         for model in (Share, ShareRecipient):
             for row in session.exec(select(model).where(model.universe_id == universe_id, model.resource_id == resource_id)):
-                session.delete(row)
+                if model is Share and cls._withdrawn(session, row):
+                    row.level = "private"
+                    session.add(row)
+                else:
+                    session.delete(row)
 
     # ---- retrait par la modération (lot 4 : PU-24) ----
     @staticmethod
@@ -277,9 +284,10 @@ class SharingMixin:
             page = self._page(cards, limit, offset, lang)
             creatures = {card["id"]: self._public_encounters(session, card["id"], {value["id"] for value in card["scenarios"]})
                          for card in page["items"]}
-        # rpg-rules (facteurs de puissance) est lu hors de la transaction.
+        # rpg-rules (facteurs de puissance) est lu hors de la transaction ; injoignable, il n'est plus interrogé.
+        rules = {"down": False}
         for card in page["items"]:
-            card["recommended_level"] = self._recommended_level(creatures[card["id"]])
+            card["recommended_level"] = self._recommended_level(creatures[card["id"]], rules)
         return {**page, "items": self._localize(page["items"], lang), "orphan_scenarios": self._localize(orphans, lang)}
 
     @staticmethod
@@ -311,15 +319,21 @@ class SharingMixin:
                     break
         return values
 
-    def _recommended_level(self, encounters):
-        """Niveau conseillé de départ : celui de la rencontre la plus faible (règle du tableau de bord, UC-13)."""
+    def _recommended_level(self, encounters, rules):
+        """Niveau conseillé de départ : celui de la rencontre la plus faible (règle du tableau de bord, UC-13) ; None si
+        rpg-rules ne répond pas."""
         levels = []
         for creatures in encounters:
             values = []
             for reference in creatures:
+                if rules["down"]:
+                    return None
                 try:
                     value = challenge(self.rules, reference)
-                except (DomainError, KeyError, TypeError):
+                except DomainError as error:
+                    rules["down"] = error.code == "service_unavailable"
+                    value = None
+                except (KeyError, TypeError):
                     value = None
                 if value is not None:
                     values.append(value)
