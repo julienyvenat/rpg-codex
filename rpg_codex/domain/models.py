@@ -113,6 +113,36 @@ class CampaignUniverse(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
 
 
+class Share(SQLModel, table=True):
+    """Niveau de partage d'un univers (``resource_id`` vide) ou d'un de ses scénarios, partagé à part (CDC « Partage
+    d'univers », PU-1, PU-3). Sans ligne : privé. Règles dans domain/sharing.py."""
+    __tablename__ = "codex_share"
+    __table_args__ = (CheckConstraint("level IN ('private','people','public')", name="codex_share_level"),)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    resource_id: str = Field(primary_key=True, default="", max_length=200)
+    level: str = "private"
+    updated_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class ShareRecipient(SQLModel, table=True):
+    """Personne choisie qui reçoit l'univers ou le scénario (niveau ``people``)."""
+    __tablename__ = "codex_share_recipient"
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    resource_id: str = Field(primary_key=True, default="", max_length=200)
+    user_sub: str = Field(primary_key=True, max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class SharedCampaign(SQLModel, table=True):
+    """Campagne d'un membre qui a reçu l'univers : elle ne lit que sa version, copiée sans les scénarios qui ne lui sont
+    pas partagés ; ``linked_by`` est son MJ au rattachement, celui pour qui ces scénarios sont choisis."""
+    __tablename__ = "codex_shared_campaign"
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id")
+    linked_by: str = Field(max_length=200)
+    created_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
 class Revelation(SQLModel, table=True):
     __tablename__ = "codex_revelation"
     __table_args__ = (

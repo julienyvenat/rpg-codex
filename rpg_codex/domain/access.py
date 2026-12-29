@@ -20,20 +20,21 @@ from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
 from .pending import PendingMixin
+from .sharing import SharingMixin
 from .tasks import TasksMixin
 from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
 from .visual_effects import VisualEffectsMixin
-from .models import CampaignUniverse, Entity, PlaceKnowledge, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
+from .models import CampaignUniverse, Entity, PlaceKnowledge, SharedCampaign, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
 from .repository import DomainError, PARENTS, Repository, current_version_in_session, detail
 from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest, Source,
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
-                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin):
+                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -136,11 +137,19 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             policy_id = version.base_id
         if actor.universe_scope is not None and (policy_id != actor.universe_scope or campaign_ref is not None):
             raise DomainError("not_found")  # jeton de la passerelle Claude limité à un univers, sans campagne
+        shared = None
         if campaign_ref is not None:
             self._campaign(campaign_ref)
             if session.get(CampaignUniverse, (campaign_ref, policy_id)) is None:
                 raise DomainError("not_found")
+            shared = self._shared_campaign(session, campaign_ref, policy_id)
+            if shared is not None:
+                # Campagne d'un membre qui a reçu l'univers : les scénarios qu'il n'a pas reçus n'existent pas pour elle (PU-3).
+                self._hide(session, self.repository._universe(session, policy_id), shared.linked_by)
         owner = actor.token_use == "user" and actor.sub == universe.owner_sub
+        # Le créateur joueur dans une campagne (la sienne ou celle d'un membre qui a reçu l'univers) : vue joueur (PU-6).
+        if owner and (shared is not None or campaign_ref is not None and actor.campaigns.get(campaign_ref) == "player"):
+            owner = False
         if owner:
             if operation != "read":
                 self._current(actor, campaign_ref, role="gm" if campaign_ref else None)
@@ -152,6 +161,8 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             if operation != "read":
                 self._current(actor)
             return universe, self._narrow(operation, "full")
+        if campaign_ref is None and operation == "read" and version is None and self._recipient(session, actor, universe):
+            return universe, "player"  # membre qui reçoit l'univers, hors campagne : le catalogue seulement (sharing.py)
         if campaign_ref is None or actor.campaigns.get(campaign_ref) not in ("gm", "player"):
             raise DomainError("not_found")
         if actor.token_use == "service":
@@ -161,9 +172,10 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             self._current(actor, campaign_ref, role="gm")
             return universe, self._narrow(operation, "full")
         grant = session.get(UniverseGMGrant, (policy_id, actor.sub))
-        if actor.campaigns.get(campaign_ref) == "gm" and grant is not None:
-            # Dans la version de sa campagne, le MJ autorisé improvise et révèle sans toucher la base (MC-14).
-            if operation != "read" and not grant.can_edit and version is None:
+        if actor.campaigns.get(campaign_ref) == "gm" and (grant is not None or shared is not None):
+            # Dans la version de sa campagne, le MJ autorisé improvise et révèle sans toucher la base (MC-14) ; le MJ d'une
+            # campagne qui a reçu l'univers le joue tel quel : jamais d'écriture dans l'original.
+            if operation != "read" and version is None and (shared is not None or not grant.can_edit):
                 raise DomainError("forbidden")
             self._current(actor, campaign_ref, role="gm")
             return universe, self._narrow(operation, "full")
@@ -181,6 +193,38 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             self._current(actor)
             self._author(session, actor)
         return universe
+
+    def _linker(self, session, actor, universe_id):
+        """Qui peut rattacher une campagne : le créateur, ou un membre qui reçoit l'univers (PU-1). (univers, reçu ?)"""
+        try:
+            return self._owner(session, actor, universe_id, write=True), False
+        except DomainError as error:
+            if error.code != "not_found":
+                raise
+        self._actor(actor, "write")
+        universe = self.repository._universe(session, universe_id)
+        if self._version_of(session, universe_id) is not None or not self._recipient(session, actor, universe):
+            raise DomainError("not_found")
+        self._current(actor)
+        self._author(session, actor)
+        return universe, True
+
+    def _campaign_manager(self, session, actor, universe_id, campaign_ref):
+        """Le créateur, ou le MJ de la campagne qui a reçu l'univers, pour les réglages de CETTE campagne seulement.
+        Renvoie le rattachement partagé de la campagne, s'il existe."""
+        try:
+            self._owner(session, actor, universe_id, write=True)
+            return self._shared_campaign(session, campaign_ref, universe_id)
+        except DomainError as error:
+            if error.code != "not_found":
+                raise
+        shared = self._shared_campaign(session, campaign_ref, universe_id) if isinstance(campaign_ref, str) else None
+        if (shared is None or actor.token_use != "user" or actor.universe_scope is not None
+                or actor.campaigns.get(campaign_ref) != "gm"):
+            raise DomainError("not_found")
+        self._current(actor, campaign_ref, role="gm")
+        self._author(session, actor)
+        return shared
 
     @staticmethod
     def _lang(lang):
@@ -431,6 +475,9 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     raise
                 fields = universe.model_dump() if mode == "full" else {
                     "id": universe.id, "name": universe.name, "edition_id": universe.edition_id, "rules_system": universe.rules_system}
+                if mode != "full" and campaign_ref is None and self._recipient(session, actor, universe):
+                    # Univers reçu (PU-1) : son créateur reste crédité (PU-13).
+                    fields.update(description=universe.description, owner_sub=universe.owner_sub, shared=True)
                 values.append({**self._localize(fields, lang), "lang": lang})
         return self._page(values, limit, offset, lang)
 
@@ -675,6 +722,8 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 raise
             self._forget_entity(session, universe_id, resource)
             self._forget_tasks(session, universe_id, entity_id)
+            if resource.type == "scenario" and self._sharing_ready(session):
+                self._forget_shares(session, universe_id, entity_id)
 
     @routed
     def get_entity(self, actor, universe_id, entity_id, *, campaign_ref=None, lang="en", bilingual=False, resolve_rules=False):
@@ -701,9 +750,13 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         if improvised is not None and type(improvised) is not bool:
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
-            _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
+            universe, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             if improvised is not None and mode != "full":
                 raise DomainError("forbidden")  # la marque d'improvisation est une information MJ
+            if mode != "full" and campaign_ref is None and self._recipient(session, actor, universe):
+                # Univers reçu, hors campagne : les scénarios partagés à part avec le membre, pour choisir sa partie (PU-3).
+                catalog = self._catalog_scenarios(session, actor, universe, lang) if not types or "scenario" in types else []
+                return self._page(catalog if not tags else [], limit, offset, lang)
             marked = self._improvised_ids(session, universe_id) if improvised is not None else set()
             values = []
             for resource in session.exec(select(Entity).where(Entity.universe_id == universe_id).order_by(Entity.id)):
@@ -829,7 +882,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         if source_campaign_ref == campaign_ref:
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
-            universe = self._owner(session, actor, universe_id, write=True)
+            universe, received = self._linker(session, actor, universe_id)
             if actor.campaigns.get(campaign_ref) != "gm":
                 raise DomainError("forbidden")
             self._current(actor, campaign_ref, role="gm")
@@ -838,6 +891,20 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     raise DomainError("forbidden")
                 self._current(actor, source_campaign_ref, role="gm")
             value = session.get(CampaignUniverse, (campaign_ref, universe_id))
+            if received:
+                # Univers reçu (PU-3) : la campagne a toujours sa version, copiée sans les scénarios non reçus ; elle
+                # repart de la base ou d'une autre campagne de ce membre qui a reçu l'univers.
+                shared = self._shared_campaign(session, campaign_ref, universe_id)
+                source = self._shared_campaign(session, source_campaign_ref, universe_id)
+                if value is not None and (shared is None or shared.linked_by != actor.sub) \
+                        or source_campaign_ref is not None and (source is None or source.linked_by != actor.sub):
+                    raise DomainError("forbidden")
+                if shared is None:
+                    session.add(SharedCampaign(campaign_ref=campaign_ref, universe_id=universe_id, linked_by=actor.sub))
+                self._hide(session, universe, actor.sub)
+                version_from = version_from or "base"
+            elif self._shared_campaign(session, campaign_ref, universe_id) is not None:
+                raise DomainError("forbidden")
             if value is None:
                 value = CampaignUniverse(campaign_ref=campaign_ref, universe_id=universe_id)
                 session.add(value)
@@ -852,13 +919,15 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
         self._actor(actor, "write")
         self._campaign(campaign_ref)
         with self.repository.transaction() as session:
-            self._owner(session, actor, universe_id, write=True)
+            shared = self._campaign_manager(session, actor, universe_id, campaign_ref)
             value = session.get(CampaignUniverse, (campaign_ref, universe_id))
             if value is None:
                 raise DomainError("not_found")
             if actor.campaigns.get(campaign_ref) != "gm":
                 raise DomainError("forbidden")
             self._current(actor, campaign_ref, role="gm")
+            if shared is not None:
+                session.delete(shared)
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref)):
                 self._delete_revelation(session, revelation)
@@ -902,7 +971,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 or len(set(operations)) != len(operations)):
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
-            self._owner(session, actor, universe_id, write=True)
+            self._campaign_manager(session, actor, universe_id, campaign_ref)
             if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
                 raise DomainError("not_found")
             if actor.campaigns.get(campaign_ref) != "gm":
@@ -920,7 +989,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
     def revoke_service(self, actor, universe_id, service_sub, campaign_ref):
         self._actor(actor, "write")
         with self.repository.transaction() as session:
-            self._owner(session, actor, universe_id, write=True)
+            self._campaign_manager(session, actor, universe_id, campaign_ref)
             value = session.get(UniverseServiceGrant, (universe_id, service_sub, campaign_ref))
             if value is None:
                 raise DomainError("not_found")
