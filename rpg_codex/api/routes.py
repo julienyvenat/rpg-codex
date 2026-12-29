@@ -38,7 +38,7 @@ from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
                       NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
-                      SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, StartLocation, VersionSelection, BaseUpdateDecision,
+                      SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, UniverseCopyCreate, StartLocation, VersionSelection, BaseUpdateDecision,
                       Withdrawal, WorldEventProposals, WorldEventResolution, WorldEventValidation, WorldLink, WorldNewsSeen, WorldSet)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
@@ -242,7 +242,7 @@ def sharing(slug: Slug, who: Actor, service: Sharing) -> dict:
 
 @router.put('/universes/{slug}/sharing')
 def set_sharing(slug: Slug, value: ShareSet, who: Actor, service: Sharing) -> dict:
-    return service.set_sharing(who, uid(slug), value.level, scenario_id=value.scenario_id)
+    return service.set_sharing(who, uid(slug), value.level, scenario_id=value.scenario_id, copy_allowed=value.copy_allowed)
 
 
 @router.post('/universes/{slug}/sharing/recipients', status_code=201)
@@ -339,6 +339,24 @@ def world_news(slug: Slug, who: Actor, service: Sharing, campaign_ref: CampaignQ
 @router.post('/universes/{slug}/world/news/seen')
 def mark_world_news_seen(slug: Slug, value: WorldNewsSeen, who: Actor, service: Sharing, campaign_ref: CampaignQuery) -> dict:
     return service.mark_world_news_seen(who, uid(slug), campaign_ref=campaign_ref, upto_seq=value.upto_seq)
+
+
+@router.post('/universes/{slug}/copies', status_code=201)
+def copy_universe(slug: Slug, value: UniverseCopyCreate, who: Actor, service: Sharing) -> dict:
+    """Copie à soi d'un univers reçu, si son créateur l'autorise (PU-14)."""
+    return service.copy_universe(who, uid(slug), value.id)
+
+
+@router.get('/universes/{slug}/copy-updates')
+def copy_updates(slug: Slug, who: Actor, service: Sharing, lang: Lang = 'en') -> dict:
+    """Améliorations de l'univers copié proposées à la copie (PU-15)."""
+    return service.copy_updates(who, uid(slug), lang=lang)
+
+
+@router.post('/universes/{slug}/copy-updates')
+def decide_copy_updates(slug: Slug, value: BaseUpdateDecision, who: Actor, service: Sharing) -> dict:
+    """Accepte ou refuse des améliorations pour la copie ; jamais imposées (PU-15)."""
+    return service.decide_copy_updates(who, uid(slug), resource_ids=value.resource_ids, decision=value.decision)
 
 
 @router.get('/universes/{slug}/campaigns', response_model=PolicyPage[CampaignUniverse])

@@ -228,18 +228,18 @@ def test_archive_keeps_genre_and_cover(setup, actors, tmp_path):  # noqa: F811
     target.dispose()
 
 
-def test_migration_31_adds_the_library_columns(engine):  # noqa: F811
+def test_migration_32_adds_the_library_columns(engine):  # noqa: F811
     from sqlalchemy import inspect
     from rpg_codex.domain.database import current_version, migrate
-    assert migrate(engine, target_version=30) == 30
+    assert migrate(engine, target_version=31) == 31
     with engine.connect() as connection:
         connection.exec_driver_sql("INSERT INTO codex_universe (id, owner_sub, edition_id, name, revision, created_at, "
                                    "updated_at) VALUES ('universe/old', 'user/owner', 'dnd5e-srd-5.2.1', '{}', 1, "
                                    "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
-        connection.exec_driver_sql("INSERT INTO codex_share (universe_id, resource_id, level, updated_at) VALUES "
-                                   "('universe/old', '', 'public', CURRENT_TIMESTAMP)")
+        connection.exec_driver_sql("INSERT INTO codex_share (universe_id, resource_id, level, copy_allowed, updated_at) VALUES "
+                                   "('universe/old', '', 'public', false, CURRENT_TIMESTAMP)")
         connection.commit()
-    assert migrate(engine) == 31 and current_version(engine) == 31 and migrate(engine) == 31
+    assert migrate(engine) == 32 and current_version(engine) == 32 and migrate(engine) == 32
     columns = {table: {value["name"] for value in inspect(engine).get_columns(table)}
                for table in ("codex_universe", "codex_share")}
     assert {"genre", "cover"} <= columns["codex_universe"] and "withdrawn_at" in columns["codex_share"]
@@ -282,7 +282,7 @@ def test_restoring_an_older_history_entry_keeps_genre_and_cover(library, actors)
     universe = access.get_universe(owner, U, bilingual=True)
     access.update_universe(owner, U, UniversePatch(expected_revision=universe["revision"],
                                                    description={"en": "New", "fr": None}))
-    with access.repository.transaction() as session:  # instantané écrit avant la migration 31 : sans genre ni cover
+    with access.repository.transaction() as session:  # instantané écrit avant la migration 32 : sans genre ni cover
         entry = session.exec(select(HistoryEntry).where(HistoryEntry.resource_id == U).order_by(
             HistoryEntry.seq.desc())).first()
         entry.before = {key: value for key, value in entry.before.items() if key not in ("genre", "cover")}
@@ -301,3 +301,30 @@ def test_library_stops_asking_rules_once_it_is_down(library, actors):
     calls = len(access.rules.calls)
     card = access.library(actors("user/member", campaigns={}))["items"][0]
     assert card["recommended_level"] is None and len(access.rules.calls) - calls == 1
+
+
+def test_a_copy_made_before_the_withdrawal_cannot_be_published_either(library, actors):
+    access, owner = library
+    admin = actors("user/admin", campaigns={}, roles=["admin"])
+    friend = actors("user/friend", campaigns={FRIEND: "gm"})
+    member = actors("user/member", campaigns={})
+    access.set_sharing(owner, U, "public", copy_allowed=True)
+    access.copy_universe(friend, U, "universe/mine")
+    access.set_sharing(friend, "universe/mine", "public", copy_allowed=True)
+    access.set_sharing(friend, "universe/mine", "public", scenario_id="scenario/rescue")
+    access.copy_universe(member, "universe/mine", "universe/third")  # copie d'une copie
+    assert [i["id"] for i in access.library(member)["items"]] == ["universe/mine", U]
+
+    access.withdraw(admin, U, True, scenario_id="scenario/rescue")
+    assert access.library(member)["items"][0]["scenarios"] == []  # le scénario retiré, même dans la copie
+    access.withdraw(admin, U, True)
+    page = access.library(member)
+    assert page["items"] == [] and page["orphan_scenarios"] == []
+    for who, universe in ((friend, "universe/mine"), (member, "universe/third")):
+        with failure("conflict"):
+            access.set_sharing(who, universe, "public")
+        access.set_sharing(who, universe, "people")  # entre personnes choisies : permis
+    access.withdraw(admin, U, False)
+    access.withdraw(admin, U, False, scenario_id="scenario/rescue")
+    access.set_sharing(friend, "universe/mine", "public")
+    assert [i["id"] for i in access.library(member)["items"]] == ["universe/mine"]

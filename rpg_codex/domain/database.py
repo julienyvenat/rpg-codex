@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (DEFAULT_WALL_HEIGHT, Entity, HistoryEntry, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
+from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -46,7 +46,8 @@ MIGRATION_TABLES = {
     28: ("codex_world", "codex_world_campaign", "codex_world_event"),  # monde partagé, lot 3 (PU-8 à PU-12)
     29: ("codex_text_only_wait", "codex_rules_edition"),  # systèmes compatibles, rattachement (CDC Systèmes de règles, lot 3)
     30: ("codex_history",),  # co-création, lot 2 (PU-17 à PU-21) : historique, propositions des contributeurs
-    31: (),  # bibliothèque publique, lot 4 (PU-22, PU-24) : genre et illustration de l'univers, retrait par la modération
+    31: ("codex_universe_copy", "codex_copy_baseline"),  # copies d'univers partagé, lot 1 (PU-13 à PU-16)
+    32: (),  # bibliothèque publique, lot 4 (PU-22, PU-24) : genre et illustration de l'univers, retrait par la modération
 }
 
 
@@ -616,7 +617,18 @@ def _cocreation_v30(connection):
     HistoryEntry.__table__.create(connection)
 
 
-def _library_v31(connection):
+# Migration 31 (CDC « Partage d'univers », lot 1) : permission de copie du partage de l'univers (refusée au départ) et
+# tables des copies, vides.
+# ---------------------------------------------------------------------------------------------------------------------
+def _copies_v31(connection):
+    UniverseCopy.__table__.create(connection)
+    CopyBaseline.__table__.create(connection)
+    # Une base créée d'un coup porte déjà la colonne : la migration 27 crée la table depuis le modèle courant.
+    if "copy_allowed" not in {value["name"] for value in inspect(connection).get_columns("codex_share")}:
+        connection.exec_driver_sql("ALTER TABLE codex_share ADD COLUMN copy_allowed BOOLEAN NOT NULL DEFAULT false")
+
+
+def _library_v32(connection):
     """Colonnes ajoutées (vides) : une table créée d'un coup depuis le modèle courant les porte déjà."""
     moment = "TIMESTAMP WITH TIME ZONE" if connection.dialect.name == "postgresql" else "DATETIME"
     for table, name, kind in (("codex_universe", "genre", "JSON"), ("codex_universe", "cover", "VARCHAR(60)"),
@@ -680,7 +692,9 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
             elif version == 30:
                 _cocreation_v30(connection)
             elif version == 31:
-                _library_v31(connection)
+                _copies_v31(connection)
+            elif version == 32:
+                _library_v32(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

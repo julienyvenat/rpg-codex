@@ -1,17 +1,19 @@
-# Partage d'univers (CDC « Partage d'univers, monde partagé et co-création », lot 0)
+# Partage d'univers (CDC « Partage d'univers, monde partagé et co-création », lots 0 et 1)
 
 Un créateur partage son univers sans rien révéler de ses scénarios (PU-1 à PU-4). Règles dans
 `rpg_codex/domain/sharing.py`, appliquées par `AccessService` pour toutes les façades (REST, MCP, Studio, MJ IA).
 
 ## Modèle
 
-Schéma **v27** (`rpg-codex migrate`) :
+Schéma **v28** (`rpg-codex migrate`) :
 
 | Table | Rôle |
 | --- | --- |
-| `codex_share` | Niveau de partage de l'univers (`resource_id` vide) ou d'un scénario partagé à part : `private` (défaut, sans ligne), `people`, `public` |
+| `codex_share` | Niveau de partage de l'univers (`resource_id` vide) ou d'un scénario partagé à part : `private` (défaut, sans ligne), `people`, `public`. La ligne de l'univers porte aussi `copy_allowed` (refusée par défaut) |
 | `codex_share_recipient` | Personnes choisies (niveau `people`), pour l'univers ou pour un scénario |
 | `codex_shared_campaign` | Campagne d'un membre qui a reçu l'univers ; `linked_by` est son MJ au rattachement |
+| `codex_universe_copy` | Copie à soi d'un univers reçu (lot 1) : `base_id` est l'univers copié, `creator_sub` le créateur d'origine |
+| `codex_copy_baseline` | Par élément, le contenu de l'original que la copie a vu en dernier (même rôle que `codex_version_baseline`) |
 
 ## Ce que voit qui reçoit l'univers
 
@@ -34,15 +36,35 @@ Schéma **v27** (`rpg-codex migrate`) :
 - **Vue joueur** : les joueurs de la campagne, et le créateur s'il y est joueur, n'ont que la projection joueur (PU-6).
   C'est vrai aussi du créateur joueur dans une campagne de son propre univers.
 
-Retirer un partage (niveau `private`, personne retirée) n'empêche que les **nouveaux** rattachements et le catalogue :
-une campagne commencée garde sa version (PU-16).
+Retirer un partage (niveau `private`, personne retirée, copie refusée) n'empêche que les **nouveaux** rattachements, les
+nouvelles copies et le catalogue : une campagne commencée garde sa version, une copie déjà faite reste à son propriétaire
+(PU-16).
+
+## Créateur crédité, copie à soi, mises à jour proposées (lot 1, PU-13 à PU-16)
+
+- **PU-13** : `creator_sub` sort de `GET /universes/{slug}` et du contexte du Studio, en vue complète comme en vue joueur,
+  y compris dans la campagne d'un univers reçu. Sur une copie, c'est le créateur de l'original (et de l'original de la copie
+  copiée, de proche en proche) ; `owner_sub` est celui qui l'a copiée.
+- **PU-14** : `POST /universes/{slug}/copies` `{id: "universe/<slug>"}` donne un univers **neuf, à celui qui copie**, si le
+  créateur a mis `copy_allowed` (`PUT …/sharing` `{level, copy_allowed}`, univers seulement ; absent, il est gardé). Même
+  contenu qu'une campagne reçue : sans les scénarios non reçus ni ce qui s'y rattache, secrets de l'univers compris ; la
+  copie se prépare ensuite comme un univers enregistré au Studio. Refus : `404` si l'univers n'est pas reçu, `403` s'il
+  n'est pas copiable (ou si c'est le sien), `409` si l'id est pris. L'original n'est jamais écrit.
+- **PU-15** : la copie est comparée à l'original comme une version de campagne l'est à sa base (même code, `versions.py`).
+  `GET /universes/{slug}/copy-updates` liste ce que le créateur a changé depuis, limité à ce que le propriétaire de la copie
+  reçoit ; `conflict` signale un élément que la copie a aussi changé. `POST …/copy-updates` `{resource_ids, decision:
+  accept|decline}` l'applique ou le refuse ; rien n'est appliqué d'office, un élément traité n'est plus proposé tant que
+  l'original ne change pas. Une copie dont l'univers n'est plus reçu ne se voit plus rien proposer. Seul le propriétaire de
+  la copie y a accès.
+- **PU-16** : retirer le partage, une personne ou la permission de copie ne modifie ni la campagne commencée ni la copie
+  déjà faite.
 
 ## REST (créateur seul)
 
 | Route | Effet |
 | --- | --- |
-| `GET /universes/{slug}/sharing` | `{level, recipients, withdrawn, scenarios: [{scenario_id, level, recipients}]}` |
-| `PUT /universes/{slug}/sharing` | `{level, scenario_id?}` : niveau de l'univers, ou d'un scénario |
+| `GET /universes/{slug}/sharing` | `{level, recipients, copy_allowed, withdrawn, scenarios: [{scenario_id, level, recipients}]}` |
+| `PUT /universes/{slug}/sharing` | `{level, scenario_id?, copy_allowed?}` : niveau de l'univers (et copie permise), ou d'un scénario |
 | `POST /universes/{slug}/sharing/recipients` | `{user_sub, scenario_id?}` : ajoute une personne (idempotent) |
 | `DELETE /universes/{slug}/sharing/recipients/{user_slug}?scenario_id=` | retire une personne |
 
@@ -50,7 +72,7 @@ Les invitations par lien vivent dans le hub, qui appelle ces routes avec un jeto
 
 ## Bibliothèque publique (lot 4 : PU-22, PU-24)
 
-Schéma **v31** : `codex_universe.genre` (liste, au plus 5 identifiants `[a-z0-9_-]{1,64}`, ceux du filtre de rpg-hub),
+Schéma **v32** : `codex_universe.genre` (liste, au plus 5 identifiants `[a-z0-9_-]{1,64}`, ceux du filtre de rpg-hub),
 `codex_universe.cover` (illustration, `media:asset/<uuid>` de rpg-media), `codex_share.withdrawn_at` (retrait).
 
 - **Fiche** : le créateur (ou un co-créateur) pose `genre` et `cover` par `PATCH /universes/{slug}` (`UniversePatch`) ;
@@ -79,6 +101,8 @@ Schéma **v31** : `codex_universe.genre` (liste, au plus 5 identifiants `[a-z0-9
 `tests/test_sharing.py` : privé par défaut, membre qui reçoit (catalogue, campagne, secrets de l'univers, aucune trace
 des scénarios non partagés par REST, MCP et recherche, mises à jour proposées filtrées), MJ IA délégué, niveau public,
 retrait sans effet sur une campagne commencée, vue joueur du créateur, filtre de session sur la base.
+
+`tests/test_sharing_rights.py` (lot 1) : copie refusée sans permission, copie à soi sans les scénarios non reçus et sans toucher l'original, copie d'une copie, créateur crédité, mises à jour proposées à une copie (acceptées, refusées, en conflit, scénario reçu après coup), retrait sans effet sur une campagne commencée ni sur une copie, migration 28, REST.
 
 `tests/test_library.py` : genre et illustration, bibliothèque sans aucun scénario non public, secret, personne choisie
 ni proposition de la préparation, niveau conseillé des seuls scénarios publics, scénario public à part, accès des

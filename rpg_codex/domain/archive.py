@@ -232,7 +232,7 @@ class DryRunRollback(Exception):
 
 class ArchiveService:
     def __init__(self, access):
-        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31):
+        if current_version(access.repository.engine) not in (7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32):
             raise DomainError("schema_not_initialized")
         self.access = access
 
@@ -262,7 +262,7 @@ class ArchiveService:
                 values.pop("editions")  # only universes with several systems carry them (SR-6)
             for field in ("genre", "cover"):
                 if values.get(field) is None:
-                    values.pop(field)  # fiche de la bibliothèque publique (migration 31), absente des archives antérieures
+                    values.pop(field)  # fiche de la bibliothèque publique (migration 32), absente des archives antérieures
             records = [("universe", values)]
             for kind, model in MODELS.items():
                 if kind == "universe" or kind in SCHEMA_OF and current_version_in_session(session) < SCHEMA_OF[kind]:
@@ -293,7 +293,7 @@ class ArchiveService:
             if kind == "universe":
                 resource.setdefault("rules_system", None)  # archives written before migration 13
                 resource.setdefault("editions", [resource.get("edition_id")])  # one system, or written before migration 29
-                resource.setdefault("genre", None)  # pas de fiche de bibliothèque, ou écrite avant la migration 31
+                resource.setdefault("genre", None)  # pas de fiche de bibliothèque, ou écrite avant la migration 32
                 resource.setdefault("cover", None)
             if set(resource) != set(MODELS[kind].model_fields):
                 raise DomainError("validation_error")

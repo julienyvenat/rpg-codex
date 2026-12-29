@@ -85,7 +85,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -175,7 +175,7 @@ class Repository:
                 raise DomainError("schema_not_initialized")
             if changes.get("rules_system") is not None and current_version_in_session(session) < 13:
                 raise DomainError("schema_not_initialized")
-            if {"genre", "cover"} & set(changes) and current_version_in_session(session) < 31:
+            if {"genre", "cover"} & set(changes) and current_version_in_session(session) < 32:
                 raise DomainError("schema_not_initialized")
             # Leaving text-only (late attachment, UC-24) forgets the declared system unless the patch names one.
             if (patch.edition_id and patch.edition_id != TEXT_ONLY_EDITION and resource.edition_id == TEXT_ONLY_EDITION
