@@ -3,6 +3,8 @@
 Un membre qui reçoit un univers le fait jouer à son groupe : il voit le lore, les lieux, les PNJ et les secrets de
 l'univers, jamais un scénario ni une quête qui ne lui a pas été partagé à part, ni par REST ni par le MJ IA.
 """
+import json
+
 import pytest
 
 from rpg_codex.domain.access import AccessService
@@ -10,7 +12,8 @@ from rpg_codex.domain.database import migrate
 from rpg_codex.domain.repository import Repository
 from rpg_codex.domain.schemas import EntityCreate, RelationCreate, UniverseCreate
 from tests.rules_fixture import RulesFixture
-from tests.test_access import Membership, actors, engine, failure  # noqa: F401 (fixtures)
+from tests.test_access import Membership, actors, engine, failure, setup  # noqa: F401 (fixtures)
+from tests.test_rest import http  # noqa: F401
 
 U = "universe/realm"
 OWN, FRIEND, OTHER = "campaign/own", "campaign/friend", "campaign/other"
@@ -210,3 +213,51 @@ def test_base_reads_through_a_shared_campaign_never_load_withheld_rows(realm, ac
             & SECRET_SCENARIO
     with access.repository.transaction() as session:  # une autre requête : rien n'est retenu pour le créateur
         assert session.get(Entity, {"id": "scene/vault", "universe_id": U}) is not None
+
+
+def test_rest_sharing_settings_and_a_recipient_campaign(http):  # noqa: F811
+    client, token, access, membership, owner = http
+    assert client.put('/api/v1/universes/coast/sharing', json={'level': 'everyone'}).status_code == 422
+    assert client.put('/api/v1/universes/coast/sharing', json={'level': 'people'}).json()['level'] == 'people'
+    assert client.post('/api/v1/universes/coast/sharing/recipients', json={'user_sub': 'user/friend'}).status_code == 201
+    assert client.get('/api/v1/universes/coast/sharing').json()['recipients'] == ['user/friend']
+    owner_token = client.headers['Authorization']
+    client.headers['Authorization'] = 'Bearer ' + token('user/friend', campaigns={'campaign/f': 'gm'})
+    r = client.get('/api/v1/universes')
+    assert r.status_code == 200, r.text
+    listed = r.json()['items']
+    assert [(u['id'], u['owner_sub'], u['shared']) for u in listed] == [('universe/coast', 'user/owner', True)]
+    assert client.get('/api/v1/universes/coast/sharing').status_code == 404
+    assert client.put('/api/v1/universes/coast/sharing', json={'level': 'public'}).status_code == 404
+    r = client.post('/api/v1/universes/coast/campaigns', json={'campaign_ref': 'campaign/f', 'version_from': 'base'})
+    assert r.status_code == 201, r.text
+    r = client.post('/api/v1/universes/coast/service-grants', json={'service_sub': 'service/gm-agents',
+                                                                     'campaign_ref': 'campaign/f', 'operations': ['read']})
+    assert r.status_code == 201, r.text
+    assert client.get('/api/v1/universes/coast/entities?campaign_ref=campaign/f').status_code == 200
+    client.headers['Authorization'] = owner_token
+    assert client.delete('/api/v1/universes/coast/sharing/recipients/friend').status_code == 204
+    assert client.delete('/api/v1/universes/coast/sharing/recipients/friend').status_code == 404
+
+
+def test_ai_gm_over_mcp_never_reaches_an_unshared_scenario(http):  # noqa: F811
+    from tests.test_mcp import call
+    from tests.test_scenarios import hierarchy
+    client, token, access, membership, owner = http
+    hierarchy(access, owner)  # scenario/light → act/arrival → scene/dock, jamais partagé
+    access.set_sharing(owner, "universe/coast", "public")
+    friend = token('user/friend', campaigns={'campaign/f': 'gm'})
+    client.headers['Authorization'] = 'Bearer ' + friend
+    assert client.post('/api/v1/universes/coast/campaigns', json={'campaign_ref': 'campaign/f', 'version_from': 'base'}).status_code == 201
+    assert client.post('/api/v1/universes/coast/service-grants', json={
+        'service_sub': 'service/gm-agents', 'campaign_ref': 'campaign/f', 'operations': ['read']}).status_code == 201
+    client.headers['Authorization'] = 'Bearer ' + token('service/gm-agents', campaigns={'campaign/f': 'gm'})
+    where = {'universe_id': 'universe/coast', 'campaign_ref': 'campaign/f'}
+    for name, arguments in (('get_entity', {'entity_id': 'scenario/light'}), ('get_scene', {'scene_id': 'scene/dock'}),
+                            ('list_scenes', {'scenario_id': 'scenario/light'})):
+        error = call(client, name, {**where, **arguments})
+        assert error['isError'] and error['structuredContent']['error']['code'] == 'not_found', (name, error)
+    listed = call(client, 'list_entities', where)['structuredContent']
+    assert not {item['id'] for item in listed['items']} & {'scenario/light', 'act/arrival', 'scene/dock'}
+    found = call(client, 'search_lore', {**where, 'q': 'lighthouse'})['structuredContent']
+    assert 'scenario/light' not in json.dumps(found)

@@ -21,6 +21,7 @@ from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, Map
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
                                          PreparedRegenerate, UsageRecord)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
+from rpg_codex.domain.access import AccessService
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
 from rpg_codex.domain.schemas import (EditionId, EntityCreate, EntityPatch, EntityType, LocalId, RelationCreate,
@@ -31,12 +32,13 @@ from .dependencies import access, actor, strict_query
 from rpg_codex.domain.models import CampaignUniverse, Revelation, UniverseGMGrant, UniverseServiceGrant
 from .schemas import (CampaignLink, CampaignRef, Consent, ConsentView, EntityInput, ErrorEnvelope, GMGrant, ImportReport, Lang,
                       NotesReport, Page, PolicyPage, Readiness, Removal, ResourceView, Reveal, RevelationView, ReviewReport,
-                      SearchPage, ServiceGrant, Slug, StartLocation, VersionSelection, BaseUpdateDecision)
+                      SearchPage, ScenarioRef, ServiceGrant, ShareRecipientAdd, ShareSet, Slug, StartLocation, VersionSelection, BaseUpdateDecision)
 
 router = APIRouter(prefix='/api/v1', dependencies=[Depends(strict_query)],
     responses={code: {'model': ErrorEnvelope} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)})
 Actor = Annotated[object, Depends(actor)]
 Access = Annotated[object, Depends(access)]
+Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
@@ -206,6 +208,29 @@ def grant_gm(slug: Slug, value: GMGrant, who: Actor, service: Access) -> dict:
 @router.delete('/universes/{slug}/gm-grants/{user_slug}', status_code=204)
 def revoke_gm(slug: Slug, user_slug: Slug, who: Actor, service: Access):
     service.revoke_gm(who, uid(slug), 'user/' + user_slug)
+    return Response(status_code=204)
+
+
+@router.get('/universes/{slug}/sharing')
+def sharing(slug: Slug, who: Actor, service: Sharing) -> dict:
+    """Partage de l'univers et de ses scénarios partagés à part (créateur seul, PU-1, PU-3)."""
+    return service.get_sharing(who, uid(slug))
+
+
+@router.put('/universes/{slug}/sharing')
+def set_sharing(slug: Slug, value: ShareSet, who: Actor, service: Sharing) -> dict:
+    return service.set_sharing(who, uid(slug), value.level, scenario_id=value.scenario_id)
+
+
+@router.post('/universes/{slug}/sharing/recipients', status_code=201)
+def add_share_recipient(slug: Slug, value: ShareRecipientAdd, who: Actor, service: Sharing) -> dict:
+    return service.add_share_recipient(who, uid(slug), value.user_sub, scenario_id=value.scenario_id)
+
+
+@router.delete('/universes/{slug}/sharing/recipients/{user_slug}', status_code=204)
+def remove_share_recipient(slug: Slug, user_slug: Slug, who: Actor, service: Sharing,
+                           scenario_id: Annotated[ScenarioRef | None, Query()] = None):
+    service.remove_share_recipient(who, uid(slug), 'user/' + user_slug, scenario_id=scenario_id)
     return Response(status_code=204)
 
 
