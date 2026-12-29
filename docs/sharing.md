@@ -20,12 +20,15 @@ Schéma **v27** (`rpg-codex migrate`) :
   ne liste que les scénarios qui lui sont partagés à part (nom, résumé). Rien d'autre : tout élément est `404`.
 - **Dans sa campagne** : il la rattache lui-même (`POST /universes/{slug}/campaigns`, il en est le MJ) et délègue le MJ IA
   et la table (`POST /universes/{slug}/service-grants` pour cette campagne). La campagne a toujours **sa version**
-  ([versions par campagne](campaign-versions.md)), copiée de la base **sans les scénarios qu'il n'a pas reçus**, ni
-  leurs actes, scènes, rencontres, indices, relations, positions, index de recherche ou provenance. Il y voit tout le
-  reste, secrets de l'univers compris (PU-4), et y improvise ; il ne modifie jamais l'original.
+  ([versions par campagne](campaign-versions.md)), copiée **de la base** (jamais d'une autre version, qui garderait un
+  scénario retiré depuis) **sans les scénarios qu'il ne reçoit pas**, ni leurs actes, scènes, rencontres, indices,
+  relations, positions, index de recherche, provenance ou ids réservés. Il y voit tout le reste, secrets de l'univers
+  compris (PU-4), et y improvise ; il ne modifie jamais l'original, ni lui ni un service qu'il délègue.
 - Ce que la campagne lit encore sur l'univers de base (cartes, musique, tables, mises à jour proposées…) passe par un
-  filtre posé sur la session SQL (`do_orm_execute` + `with_loader_criteria`) : les éléments retenus n'existent pas pour
-  elle. Une musique liée à une scène retenue disparaît aussi.
+  filtre posé sur la session SQL (`do_orm_execute` + `with_loader_criteria`, liste `HIDDEN_BY`) : toute ligne qui
+  désigne un élément retenu disparaît (entités, relations, préparation, propositions de l'IA, journal des écritures,
+  musique, tâches, identités…). Une table nouvelle qui désigne un élément par son id doit y être ajoutée. Les mises à
+  jour proposées ignorent aussi ces éléments : un scénario reçu puis retiré reste dans la campagne, sans proposition.
 - Les réglages (partage, droits des MJ, liste des campagnes, versions) restent au créateur. Le MJ d'une campagne
   partagée ne gère que les délégations de service et le rattachement de **sa** campagne.
 - **Vue joueur** : les joueurs de la campagne, et le créateur s'il y est joueur, n'ont que la projection joueur (PU-6).

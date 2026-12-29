@@ -17,14 +17,24 @@ from sqlalchemy import and_, event, not_, or_
 from sqlalchemy.orm import Session, with_loader_criteria
 from sqlmodel import select
 
-from .models import (DocumentSegment, Entity, MusicRequest, MusicTrack, Provenance, Relation, ScenarioPosition, Share,
-                     ShareRecipient, SharedCampaign, Song)
+from .models import (DocumentSegment, Entity, Improvisation, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
+                     PreparationRequest, PreparedElement, Provenance, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
+                     ShareRecipient, SharedCampaign, Song, UniverseTask, WriteJournal)
 from .repository import PARENTS, DomainError, current_version_in_session
 from .schemas import SLUG
 
 LEVELS = ("private", "people", "public")
 SCENARIO_TYPES = ("scenario", "act", "scene", "encounter", "clue")
 WITHHELD = "codex_withheld"  # clé de session.info : {univers de base: ids retenus}
+# Toute table de l'univers qui désigne un élément par son id : la ligne disparaît si l'une de ces colonnes est retenue.
+HIDDEN_BY = (
+    (Entity, ("id",)), (Relation, ("source_id", "target_id")), (ScenarioPosition, ("entity_id", "parent_id")),
+    (DocumentSegment, ("resource_id",)), (Provenance, ("resource_id",)), (MusicRequest, ("scene_id",)),
+    (MusicTrack, ("scene_id",)), (Song, ("scene_id",)), (PreparedElement, ("owner_id",)), (PreparationRequest, ("owner_id",)),
+    (PendingChange, ("resource_id",)), (WriteJournal, ("resource_id",)), (Improvisation, ("resource_id",)),
+    (ScenarioUsage, ("scenario_id", "resource_id")), (UniverseTask, ("target_id",)), (NpcIdentity, ("owner_id",)),
+    (ReservedId, ("id",)),  # une version copiée ne réserve pas leurs ids : aucun conflit ne trahit leur existence
+)
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -38,18 +48,9 @@ def _withhold(state):
         if not ids:
             continue
         ids = sorted(ids)
-        options += [
-            with_loader_criteria(Entity, not_(and_(Entity.universe_id == universe_id, Entity.id.in_(ids))), include_aliases=True),
-            with_loader_criteria(Relation, not_(and_(Relation.universe_id == universe_id, or_(
-                Relation.source_id.in_(ids), Relation.target_id.in_(ids)))), include_aliases=True),
-            with_loader_criteria(ScenarioPosition, not_(and_(ScenarioPosition.universe_id == universe_id, or_(
-                ScenarioPosition.entity_id.in_(ids), ScenarioPosition.parent_id.in_(ids)))), include_aliases=True),
-            with_loader_criteria(DocumentSegment, not_(and_(DocumentSegment.universe_id == universe_id,
-                                                            DocumentSegment.resource_id.in_(ids))), include_aliases=True),
-            with_loader_criteria(Provenance, not_(and_(Provenance.universe_id == universe_id, Provenance.resource_id.in_(ids))),
-                                 include_aliases=True),
-        ] + [with_loader_criteria(model, not_(and_(model.universe_id == universe_id, model.scene_id.in_(ids))),
-                                  include_aliases=True) for model in (MusicRequest, MusicTrack, Song)]
+        options += [with_loader_criteria(model, not_(and_(model.universe_id == universe_id, or_(
+            *(getattr(model, column).in_(ids) for column in columns)))), include_aliases=True)
+            for model, columns in HIDDEN_BY]
     if options:
         state.statement = state.statement.options(*options)
 
@@ -81,7 +82,8 @@ class SharingMixin:
         """Scénarios de l'univers, avec leurs actes, scènes, rencontres et indices, que ce membre n'a pas reçus à part."""
         if member_sub == universe.owner_sub:
             return set()
-        rows = {row.id: row for row in session.exec(select(Entity).where(
+        # Colonnes seules : aucune entité n'entre dans la session (une entité chargée échapperait ensuite au filtre).
+        rows = {row.id: row for row in session.exec(select(Entity.id, Entity.type, Entity.data).where(
             Entity.universe_id == universe.id, Entity.type.in_(SCENARIO_TYPES)))}
         received, withheld = {}, set()
         for row in rows.values():

@@ -169,6 +169,8 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
             grant = session.get(UniverseServiceGrant, (policy_id, actor.sub, campaign_ref))
             if grant is None or operation not in grant.operations or actor.campaigns.get(campaign_ref) != "gm":
                 raise DomainError("not_found")
+            if shared is not None and version is None and operation != "read":
+                raise DomainError("forbidden")  # campagne d'un univers reçu : l'original ne s'écrit jamais, même délégué
             self._current(actor, campaign_ref, role="gm")
             return universe, self._narrow(operation, "full")
         grant = session.get(UniverseGMGrant, (policy_id, actor.sub))
@@ -892,12 +894,10 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 self._current(actor, source_campaign_ref, role="gm")
             value = session.get(CampaignUniverse, (campaign_ref, universe_id))
             if received:
-                # Univers reçu (PU-3) : la campagne a toujours sa version, copiée sans les scénarios non reçus ; elle
-                # repart de la base ou d'une autre campagne de ce membre qui a reçu l'univers.
+                # Univers reçu (PU-3) : la campagne a toujours sa version, copiée de la base sans les scénarios qu'il ne
+                # reçoit pas aujourd'hui (jamais d'une autre version, qui garderait un scénario retiré depuis).
                 shared = self._shared_campaign(session, campaign_ref, universe_id)
-                source = self._shared_campaign(session, source_campaign_ref, universe_id)
-                if value is not None and (shared is None or shared.linked_by != actor.sub) \
-                        or source_campaign_ref is not None and (source is None or source.linked_by != actor.sub):
+                if value is not None and (shared is None or shared.linked_by != actor.sub) or source_campaign_ref is not None:
                     raise DomainError("forbidden")
                 if shared is None:
                     session.add(SharedCampaign(campaign_ref=campaign_ref, universe_id=universe_id, linked_by=actor.sub))

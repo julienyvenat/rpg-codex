@@ -209,6 +209,8 @@ class MusicMixin:
             self._music_base(session, actor, universe_id, campaign_ref, "read")
         self._follow_music_jobs(universe_id)
         with self.repository.transaction() as session:
+            # Droits relus dans la transaction de lecture : elle porte le filtre d'une campagne partagée (sharing.py).
+            self._music_base(session, actor, universe_id, campaign_ref, "read")
             return library(session, universe_id, scene_id=scene_id, include_rejected=include_rejected)
 
     def _follow_music_jobs(self, universe_id):

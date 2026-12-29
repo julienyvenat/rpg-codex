@@ -261,3 +261,65 @@ def test_ai_gm_over_mcp_never_reaches_an_unshared_scenario(http):  # noqa: F811
     assert not {item['id'] for item in listed['items']} & {'scenario/light', 'act/arrival', 'scene/dock'}
     found = call(client, 'search_lore', {**where, 'q': 'lighthouse'})['structuredContent']
     assert 'scenario/light' not in json.dumps(found)
+
+
+def _received(access, owner, actors):
+    friend = actors("user/friend", campaigns={FRIEND: "gm"})
+    access.set_sharing(owner, U, "people")
+    access.add_share_recipient(owner, U, "user/friend")
+    access.link_campaign(friend, U, FRIEND, version_from="base")
+    return friend
+
+
+def test_base_tables_naming_a_withheld_scene_stay_hidden(realm, actors):
+    """Préparation, propositions de l'IA, journal des écritures, musique : rien d'un scénario non reçu (revue du lot 0)."""
+    from rpg_codex.domain.models import MusicTrack, PendingChange, PreparedElement, WriteJournal
+    from rpg_codex.domain.preparation import element_id
+    access, owner = realm
+    friend = _received(access, owner, actors)
+    with access.repository.transaction() as session:
+        session.add(PreparedElement(id=element_id("scene/vault", "narration", "intro"), universe_id=U, owner_id="scene/vault",
+                                    kind="narration", key="intro", text={"en": "The heist vault opens"}, status="ready",
+                                    origin="generated", author_sub="service/prep"))
+        session.add(PendingChange(id="pending/x1", universe_id=U, resource_id="scenario/heist", resource_kind="entity",
+                                  operation="update", base_revision=1, before={"name": {"en": "heist"}},
+                                  after={"name": {"en": "heist v2"}}, proposed_by="service/ai"))
+        session.add(WriteJournal(universe_id=U, conversation_id="c1", group_id="g1", resource_id="scene/vault",
+                                 resource_kind="entity", operation="create", actor_sub=owner.sub))
+        session.add(MusicTrack(id="music/abc123abc123", universe_id=U, request_id="music-request/x", asset_ref="asset/1",
+                               version=1, version_count=1, title="heist theme", description="heist theme",
+                               scene_id="scene/vault", status="kept"))
+    for value in (access.list_prepared_elements(friend, U, campaign_ref=FRIEND),
+                  access.list_pending_changes(friend, U, campaign_ref=FRIEND),
+                  access.list_conversation_writes(friend, U, campaign_ref=FRIEND),
+                  access.list_universe_music(friend, U, campaign_ref=FRIEND)):
+        assert not {"heist", "vault"} & set(json.dumps(value, default=str).replace("/", " ").replace('"', " ").split()), value
+    assert "heist theme" in json.dumps(access.list_universe_music(owner, U))  # le créateur, lui, voit tout
+
+
+def test_ai_gm_never_writes_the_original_and_ids_do_not_betray_scenarios(realm, actors):
+    from rpg_codex.domain.music import SongCreate
+    access, owner = realm
+    friend = _received(access, owner, actors)
+    access.grant_service(friend, U, "service/gm-agents", FRIEND, ["read", "write"])
+    ai = actors("service/gm-agents", campaigns={FRIEND: "gm"})
+    with failure("forbidden"):
+        access.request_universe_song(ai, U, SongCreate(description="tavern song"), campaign_ref=FRIEND)
+    for ident in ("scenario/heist", "scenario/nothing"):  # même réponse : l'id d'un scénario retenu n'est pas réservé
+        access.create_entity(friend, EntityCreate(id=ident, universe_id=U, type="scenario", name={"en": "x", "fr": "x"}),
+                             campaign_ref=FRIEND)
+
+
+def test_a_received_campaign_starts_from_the_base_and_keeps_a_revoked_scenario(realm, actors):
+    access, owner = realm
+    friend = _received(access, owner, actors)
+    access.set_sharing(owner, U, "people", scenario_id="scenario/rescue")
+    access.add_share_recipient(owner, U, "user/friend", scenario_id="scenario/rescue")
+    assert {c["resource_id"] for c in access.base_updates(friend, U, campaign_ref=FRIEND)["items"]} >= SHARED_SCENARIO
+    access.decide_base_updates(friend, U, campaign_ref=FRIEND, resource_ids=sorted(SHARED_SCENARIO), decision="accept")
+    access.remove_share_recipient(owner, U, "user/friend", scenario_id="scenario/rescue")  # retrait après coup (PU-16)
+    assert access.base_updates(friend, U, campaign_ref=FRIEND)["items"] == []
+    assert "scenario/rescue" in ids(access.list_entities(friend, U, campaign_ref=FRIEND, limit=200))
+    later = actors("user/friend", campaigns={FRIEND: "gm", "campaign/next": "gm"})
+    with failure("forbidden"):
+        access.link_campaign(later, U, "campaign/next", version_from=FRIEND)
