@@ -59,7 +59,8 @@ def ids(page):
 def test_private_by_default_nobody_else_reaches_the_universe(realm, actors):
     access, owner = realm
     friend = actors("user/friend", campaigns={FRIEND: "gm"})
-    assert access.get_sharing(owner, U) == {"universe_id": U, "level": "private", "recipients": [], "scenarios": []}
+    assert access.get_sharing(owner, U) == {"universe_id": U, "level": "private", "recipients": [], "copy_allowed": False,
+                                             "scenarios": []}
     assert U not in ids(access.list_universes(friend))
     with failure("not_found"):
         access.get_universe(friend, U)
