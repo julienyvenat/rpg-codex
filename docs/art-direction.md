@@ -64,8 +64,10 @@ La tâche `art_direction` de la [liste de tâches](universe-chat.md) (cible : l'
 
 L'architecte de rpg-gm-agents (scope `codex:prepare`) la traite :
 
-1. `get_task_material` rend l'univers, son lore (comme pour les tables aléatoires) et `art_direction` : statut, révision
-   et parties images, son, voix, interface. **Jamais les notes du MJ.**
+1. `get_task_material` rend l'univers, son lore (comme pour les tables aléatoires) et `art_direction` : statut, révision,
+   date de la dernière écriture (`updated_at`) et parties images, son, voix, interface. **Jamais les notes du MJ.** Une
+   fiche proposée après la demande (`updated_at` ≥ `task.requested_at`) n'est pas reproposée : un architecte relancé
+   finit la planche au lieu de changer la fiche à chaque passage.
 2. Tant que le créateur n'a pas modifié la fiche, il la propose : `propose_art_direction` (MCP) ou
    `POST /universes/{slug}/art-direction/proposal`, mêmes parties que la fiche sans `gm_notes` ni `proposed`, avec
    `expected_revision` lue. Statut `proposed`, notes du MJ gardées. Une fiche `modified` n'est jamais remplacée

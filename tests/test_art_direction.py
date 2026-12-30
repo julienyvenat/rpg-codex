@@ -240,6 +240,7 @@ def test_material_gives_the_lore_and_the_sheet_without_gm_notes(setup, actors): 
     assert material["universe"]["id"] == COAST and isinstance(material["lore"], list)
     sheet = material["art_direction"]
     assert (sheet["status"], sheet["revision"], sheet["images"]["style"]) == ("modified", 1, GOTHIC["images"]["style"])
+    assert sheet["updated_at"].endswith("Z") and material["task"]["requested_at"].endswith("Z")
     assert "gm_notes" not in sheet and "crypte" not in str(material)
 
 

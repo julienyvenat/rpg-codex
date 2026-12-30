@@ -178,7 +178,7 @@ class ArtDirectionMixin:
         current = {part: (getattr(row, part) if filled else None) or EMPTY[part] for part in PARTS if part != "gm_notes"}
         return {"lore": self._random_tables_material(session, universe_id)["lore"],
                 "art_direction": {"status": row.status if filled else "none", "revision": row.revision if row else None,
-                                  **current}}
+                                  "updated_at": iso(row.updated_at) if filled else None, **current}}
 
     def propose_art_direction(self, actor, universe_id, value: ArtDirectionProposal):
         """Proposition de l'architecte (scope `codex:prepare`) : statut « proposée », notes du MJ gardées. Refusée
