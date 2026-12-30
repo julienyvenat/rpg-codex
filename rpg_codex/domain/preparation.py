@@ -271,8 +271,14 @@ MAX_UPCOMING_DEPTH = 2  # le court terme probable (ART-15) : la scène en cours 
 
 
 def element_ready(element: PreparedElement) -> bool:
-    """Prêt à jouer : contenu prêt et, pour un élément qui a un fichier (voix, image, musique), ce fichier."""
-    return element.status == "ready" and (element.kind not in REPLACEABLE or bool((element.media or {}).get("assets")))
+    """Prêt à jouer : contenu prêt et, pour un élément qui a un fichier (voix, image, musique), ce fichier. Une narration
+    ou une réplique corrigée à la main a perdu sa voix enregistrée : la table lit son texte en direct, elle est prête."""
+    if element.status != "ready":
+        return False
+    if element.kind not in REPLACEABLE or (element.media or {}).get("assets"):
+        return True
+    return element.corrected and element.kind in SPOKEN_KINDS and any(
+        isinstance(value, str) and value.strip() for value in (element.text or {}).values())
 
 
 def element_id(owner_id, kind, key):

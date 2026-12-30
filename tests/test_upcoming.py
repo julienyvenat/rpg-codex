@@ -6,7 +6,7 @@ c'est la matière de la préparation anticipée, jamais envoyée aux joueurs.
 """
 import pytest
 
-from rpg_codex.domain.preparation import element_id
+from rpg_codex.domain.preparation import PreparedCorrection, element_id
 from rpg_codex.domain.schemas import EntityPatch
 from tests.test_access import Membership, actors, engine, failure, player, setup, visible  # noqa: F401 - fixtures partagées
 from tests.test_mcp import call
@@ -74,6 +74,35 @@ def test_upcoming_lists_npcs_encounters_and_what_is_ready(setup, actors):
                                      "portrait": None, "voice": None, "cry": None}]
     ambush = access.upcoming(owner, U, "scene/ambush", campaign_ref="campaign/a")["scenes"][0]
     assert ambush["npcs"] == [{"id": "npc/brom", "secret": True, "portrait": None, "voice": None, "cry": None}]
+
+
+def test_a_corrected_narration_without_voice_is_ready_because_the_table_reads_it_live(setup, actors):
+    """YVE-516 : corriger le texte retire la voix enregistrée (elle ne dit plus ce texte) ; la table lit le texte corrigé
+    en direct. L'élément est donc prêt, et la préparation ne le refait jamais : avant, il restait « non prêt » pour toujours."""
+    access, _, owner = setup
+    crypt(access, owner)
+    agent = preparer(actors)
+    voice = {"input": "x", "assets": ["media:asset/00000000-0000-4000-8000-000000000002"]}
+    access.store_prepared_elements(agent, U, "scene/door", submit(0,
+        element("narration", "main", "La porte grince.", "narration", media=voice),
+        element("npc_line", "npc/brom#1", "Qui va là ?", "brom", npc_id="npc/brom", media=voice)))
+    access.store_prepared_elements(agent, U, "scene/ambush", submit(0, element("narration", "main", "Un souffle froid.", "late")))
+    listed = {(e["kind"], e["key"]): e for e in access.list_prepared_elements(owner, U, owner_id="scene/door")["items"]}
+    for key in (("narration", "main"), ("npc_line", "npc/brom#1")):
+        row = listed[key]
+        access.correct_prepared_element(owner, U, row["id"], PreparedCorrection(
+            expected_revision=row["revision"], text={"fr": "Corrigé à la table."}))
+    door, ambush = access.upcoming(owner, U, "scene/door", campaign_ref="campaign/a")["scenes"]
+    prepared = {(e["kind"], e["key"]): e for e in door["prepared"]}
+    for key in (("narration", "main"), ("npc_line", "npc/brom#1")):
+        assert prepared[key]["corrected"] and prepared[key]["media"] == [] and prepared[key]["ready"] is True
+    assert ambush["prepared"][0]["ready"] is False  # non corrigée, voix pas encore là : pas prête
+    # Corrigée en un texte blanc : rien à lire en direct, pas prête.
+    row = access.get_prepared_element(owner, U, prepared[("narration", "main")]["id"])
+    access.correct_prepared_element(owner, U, row["id"], PreparedCorrection(expected_revision=row["revision"],
+                                                                            text={"fr": "   "}))
+    door = access.upcoming(owner, U, "scene/door", campaign_ref="campaign/a")["scenes"][0]
+    assert next(e for e in door["prepared"] if e["kind"] == "narration")["ready"] is False
 
 
 def test_upcoming_marks_what_players_have_not_seen_and_stays_gm_only(setup, actors):
