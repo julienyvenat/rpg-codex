@@ -236,7 +236,9 @@ MJ autorisé, service délégué) ; un joueur reçoit 403. Suit la version de la
   (`id`, `secret`, `portrait`, `voice`, `cry` : assets que la table utilisera, ceux du PNJ ou de son type confirmé, sinon
   `null`), `encounters` (`id`, `secret`, `battlemap` : id de l'élément carte de combat, `creatures` : `type_id`, `count`,
   `npc_id`, portrait, voix et cri).
-- **Prêt** (`ready`) : élément `ready` et, pour une voix, une image ou une musique, son fichier rattaché.
+- **Prêt** (`ready`) : élément `ready` et, pour une voix, une image ou une musique, son fichier rattaché. Exception : une
+  narration ou une réplique dont le texte a été corrigé perd sa voix enregistrée (elle ne dit plus ce texte) ; la table
+  la lit en direct, elle est donc prête sans fichier.
 - **Carte de combat d'une rencontre** : élément `image` de la scène à la clé `encounter/<slug>` (une rencontre de cette
   scène), préparé comme les autres par l'agent et gardé avec eux : ce qui n'a pas servi reste pour une séance suivante
   (ART-18).
