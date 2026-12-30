@@ -1,8 +1,8 @@
 # Direction artistique d'un univers (CDC « Direction artistique par univers », lot 0)
 
 Chaque univers porte une fiche de style, une partie par type de média. Elle s'ajoute à la charte commune de l'application :
-une partie vide laisse la charte telle quelle. Ce lot stocke la fiche et la rend modifiable ; **aucun média ne la suit
-encore** (rpg-media : lot 1, proposition par l'IA et planche de référence : lot 2, interface des parties : lot 6).
+une partie vide laisse la charte telle quelle. Le lot 0 stocke la fiche et la rend modifiable ; rpg-media applique sa partie
+« images » depuis le lot 1 (ci-dessous). Proposition par l'IA et planche de référence : lot 2, interface des parties : lot 6.
 
 | REST | MCP |
 | --- | --- |
@@ -33,6 +33,23 @@ encore** (rpg-media : lot 1, proposition par l'IA et planche de référence : lo
 - Une campagne qui a sa propre version de l'univers a sa propre fiche (DAU-4), copiée à la création de la version puis
   indépendante. Une version créée avant ce lot part d'une fiche vide. Ses effets visuels restent ceux de l'univers de base.
 - L'archive d'univers (export ZIP) ne contient pas encore la fiche.
+
+## Lecture par rpg-media (lot 1)
+
+`GET /api/v1/universes/{slug}/art-direction/generation` (`campaign_ref` facultatif), réservé au compte `service/media`
+(jeton de service, scope `codex:read`, aucun grant par univers) : tout autre appelant reçoit `not_found`. rpg-media la lit
+à chaque génération d'image de l'univers (DAU-5).
+
+```json
+{"universe_id": "universe/brumes", "campaign_ref": "campaign/a", "source": "universe", "status": "modified",
+ "revision": 3, "images": {"style": {"fr": "…", "en": "…"}, "references": [], "palette": ["#112233"], "avoid": null}}
+```
+
+- Seule la partie `images` sort, avec la révision de la ligne (DAU-8) : jamais `gm_notes`, le son, la voix ni l'interface.
+- `slug` est l'univers de base. Avec `campaign_ref` (campagne liée, sinon `not_found`), la fiche de la version de la
+  campagne si elle en a une ; une version créée avant la fiche de base n'en a pas et prend celle de la base. `source`
+  (`campaign` ou `universe`) dit laquelle a été lue.
+- Sans fiche : `status: none`, `revision: null`, partie vide ; rpg-media applique alors la charte commune.
 
 ## Stockage
 

@@ -128,3 +128,72 @@ def test_migration_26_keeps_the_effects_style(engine):  # noqa: F811
         effects, revision, status = connection.execute(text("SELECT effects, revision, status FROM codex_art_direction")).one()
     effects = json.loads(effects) if isinstance(effects, str) else effects  # texte avec SQLite, objet avec PostgreSQL
     assert (effects, revision, status) == ({"render": "smoky"}, 4, None)
+
+
+IMAGES = GOTHIC["images"] | {"avoid": {"fr": "Couleurs vives", "en": None}}
+MEDIA_READ = {"universe_id": COAST, "campaign_ref": None, "source": "universe", "status": "modified", "revision": 1,
+              "images": IMAGES}
+
+
+def test_media_reads_only_the_images_part_for_generation(setup, actors):  # noqa: F811
+    """Lot 1 (DAU-5) : rpg-media lit la partie « images » et sa révision, jamais les notes du MJ ni le reste."""
+    access, _, owner = setup
+    media = actors("service/media", campaigns={}, scopes=["codex:read"])
+    empty = access.art_direction_for_generation(media, COAST)
+    assert (empty["status"], empty["revision"], empty["images"]["style"]) == ("none", None, None)
+    access.set_art_direction(owner, COAST, art())
+    assert access.art_direction_for_generation(media, COAST) == MEDIA_READ
+    # Une campagne liée sans version propre lit la fiche de l'univers.
+    assert access.art_direction_for_generation(media, COAST, campaign_ref="campaign/a") == MEDIA_READ | {"campaign_ref": "campaign/a"}
+
+
+@pytest.mark.parametrize("who", ["user/owner", "service/gm-agents", "service/table"])
+def test_only_media_reads_the_sheet_for_generation(setup, actors, who):  # noqa: F811
+    access, _, owner = setup
+    access.set_art_direction(owner, COAST, art())
+    with pytest.raises(DomainError, match="^not_found$"):
+        access.art_direction_for_generation(actors(who, scopes=["codex:read"]), COAST)
+
+
+def test_media_without_read_scope_or_on_unknown_targets_gets_nothing(setup, actors):  # noqa: F811
+    access, _, owner = setup
+    access.set_art_direction(owner, COAST, art())
+    with pytest.raises(DomainError, match="^forbidden$"):
+        access.art_direction_for_generation(actors("service/media", campaigns={}, scopes=["codex:write"]), COAST)
+    media = actors("service/media", campaigns={}, scopes=["codex:read"])
+    for universe, campaign in (("universe/missing", None), (COAST, "campaign/unlinked")):
+        with pytest.raises(DomainError, match="^not_found$"):
+            access.art_direction_for_generation(media, universe, campaign_ref=campaign)
+    with pytest.raises(DomainError, match="^validation_error$"):
+        access.art_direction_for_generation(media, COAST, campaign_ref="campaign/../a")
+
+
+def test_media_reads_the_campaign_version_sheet_or_the_base_one_when_empty(setup, actors):  # noqa: F811
+    """DAU-4 : la version de campagne a sa fiche ; créée avant que la base en ait une (remarque du lot 0), elle prend
+    celle de la base."""
+    access, _, owner = setup
+    gm = actors(campaigns={"campaign/a": "gm", "campaign/b": "gm", "campaign/v": "gm"})
+    media = actors("service/media", campaigns={}, scopes=["codex:read"])
+    access.link_campaign(gm, COAST, "campaign/v", version_from="base")  # version créée sans fiche
+    access.set_art_direction(owner, COAST, art())
+    seen = access.art_direction_for_generation(media, COAST, campaign_ref="campaign/v")
+    assert (seen["source"], seen["images"], seen["revision"]) == ("universe", IMAGES, 1)
+    neon = {"style": {"en": "Neon cyberpunk"}, "references": [], "palette": [], "avoid": None}
+    access.set_art_direction(gm, COAST, art(images=neon), campaign_ref="campaign/v")
+    seen = access.art_direction_for_generation(media, COAST, campaign_ref="campaign/v")
+    assert (seen["universe_id"], seen["source"], seen["revision"]) == (COAST, "campaign", 1)
+    assert seen["images"]["style"] == {"en": "Neon cyberpunk", "fr": None}
+    assert access.art_direction_for_generation(media, COAST)["images"] == IMAGES
+
+
+def test_media_route_for_generation(http):  # noqa: F811
+    client, token, *_ = http
+    path = "/api/v1/universes/coast/art-direction"
+    assert client.put(path, json=GOTHIC).status_code == 200
+    assert client.get(path + "/generation").status_code == 404  # le créateur n'a pas cette lecture
+    media = {"Authorization": "Bearer " + token("service/media", scopes=["codex:read"], campaigns={})}
+    seen = client.get(path + "/generation", headers=media)
+    assert seen.status_code == 200 and seen.json() == MEDIA_READ
+    linked = client.get(path + "/generation", params={"campaign_ref": "campaign/a"}, headers=media)
+    assert linked.status_code == 200 and linked.json()["campaign_ref"] == "campaign/a"
+    assert "gm_notes" not in seen.text and "crypte" not in seen.text
