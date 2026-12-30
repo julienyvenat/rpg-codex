@@ -71,6 +71,10 @@ def test_allowed_copy_is_the_members_own_universe_without_unreceived_scenarios(r
     copy = _copy(access, friend)
     assert copy["owner_sub"] == friend.sub and copy["creator_sub"] == owner.sub and copy["copied_from"] == U
     assert copy["name"] == {"en": "Realm", "fr": "Royaume"}
+    # Nouvel univers de base : sa fiche et sa planche de référence sont en file (direction artistique, lot 2).
+    from tests.test_preparation import preparer
+    queued = access.task_queue(preparer(actors), kind="art_direction", limit=50)["items"]
+    assert [(t["target_id"], t["reason"]) for t in queued if t["universe_id"] == COPY] == [(COPY, "copy")]
 
     content = access.list_entities(friend, COPY, limit=200)
     assert not ids(content) & SECRET_SCENARIO
@@ -232,7 +236,7 @@ def test_schema_28_adds_copy_permission_and_tables(engine):  # noqa: F811
                                    " VALUES ('universe/old', 'user/o', 'dnd5e-srd-5.2.1', '{}', 1, '2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_share (universe_id, resource_id, level, updated_at)"
                                    " VALUES ('universe/old', '', 'public', '2026-01-01')")
-    assert migrate(engine) == 32 == current_version(engine) and migrate(engine) == 32
+    assert migrate(engine) == 33 == current_version(engine) and migrate(engine) == 33
     with engine.connect() as connection:
         tables = set(inspect(connection).get_table_names())
         assert {"codex_universe_copy", "codex_copy_baseline"} <= tables

@@ -37,6 +37,7 @@ from .preparation import enqueue
 from .repository import PARENTS, DomainError, current_version_in_session, detail
 from .versions import content
 from .schemas import GENRE, SLUG
+from .tasks import request_task
 
 LEVELS = ("private", "people", "public")
 SCENARIO_TYPES = ("scenario", "act", "scene", "encounter", "clue")
@@ -272,6 +273,7 @@ class SharingMixin:
             # La copie se prépare comme un univers enregistré au Studio : stock de textes d'attente, puis ses scènes.
             for owner_id in (new_id, *(row.id for row in entities if row.type == "scene")):
                 enqueue(session, new_id, owner_id, "copy")
+            request_task(session, new_id, "art_direction", new_id, "copy")  # fiche et planche de référence (DAU-9)
             session.flush()
             return {**self.repository._universe(session, new_id).model_dump(), "creator_sub": self._creator(session, universe),
                     "copied_from": universe_id}

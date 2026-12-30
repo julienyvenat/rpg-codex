@@ -54,6 +54,7 @@ qu'il reste à générer, avec son état (`todo`, `queued`, `in_progress`, `read
 | --- | --- | --- |
 | `npc_portrait`, `npc_voice` | chaque PNJ | file des tâches (ci-dessous) |
 | `location_image` | chaque lieu | file des tâches |
+| `art_direction` | l'univers : fiche proposée et planche de référence ([direction artistique](art-direction.md)) | file des tâches |
 | `scene_preparation` | chaque scène | [file de préparation](preparation.md) existante |
 
 **Déclenchement automatique** : créer un PNJ ou un lieu met ses tâches en file, et créer ou modifier une scène la met en

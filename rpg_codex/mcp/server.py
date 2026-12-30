@@ -30,7 +30,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicRequestCreate, SongLyrics
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
-from rpg_codex.domain.art_direction import ArtDirectionSet, ImagesPart, InterfacePart, SoundPart, StyleText, VoicePart
+from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet, ImagesPart, InterfacePart, SoundPart, StyleText, VoicePart
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
@@ -55,7 +55,8 @@ DELETE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent
 # Identifiant de la conversation de l'IA, enregistré dans la provenance des écritures (UC-9).
 ConversationId = Annotated[str, Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$')]
 Revision = Annotated[int, Field(strict=True, ge=1)]
-TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables']
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables',
+                   'art_direction']
 IdentityOwner = Annotated[str, Field(pattern=r'^(npc|monster)/[a-z0-9]+(?:[_-][a-z0-9]+)*$', max_length=200)]
 # Outils d'écriture du créateur (lot 0) : leurs erreurs de validation et de conflit portent des détails exploitables par
 # une IA (chemin, problème, correction). Les autres outils gardent l'enveloppe scellée (details vide).
@@ -595,7 +596,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
     async def get_universe_tasks(universe_id: LocalId, ctx: Context,
                                  kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
-                                               'scene_preparation'] | None = None,
+                                               'art_direction', 'scene_preparation'] | None = None,
                                  state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None,
                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.universe_tasks(who, universe_id, kind=kind, state=state,
@@ -940,5 +941,14 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                 interface=interface or InterfacePart(), gm_notes=gm_notes, proposed=proposed,
                                 expected_revision=expected_revision)
         return await invoke(ctx, lambda service, who: service.set_art_direction(who, universe_id, value, campaign_ref=campaign_ref))
+
+    @server.tool(description='Proposer la fiche « direction artistique » tirée du lore (tâche art_direction de la file) : images, son, voix, interface ; statut proposed, notes du MJ gardées. Refusée (conflict) si le créateur a modifié la fiche. expected_revision : révision lue dans get_task_material. Architecte seulement (scope codex:prepare).', annotations=UPDATE)
+    async def propose_art_direction(universe_id: LocalId, ctx: Context, images: ImagesPart | None = None,
+                                    sound: SoundPart | None = None, voice: VoicePart | None = None,
+                                    interface: InterfacePart | None = None,
+                                    expected_revision: Annotated[int, Field(ge=1)] | None = None) -> OpenResult:
+        value = ArtDirectionProposal(images=images or ImagesPart(), sound=sound or SoundPart(), voice=voice or VoicePart(),
+                                     interface=interface or InterfacePart(), expected_revision=expected_revision)
+        return await invoke(ctx, lambda service, who: service.propose_art_direction(who, universe_id, value))
 
     return server
