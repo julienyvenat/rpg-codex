@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, model_validator
+from sqlmodel import select
 
 from .identities import MediaRef
-from .models import ArtDirection, utc_now
+from .models import ArtDirection, CampaignUniverse, UniverseVersion, utc_now
 from .repository import DomainError
 from .schemas import Localized, StrictModel
 from .versions import routed
@@ -20,6 +21,8 @@ from .visual_effects import Color, style_view
 
 MAX_TEXT = 2000
 PARTS = ("images", "sound", "voice", "interface", "gm_notes")
+# Seul compte qui lit la fiche pour générer (lot 1, DAU-5) : il n'en reçoit que la partie « images ».
+MEDIA_SERVICE = "service/media"
 # Nom de police seul : il finira dans une règle CSS (lot 6, qui fixera la liste des polices libres, DAU-20).
 FontName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$", max_length=60)]
 
@@ -100,6 +103,35 @@ class ArtDirectionMixin:
             if mode != "full":
                 return {"universe_id": universe_id, "interface": (row.interface if row else None) or EMPTY["interface"]}
             return sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id)))
+
+    def art_direction_for_generation(self, actor, universe_id, *, campaign_ref=None):
+        """Partie « images » et révision que rpg-media applique à chaque génération (lot 1, DAU-5 et DAU-8).
+
+        Réservée à `service/media`, sans grant par univers : rien d'autre que les images ne sort, ni notes du MJ, ni son,
+        ni voix. Avec `campaign_ref`, la fiche de la version de la campagne ; vide (version créée avant la fiche de
+        base), celle de l'univers de base. `source` dit laquelle a été lue."""
+        self._actor(actor, "read")
+        if actor.token_use != "service" or actor.sub != MEDIA_SERVICE:
+            raise DomainError("not_found")
+        if campaign_ref is not None:
+            self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            self.repository._universe(session, universe_id)
+            if self._version_of(session, universe_id) is not None:
+                raise DomainError("not_found")  # toujours l'univers de base, la version se trouve par la campagne
+            row, source = session.get(ArtDirection, universe_id), "universe"
+            if campaign_ref is not None:
+                if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
+                    raise DomainError("not_found")
+                version = session.exec(select(UniverseVersion).where(
+                    UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
+                own = session.get(ArtDirection, version.universe_id) if version is not None else None
+                if own is not None and own.status is not None:
+                    row, source = own, "campaign"
+            filled = row is not None and row.status is not None
+            return {"universe_id": universe_id, "campaign_ref": campaign_ref, "source": source,
+                    "status": row.status if filled else "none", "revision": row.revision if filled else None,
+                    "images": (row.images if filled else None) or EMPTY["images"]}
 
     @routed
     def set_art_direction(self, actor, universe_id, value: ArtDirectionSet, *, campaign_ref=None):

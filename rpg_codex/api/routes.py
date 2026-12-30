@@ -47,6 +47,7 @@ Actor = Annotated[object, Depends(actor)]
 Access = Annotated[object, Depends(access)]
 Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
 CoCreation = Annotated[AccessService, Depends(access)]  # typé, de même (partage d'univers, lot 2)
+Styles = Annotated[AccessService, Depends(access)]  # typé, de même (direction artistique, lot 1)
 Member = Annotated[VerifiedActor, Depends(actor)]
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
@@ -1366,6 +1367,12 @@ def set_visual_effects_style(slug: Slug, value: EffectsStyle, who: Actor, servic
 def art_direction(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     """Fiche de l'univers, ou de la version de la campagne ; un joueur ne reçoit que la partie « interface »."""
     return service.get_art_direction(who, uid(slug), campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/art-direction/generation')
+def art_direction_for_generation(slug: Slug, who: Actor, service: Styles, campaign_ref: Campaign = None) -> dict:
+    """Partie « images » de la fiche pour rpg-media seulement (lot 1) : style appliqué à chaque génération."""
+    return service.art_direction_for_generation(who, uid(slug), campaign_ref=campaign_ref)
 
 
 @router.put('/universes/{slug}/art-direction')
