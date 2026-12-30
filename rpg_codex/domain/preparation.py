@@ -277,7 +277,8 @@ def element_ready(element: PreparedElement) -> bool:
         return False
     if element.kind not in REPLACEABLE or (element.media or {}).get("assets"):
         return True
-    return element.corrected and element.kind in SPOKEN_KINDS and any((element.text or {}).values())
+    return element.corrected and element.kind in SPOKEN_KINDS and any(
+        isinstance(value, str) and value.strip() for value in (element.text or {}).values())
 
 
 def element_id(owner_id, kind, key):

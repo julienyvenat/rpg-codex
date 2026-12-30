@@ -97,6 +97,12 @@ def test_a_corrected_narration_without_voice_is_ready_because_the_table_reads_it
     for key in (("narration", "main"), ("npc_line", "npc/brom#1")):
         assert prepared[key]["corrected"] and prepared[key]["media"] == [] and prepared[key]["ready"] is True
     assert ambush["prepared"][0]["ready"] is False  # non corrigée, voix pas encore là : pas prête
+    # Corrigée en un texte blanc : rien à lire en direct, pas prête.
+    row = access.get_prepared_element(owner, U, prepared[("narration", "main")]["id"])
+    access.correct_prepared_element(owner, U, row["id"], PreparedCorrection(expected_revision=row["revision"],
+                                                                            text={"fr": "   "}))
+    door = access.upcoming(owner, U, "scene/door", campaign_ref="campaign/a")["scenes"][0]
+    assert next(e for e in door["prepared"] if e["kind"] == "narration")["ready"] is False
 
 
 def test_upcoming_marks_what_players_have_not_seen_and_stays_gm_only(setup, actors):
