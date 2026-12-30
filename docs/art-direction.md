@@ -56,9 +56,10 @@ Interface des parties : lot 6.
 
 La tâche `art_direction` de la [liste de tâches](universe-chat.md) (cible : l'univers lui-même) est mise en file :
 
-- à la création d'un univers de base (`created`), jamais pour une version de campagne ;
-- quand le créateur modifie les parties images, son ou interface de la fiche (`modified`, DAU-11). Les notes du MJ et la
-  voix ne changent pas la planche ;
+- à la création d'un univers de base (`created`) ou d'une copie d'univers partagé (`copy`), jamais pour une version de
+  campagne ;
+- quand le créateur (ou son IA, par `set_art_direction`, même avec `proposed`) modifie les parties images, son ou
+  interface de la fiche (`modified`, DAU-11). Les notes du MJ et la voix ne changent pas la planche ;
 - par « Lancer » (`kinds: ["art_direction"]`, avec `redo_ready` pour refaire une planche prête) : un univers créé avant ce
   lot la voit « à faire » dans son tableau de bord.
 
@@ -70,7 +71,7 @@ L'architecte de rpg-gm-agents (scope `codex:prepare`) la traite :
    finit la planche au lieu de changer la fiche à chaque passage.
 2. Tant que le créateur n'a pas modifié la fiche, il la propose : `propose_art_direction` (MCP) ou
    `POST /universes/{slug}/art-direction/proposal`, mêmes parties que la fiche sans `gm_notes` ni `proposed`, avec
-   `expected_revision` lue. Statut `proposed`, notes du MJ gardées. Une fiche `modified` n'est jamais remplacée
+   `expected_revision` lue. Statut `proposed`, notes du MJ gardées et absentes de la réponse. Une fiche `modified` n'est jamais remplacée
    (`conflict`) : seule la planche est refaite.
 3. Il rapporte la planche dans le résultat de la tâche (`ready`, 32 Kio au plus) :
 

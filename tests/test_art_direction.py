@@ -250,6 +250,7 @@ def test_the_architect_proposes_a_sheet_and_keeps_the_gm_notes(setup, actors):  
     agent = preparer(actors)
     done = access.propose_art_direction(agent, COAST, proposal())
     assert (done["status"], done["revision"], done["images"]["style"]) == ("proposed", 1, GOTHIC["images"]["style"])
+    assert "gm_notes" not in done
     again = access.propose_art_direction(agent, COAST, proposal(voice={"tone": {"fr": "Vif"}}, expected_revision=1))
     assert (again["revision"], again["voice"]["tone"]["fr"]) == (2, "Vif")
     with pytest.raises(DomainError, match="^conflict$"):
@@ -260,7 +261,8 @@ def test_the_architect_proposes_a_sheet_and_keeps_the_gm_notes(setup, actors):  
     with_notes = access.set_art_direction(owner, COAST, art(proposed=True, expected_revision=2))
     assert with_notes["gm_notes"]["fr"] == GOTHIC["gm_notes"]["fr"]
     kept = access.propose_art_direction(agent, COAST, proposal(expected_revision=3))
-    assert kept["gm_notes"] == with_notes["gm_notes"] and kept["status"] == "proposed"
+    assert "gm_notes" not in kept and kept["status"] == "proposed"
+    assert access.get_art_direction(owner, COAST)["gm_notes"] == with_notes["gm_notes"]
 
 
 def test_a_proposal_never_replaces_a_sheet_modified_by_the_creator(setup, actors):  # noqa: F811
@@ -293,7 +295,16 @@ def test_an_important_change_by_the_creator_queues_a_new_board(setup, actors):  
     notes = art(gm_notes={"fr": "Autre secret"}, voice={"tone": {"fr": "Joyeux"}}, expected_revision=saved["revision"])
     saved = access.set_art_direction(owner, COAST, notes)
     assert board_task(access, agent) is None
-    access.set_art_direction(owner, COAST, art(interface={"accent": "#00ffcc"}, expected_revision=saved["revision"]))
+    saved = access.set_art_direction(owner, COAST, art(interface={"accent": "#00ffcc"}, expected_revision=saved["revision"]))
+    task = board_task(access, agent)
+    assert task["reason"] == "modified"
+
+
+def test_a_proposal_written_by_the_creators_ai_also_queues_a_new_board(setup, actors):  # noqa: F811
+    access, _, owner = setup
+    agent = preparer(actors)
+    access.report_universe_task(agent, COAST, "art_direction", COAST, _report(board_task(access, agent)["revision"]))
+    access.set_art_direction(owner, COAST, art(proposed=True))  # set_art_direction, proposed=true (codex:write)
     assert board_task(access, agent)["reason"] == "modified"
 
 
@@ -326,6 +337,33 @@ def test_a_board_asset_must_be_a_media_asset(setup, actors):  # noqa: F811
     access.report_universe_task(agent, COAST, "art_direction", COAST, _report(1, forged))
     with pytest.raises(DomainError, match="^not_found$"):
         access.art_direction_board_asset(owner, COAST, "npc")
+
+
+class BoardMedia:
+    """Relais du codex vers rpg-media (contrat de PreparedMedia) : un fichier n'est rendu que pour son univers."""
+
+    def __init__(self):
+        self.files = {ASSET: (b"\x89PNGfake", "image/png")}
+
+    def file(self, ref, universe_id):
+        if ref not in self.files or universe_id != COAST:
+            raise DomainError("not_found")
+        return self.files[ref]
+
+
+def test_board_files_are_relayed_to_the_creator_only(http, actors):  # noqa: F811
+    client, token, access, membership, owner = http
+    client.app.state.prepared_media = BoardMedia()
+    agent = preparer(actors)
+    access.report_universe_task(agent, COAST, "art_direction", COAST, _report(board_task(access, agent)["revision"]))
+    seen = client.get("/api/v1/universes/coast/art-direction/board/npc")
+    assert (seen.status_code, seen.headers["content-type"], seen.content) == (200, "image/png", b"\x89PNGfake")
+    assert seen.headers["cache-control"] == "no-store"
+    assert client.get("/api/v1/universes/coast/art-direction/board/place").status_code == 404  # pas chez media
+    assert client.get("/api/v1/universes/coast/art-direction/board/secret").status_code == 422
+    alice = {"Authorization": "Bearer " + token("user/player", campaigns={"campaign/a": "player"})}
+    refused = client.get("/api/v1/universes/coast/art-direction/board/npc", params={"campaign_ref": "campaign/a"}, headers=alice)
+    assert refused.status_code == 403 and b"PNG" not in refused.content
 
 
 def test_board_rest_and_mcp_routes(http):  # noqa: F811

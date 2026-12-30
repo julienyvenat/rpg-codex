@@ -71,6 +71,10 @@ def test_allowed_copy_is_the_members_own_universe_without_unreceived_scenarios(r
     copy = _copy(access, friend)
     assert copy["owner_sub"] == friend.sub and copy["creator_sub"] == owner.sub and copy["copied_from"] == U
     assert copy["name"] == {"en": "Realm", "fr": "Royaume"}
+    # Nouvel univers de base : sa fiche et sa planche de référence sont en file (direction artistique, lot 2).
+    from tests.test_preparation import preparer
+    queued = access.task_queue(preparer(actors), kind="art_direction", limit=50)["items"]
+    assert [(t["target_id"], t["reason"]) for t in queued if t["universe_id"] == COPY] == [(COPY, "copy")]
 
     content = access.list_entities(friend, COPY, limit=200)
     assert not ids(content) & SECRET_SCENARIO

@@ -205,8 +205,9 @@ class ArtDirectionMixin:
                     setattr(row, part, values[part])
             session.add(row)
             session.flush()
-            return {**sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id))),
-                    "board": board(session, universe_id)}
+            view = sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id)))
+            del view["gm_notes"]  # l'architecte ne lit jamais les notes du MJ
+            return {**view, "board": board(session, universe_id)}
 
     def art_direction_for_generation(self, actor, universe_id, *, campaign_ref=None):
         """Partie « images » et révision que rpg-media applique à chaque génération (lot 1, DAU-5 et DAU-8).
@@ -260,8 +261,10 @@ class ArtDirectionMixin:
             row.status = status
             for part in PARTS:
                 setattr(row, part, values[part])
-            if not value.proposed and any(before[part] != values[part] for part in BOARD_PARTS):
-                request_task(session, universe_id, TASK, universe_id, "modified")  # nouvelle planche (DAU-11)
+            if any(before[part] != values[part] for part in BOARD_PARTS):
+                # Nouvelle planche (DAU-11), aussi pour une proposition écrite ici par l'IA du créateur : l'architecte,
+                # lui, propose par propose_art_direction et fait la planche dans la même tâche.
+                request_task(session, universe_id, TASK, universe_id, "modified")
             session.add(row)
             session.flush()
             return {**sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id))),
