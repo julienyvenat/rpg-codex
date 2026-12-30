@@ -183,13 +183,14 @@ def test_task_list_triggers_preparation_and_npc_identity_and_follows_progress(ht
     assert states[('npc_portrait', 'npc/keeper')] == states[('npc_voice', 'npc/keeper')] == 'queued'
     assert states[('location_image', 'location/trouville')] == states[('location_image', 'location/lighthouse')] == 'queued'
     assert states[('scene_preparation', 'scene/dock')] == 'queued'
-    assert listed['totals']['npc_portrait']['queued'] == 1 and listed['count'] == 5
+    assert states[('art_direction', U)] == 'queued'  # fiche et planche de référence, dès la création (DAU-9)
+    assert listed['totals']['npc_portrait']['queued'] == 1 and listed['count'] == 6
 
     worker = agent(actors)
     queue = access.task_queue(worker, limit=200)['items']
     mine = [row for row in queue if row['universe_id'] == U]
     assert {(row['kind'], row['target_id']) for row in mine} == {('npc_portrait', 'npc/keeper'), ('npc_voice', 'npc/keeper'),
-        ('location_image', 'location/trouville'), ('location_image', 'location/lighthouse')}
+        ('location_image', 'location/trouville'), ('location_image', 'location/lighthouse'), ('art_direction', U)}
     assert access.preparation_queue(worker, limit=200)['items']  # la scène suit la file de préparation existante
     material = access.task_material(worker, U, 'npc_portrait', 'npc/keeper')
     assert material['target']['id'] == 'npc/keeper' and material['related'][0]['id'] == 'race/tidefolk'
@@ -239,7 +240,7 @@ def test_migration_12_puts_existing_npcs_and_locations_in_the_task_queue(engine,
     old.create_entity(owner, item('universe/old', 'npc', 'mara'))
     old.create_entity(owner, item('universe/old', 'location', 'port'))
     old.create_entity(owner, item('universe/old', 'lore', 'myth'))
-    assert migrate(engine) == 32
+    assert migrate(engine) == 33
     with Session(engine) as session:
         rows = {(row.kind, row.target_id, row.reason) for row in session.exec(select(UniverseTask))}
     assert rows == {('npc_portrait', 'npc/mara', 'migration'), ('npc_voice', 'npc/mara', 'migration'),

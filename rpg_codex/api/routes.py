@@ -17,7 +17,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate, SongCreate, SongDecision
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
-from rpg_codex.domain.art_direction import ArtDirectionSet
+from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
@@ -743,7 +743,8 @@ def record_usage(slug: Slug, record: UsageRecord, campaign_ref: Annotated[Campai
 
 # ---------- Univers par chat : tableau de bord, liste de tâches, avant / après, annulation (lots 3 à 5) ----------
 # Voir docs/universe-chat.md.
-TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables']
+TaskKind = Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry', 'random_tables',
+                   'art_direction']
 
 
 @router.get('/universes/{slug}/dashboard')
@@ -754,7 +755,7 @@ def universe_dashboard(slug: Slug, who: Actor, service: Access, campaign_ref: Ca
 @router.get('/universes/{slug}/tasks')
 def universe_tasks(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
                    kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
-                                 'scene_preparation'] | None = None,
+                                 'art_direction', 'scene_preparation'] | None = None,
                    state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None) -> dict:
     return service.universe_tasks(who, uid(slug), kind=kind, state=state, campaign_ref=campaign_ref)
 
@@ -1379,3 +1380,19 @@ def art_direction_for_generation(slug: Slug, who: Actor, service: Styles, campai
 def set_art_direction(slug: Slug, value: ArtDirectionSet, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     """Fiche remplacée d'un bloc, sauf les effets visuels (`/visual-effects/style`)."""
     return service.set_art_direction(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/art-direction/proposal')
+def propose_art_direction(slug: Slug, value: ArtDirectionProposal, who: Actor, service: Styles) -> dict:
+    """Fiche proposée par l'architecte de rpg-gm-agents (scope codex:prepare, lot 2) ; une fiche modifiée est gardée."""
+    return service.propose_art_direction(who, uid(slug), value)
+
+
+@router.get('/universes/{slug}/art-direction/board/{item}')
+def art_direction_board_file(slug: Slug, item: Annotated[str, Path(pattern=r'^(npc|place|item|music-[0-7])$')],
+                             request: Request, who: Actor, service: Styles, campaign_ref: Campaign = None):
+    """Fichier de la planche de référence (lot 2, DAU-9), relayé depuis rpg-media après contrôle de la vue MJ complète."""
+    ref = service.art_direction_board_asset(who, uid(slug), item, campaign_ref=campaign_ref)
+    content, mime = prepared_media(request).file(ref, uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})

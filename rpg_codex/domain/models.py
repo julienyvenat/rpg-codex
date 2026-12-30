@@ -695,7 +695,8 @@ class UniverseTask(SQLModel, table=True):
     l'agent de rpg-gm-agents (scope codex:prepare) quand processed_revision < requested_revision."""
     __tablename__ = "codex_universe_task"
     __table_args__ = (
-        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image','npc_lines','creature_cry','random_tables')",
+        CheckConstraint("kind IN ('npc_portrait','npc_voice','location_image','npc_lines','creature_cry','random_tables',"
+                        "'art_direction')",
                         name="codex_task_kind"),
         CheckConstraint("status IN ('queued','in_progress','ready','error')", name="codex_task_status"),
         CheckConstraint("requested_revision >= processed_revision"),

@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -48,6 +48,7 @@ MIGRATION_TABLES = {
     30: ("codex_history",),  # co-création, lot 2 (PU-17 à PU-21) : historique, propositions des contributeurs
     31: ("codex_universe_copy", "codex_copy_baseline"),  # copies d'univers partagé, lot 1 (PU-13 à PU-16)
     32: (),  # bibliothèque publique, lot 4 (PU-22, PU-24) : genre et illustration de l'univers, retrait par la modération
+    33: (),  # direction artistique, lot 2 (DAU-9) : tâche « art_direction » (proposition de la fiche, planche de référence)
 }
 
 
@@ -426,7 +427,7 @@ def _npc_identity_v14(connection):
 
 
 def _task_kinds(connection):
-    """La contrainte des types de tâches suit le modèle (migrations 14 et 22)."""
+    """La contrainte des types de tâches suit le modèle (migrations 14, 22 et 33)."""
     table = UniverseTask.__table__
     if connection.dialect.name == "postgresql":
         check = next(value for value in table.constraints if getattr(value, "name", None) == "codex_task_kind")
@@ -695,6 +696,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _copies_v31(connection)
             elif version == 32:
                 _library_v32(connection)
+            elif version == 33:
+                _task_kinds(connection)  # tâche « art_direction » (CDC Direction artistique par univers, lot 2)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

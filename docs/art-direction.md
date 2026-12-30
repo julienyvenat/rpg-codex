@@ -2,7 +2,8 @@
 
 Chaque univers porte une fiche de style, une partie par type de média. Elle s'ajoute à la charte commune de l'application :
 une partie vide laisse la charte telle quelle. Le lot 0 stocke la fiche et la rend modifiable ; rpg-media applique sa partie
-« images » depuis le lot 1 (ci-dessous). Proposition par l'IA et planche de référence : lot 2, interface des parties : lot 6.
+« images » depuis le lot 1 (ci-dessous) ; l'IA la propose et génère sa planche de référence depuis le lot 2 (ci-dessous).
+Interface des parties : lot 6.
 
 | REST | MCP |
 | --- | --- |
@@ -51,7 +52,44 @@ une partie vide laisse la charte telle quelle. Le lot 0 stocke la fiche et la re
   (`campaign` ou `universe`) dit laquelle a été lue.
 - Sans fiche : `status: none`, `revision: null`, partie vide ; rpg-media applique alors la charte commune.
 
+## Proposition par l'IA et planche de référence (lot 2)
+
+La tâche `art_direction` de la [liste de tâches](universe-chat.md) (cible : l'univers lui-même) est mise en file :
+
+- à la création d'un univers de base (`created`), jamais pour une version de campagne ;
+- quand le créateur modifie les parties images, son ou interface de la fiche (`modified`, DAU-11). Les notes du MJ et la
+  voix ne changent pas la planche ;
+- par « Lancer » (`kinds: ["art_direction"]`, avec `redo_ready` pour refaire une planche prête) : un univers créé avant ce
+  lot la voit « à faire » dans son tableau de bord.
+
+L'architecte de rpg-gm-agents (scope `codex:prepare`) la traite :
+
+1. `get_task_material` rend l'univers, son lore (comme pour les tables aléatoires) et `art_direction` : statut, révision
+   et parties images, son, voix, interface. **Jamais les notes du MJ.**
+2. Tant que le créateur n'a pas modifié la fiche, il la propose : `propose_art_direction` (MCP) ou
+   `POST /universes/{slug}/art-direction/proposal`, mêmes parties que la fiche sans `gm_notes` ni `proposed`, avec
+   `expected_revision` lue. Statut `proposed`, notes du MJ gardées. Une fiche `modified` n'est jamais remplacée
+   (`conflict`) : seule la planche est refaite.
+3. Il rapporte la planche dans le résultat de la tâche (`ready`, 32 Kio au plus) :
+
+```json
+{"sheet_revision": 2, "applied_revision": 2,
+ "npc": {"asset": "media:asset/<uuid>", "subject": "Old lighthouse keeper"},
+ "place": {"asset": "media:asset/<uuid>", "subject": "…"}, "item": {"asset": "media:asset/<uuid>", "subject": "…"},
+ "music": {"assets": ["media:asset/<uuid>", "media:asset/<uuid>"], "description": "…"}}
+```
+
+`applied_revision` est la révision de la fiche que rpg-media a appliquée (`null` : il ne l'a pas lue, la charte commune
+s'est appliquée). Une partie absente n'a pas pu être générée (pas de musique sans le PC de calcul) : la planche n'est
+jamais bloquante (DAU-10), rien n'attend cette tâche.
+
+Vue MJ : `GET …/art-direction` ajoute `board` (`state`, `error_code`, `result`, `updated_at` ; `null` sans tâche), et
+`GET …/art-direction/board/{npc|place|item|music-<n>}` relaie le fichier depuis rpg-media. Un joueur ne reçoit ni la
+planche ni ses fichiers (`forbidden`). L'aperçu de l'interface n'est pas un fichier : le Studio le dessine avec l'accent
+et la police de titres de la fiche.
+
 ## Stockage
 
 Schéma **v26** (`rpg-codex migrate`) : colonnes `status`, `images`, `sound`, `voice`, `interface` et `gm_notes` de
-`codex_art_direction`, vides au départ. Les réglages d'effets existants sont gardés.
+`codex_art_direction`, vides au départ. Les réglages d'effets existants sont gardés. Schéma **v33** : le type de tâche
+`art_direction` (contrainte de `codex_universe_task` reconstruite) ; les univers existants n'ont pas de tâche en file.

@@ -24,7 +24,11 @@ TARGET_KINDS = {"npc": ("npc_portrait", "npc_voice"), "location": ("location_ima
 # Identité des PNJ (lots 2 et 4) : répliques fétiches après confirmation d'une voix, cri d'une créature qui ne parle pas ;
 # portrait, voix et cri d'un type de créature (`monster/<slug>`). Ces tâches n'existent que demandées (jamais « à faire »).
 # Tables aléatoires (lot 1, TA-2) : proposition des tables de l'univers à partir du lore, cible = l'univers lui-même.
-TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry", "random_tables")
+# Direction artistique (lot 2, DAU-9) : proposition de la fiche et planche de référence, cible = l'univers ; en file dès la
+# création de l'univers et à chaque modification importante de la fiche (domain/art_direction.py).
+TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry", "random_tables", "art_direction")
+# Schéma qui accepte le type (contrainte de la table) : avant, la tâche n'est pas mise en file.
+KIND_SCHEMA = {"art_direction": 33}
 KIND_TARGET = {kind: target for target, kinds in TARGET_KINDS.items() for kind in kinds}
 LIST_KINDS = (*TASK_KINDS, "scene_preparation")
 STATES = ("todo", "queued", "in_progress", "ready", "error")
@@ -41,7 +45,7 @@ class TaskReport(StrictModel):
 class TaskLaunch(StrictModel):
     """Lancer la liste : tout ce qui est à faire ou en erreur, ou seulement certains types / éléments."""
     kinds: list[Literal["npc_portrait", "npc_voice", "location_image", "npc_lines", "creature_cry", "random_tables",
-                        "scene_preparation"]] | None = None
+                        "art_direction", "scene_preparation"]] | None = None
     target_ids: list[Annotated[str, StringConstraints(pattern=rf"^{SLUG}/{SLUG}$", max_length=200)]] | None = Field(
         default=None, max_length=500)
     redo_ready: bool = False
@@ -54,7 +58,7 @@ def tasks_schema(session):
 
 def request_task(session, universe_id, kind, target_id, reason="created"):
     """Met une tâche en file (sans effet avant le schéma 12, ni pour une version de campagne)."""
-    if current_version_in_session(session) < 12 or session.get(UniverseVersion, universe_id) is not None:
+    if current_version_in_session(session) < KIND_SCHEMA.get(kind, 12) or session.get(UniverseVersion, universe_id) is not None:
         return
     row = session.get(UniverseTask, (universe_id, kind, target_id))
     now = utc_now()
@@ -137,6 +141,12 @@ class TasksMixin:
                 items.append({"kind": "scene_preparation", "target_id": entity.id, "target_type": "scene", "name": name,
                               "state": state, "error_code": None, "result": None,
                               "updated_at": iso(request.requested_at) if request else None})
+        if current_version_in_session(session) >= KIND_SCHEMA["art_direction"]:  # toujours listée : chaque univers a sa fiche
+            row = rows.pop(("art_direction", universe_id), None)
+            items.append({"kind": "art_direction", "target_id": universe_id, "target_type": "universe",
+                          "name": self.repository._universe(session, universe_id).name, "state": state_of(row),
+                          "error_code": row.error_code if row else None, "result": row.result if row else None,
+                          "updated_at": iso(row.updated_at) if row else None})
         if any(target_id == universe_id for _, target_id in rows):
             names[universe_id] = self.repository._universe(session, universe_id).name  # propositions de tables
         for (kind, target_id), row in sorted(rows.items(), key=lambda pair: (pair[0][1], pair[0][0])):
@@ -226,6 +236,10 @@ class TasksMixin:
                 return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
                                      "description": universe.description},
                         "task": task_view(row), "target": None, **self._random_tables_material(session, universe_id)}
+            if kind == "art_direction":
+                return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
+                                     "description": universe.description},
+                        "task": task_view(row), "target": None, **self._art_direction_material(session, universe_id)}
             return {"universe": {"id": universe.id, "edition_id": universe.edition_id, "name": universe.name,
                                  "description": universe.description},
                     "task": task_view(row), "target": entity_material(target),

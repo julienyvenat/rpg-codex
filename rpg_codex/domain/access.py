@@ -26,7 +26,7 @@ from .pending import PROPOSING, PendingMixin
 from .cocreation import CoCreationMixin
 from .sharing import SharingMixin
 from .world import WorldMixin
-from .tasks import TasksMixin
+from .tasks import TasksMixin, request_task
 from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
 from .visual_effects import VisualEffectsMixin
@@ -41,7 +41,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
                     WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -429,6 +429,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin
                 error.details = []  # universe ids are global: never hint at another member's universe
                 raise
             enqueue(session, value.id, value.id)  # stock de textes d'attente de l'univers
+            request_task(session, value.id, "art_direction", value.id)  # fiche et planche de référence (DAU-9)
             return created
 
     @routed

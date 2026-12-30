@@ -172,4 +172,4 @@ Studio (lot 4), vue MJ ; écriture par le créateur, un co-créateur ou un MJ d�
 
 ## Direction artistique (CDC Direction artistique par univers, lot 0)
 
-`GET` et `PUT /universes/{slug}/art-direction` : fiche de style de l'univers ; `GET …/art-direction/generation` : sa partie « images », pour rpg-media seulement. Voir [direction artistique](art-direction.md).
+`GET` et `PUT /universes/{slug}/art-direction` : fiche de style de l'univers ; `GET …/art-direction/generation` : sa partie « images », pour rpg-media seulement ; `POST …/art-direction/proposal` : proposition de l'architecte (`codex:prepare`) ; `GET …/art-direction/board/{npc|place|item|music-<n>}` : fichiers de la planche de référence, vue MJ. Voir [direction artistique](art-direction.md).
