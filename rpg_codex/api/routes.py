@@ -1339,7 +1339,7 @@ def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, ca
     return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
 
 
-@router.put('/universes/{slug}/maps/fallback/{location_slug}')
+@router.put('/universes/{slug}/fallback-maps/{location_slug}')
 def store_fallback_map(slug: Slug, location_slug: Slug, value: FallbackMap, who: Actor, service: Maps3D) -> dict:
     """Carte 2D de secours d'un lieu de scène sans carte (DC-16) ; agent de préparation seulement (scope codex:prepare).
     Ne remplace jamais rien : `skipped` (`location_has_map`, `map_exists`) sans écriture."""

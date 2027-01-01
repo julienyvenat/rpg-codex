@@ -1060,6 +1060,7 @@ class Maps3DMixin:
             skipped = self._fallback_skip(session, universe_id, location_id)  # rejeu concurrent : rien n'est écrasé
             if skipped:
                 return {"status": "skipped", "reason": skipped}
+            self._author(session, actor)  # provenance « ai » (as_author) : historique, annonce aux Studio
             location = session.get(Entity, {"id": location_id, "universe_id": universe_id})
             name = value.name or Localized.model_validate(location.name)
             fields = MapFields(id="map/" + location_id.split("/", 1)[1], name=name, visibility="gm", level="place")
@@ -1078,8 +1079,10 @@ class Maps3DMixin:
         location = session.get(Entity, {"id": location_id, "universe_id": universe_id}) if isinstance(location_id, str) else None
         if location is None or location.type != "location":
             raise DomainError("not_found")
-        if session.exec(select(MapPlace.map_id).where(MapPlace.universe_id == universe_id,
-                                                      MapPlace.location_id == location_id)).first() is not None:
+        if session.exec(select(MapPlace.map_id).join(UniverseMap, (UniverseMap.universe_id == MapPlace.universe_id)
+                                                     & (UniverseMap.id == MapPlace.map_id))
+                        .where(MapPlace.universe_id == universe_id, MapPlace.location_id == location_id,
+                               UniverseMap.level == "place")).first() is not None:
             return "location_has_map"
         if self.repository._reserved(session, universe_id, "map/" + location_id.split("/", 1)[1]) is not None:
             return "map_exists"

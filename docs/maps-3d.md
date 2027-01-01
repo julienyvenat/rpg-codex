@@ -170,12 +170,12 @@ sans déclaration est accepté et signalé (`droits_non_declares`).
 - **Carte 2D de secours** (DC-16) : enregistrée par la préparation de rpg-gm-agents quand une scène approche sans carte
   (la plateforme ne sait pas qui a Blender : « sans carte » suffit). Elle est une carte 2D comme une autre (tâche `map_3d`
   à faire) et le paquet 3D de même id la remplace (`expected_revision`).
-  - `PUT /universes/{slug}/maps/fallback/{location_slug}` et l'outil MCP `store_fallback_map`, corps `{asset_ref, name?}` :
+  - `PUT /universes/{slug}/fallback-maps/{location_slug}` et l'outil MCP `store_fallback_map`, corps `{asset_ref, name?}` :
     **scope de service `codex:prepare` seulement** (membre, MJ, joueur, service sans ce scope : `forbidden`).
   - `asset_ref` : image vue du dessus déjà produite par rpg-media **pour cet univers** (lue avec `media.file`, un asset d'un
     autre univers est `not_found`). Crée `map/<slug du lieu>` : source `generated`, niveau `place`, visibilité `gm`, lieu au
     centre (0,5 ; 0,5), auteur vide, `origin.fallback = true`, provenance « ai ».
-  - Ne remplace jamais rien : lieu déjà placé sur une carte ou id déjà pris (ou supprimé, un id n'est jamais réutilisé) →
+  - Ne remplace jamais rien : lieu déjà placé sur une carte de niveau `place` (un lieu seulement sur la carte du monde ou d'une région n'a pas de carte de combat) ou id déjà pris (ou supprimé, un id n'est jamais réutilisé) →
     `200 {"status": "skipped", "reason": "location_has_map" | "map_exists"}`, sans écriture ni lecture de l'image. Rejouer
     l'appel est donc sans effet. Créée : `{"status": "stored", "map": …}`.
   - `get_preparation_material` d'une scène porte `location_map` : l'id de la carte qui place son lieu, sinon `null` (la

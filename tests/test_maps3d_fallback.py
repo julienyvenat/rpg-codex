@@ -140,7 +140,7 @@ def test_rest_and_mcp_store_the_fallback_map_for_the_preparation_only(http, acto
     from tests.test_access import visible
     access.create_entity(owner, visible('crypt'))
     access.music_media = FakeFiles()
-    url = '/api/v1/universes/coast/maps/fallback/crypt'
+    url = '/api/v1/universes/coast/fallback-maps/crypt'
     client.headers['Authorization'] = 'Bearer ' + token('user/owner')
     assert client.put(url, json={'asset_ref': REF}).status_code == 403
     client.headers['Authorization'] = 'Bearer ' + token('service/gm-agents', scopes=['codex:prepare'], campaigns={})
@@ -162,3 +162,34 @@ def test_the_material_tells_whether_the_scene_location_is_already_on_a_map(prepa
     assert access.preparation_material(agent, U, 'scene/dock')['location_map'] is None
     access.store_fallback_map(agent, U, 'location/port', FallbackMap(asset_ref=REF))
     assert access.preparation_material(agent, U, 'scene/dock')['location_map'] == 'map/port'
+
+
+def test_a_location_only_on_the_world_map_still_gets_a_fallback_and_a_task(prepared):
+    from rpg_codex.domain.maps3d import FallbackMap
+    access, owner, agent = prepared
+    access.import_map(owner, U, MapImport(id='map/world', name={'en': 'World'}, image_base64=b64(png()), world=True,
+                                          places=[{'location_id': 'location/port', 'x': 0.2, 'y': 0.2}]))
+    assert access.preparation_material(agent, U, 'scene/dock')['location_map'] is None  # carte du monde : pas une carte de combat
+    tasks = access.universe_tasks(owner, U, kind='map_3d')['items']
+    assert any(t['target_id'] == 'location/port' and t['target_type'] == 'location' for t in tasks)
+    assert access.store_fallback_map(agent, U, 'location/port', FallbackMap(asset_ref=REF))['status'] == 'stored'
+    assert access.preparation_material(agent, U, 'scene/dock')['location_map'] == 'map/port'
+
+
+def test_the_fallback_map_is_signed_as_written_by_the_ai(prepared):
+    from rpg_codex.domain.maps3d import FallbackMap
+    from rpg_codex.domain.models import Provenance
+    access, owner, agent = prepared
+    access.as_author('ai').store_fallback_map(agent, U, 'location/port', FallbackMap(asset_ref=REF))
+    with Session(access.repository.engine) as session:
+        row = session.get(Provenance, {'universe_id': U, 'resource_id': 'map/port'})
+    assert row is not None and row.created_origin == 'ai'
+
+
+def test_a_map_named_fallback_still_sets_its_places(http):
+    client, token, access, _, owner = http
+    access.import_map(owner, U, MapImport(id='map/fallback', name={'en': 'Fallback'}, image_base64=b64(png())))
+    client.headers['Authorization'] = 'Bearer ' + token('user/owner')
+    revision = access.get_map(owner, U, 'map/fallback')['revision']
+    done = client.put('/api/v1/universes/coast/maps/fallback/places', json={'places': [], 'expected_revision': revision})
+    assert done.status_code != 422, done.text
