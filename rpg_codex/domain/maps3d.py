@@ -41,6 +41,8 @@ MAX_SCENE_BYTES = 48 * 1024 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024  # une image (comme une image de carte)
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_FILES = 4000
+MAX_DECODED_PIXELS = 256 * 1000 * 1000  # pixels décodés pour tout le paquet (4 ambiances de 40 Mpx et leurs calques)
+COMPRESSIONS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # celles du kit ; bzip2 et lzma coûtent trop à décompresser
 MAX_LAYERS = 2000
 MAX_PROBLEMS = 100  # détails d'un refus
 MAX_REPORT = 500  # lignes du rapport de réception ; le total reste compté
@@ -205,15 +207,30 @@ def safe_path(name):
             and all(part not in ("", ".", "..") for part in name.split("/")))
 
 
-def unpack(raw):
-    """Fichiers de l'archive {chemin: contenu}, sans jamais croire les tailles annoncées (lecture bornée)."""
-    problems = Problems()
+def open_archive(raw):
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
-        entries = archive.infolist()
+        return archive, archive.infolist()
     except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError):
         raise DomainError("map_package_invalid", [detail("package_base64", "not_a_zip",
                           "The package is a zip archive of the folder written by the kit, carte.json at its root.")]) from None
+
+
+def file_cap(name):
+    return MAX_SCENE_BYTES if name == "scene.blend" else MAX_MANIFEST_BYTES if name == "carte.json" else MAX_FILE_BYTES
+
+
+def read_entry(archive, entry, cap):
+    """Contenu d'une entrée, lu au plus jusqu'à ``cap + 1`` octets (une taille annoncée peut mentir)."""
+    with archive.open(entry) as stream:
+        return stream.read(cap + 1)
+
+
+def unpack(raw):
+    """Fichiers de l'archive {chemin: contenu}, sans jamais croire les tailles annoncées (lecture bornée). Tout octet
+    décompressé compte dans le total, même celui d'un fichier refusé : le travail de décompression reste borné."""
+    problems = Problems()
+    archive, entries = open_archive(raw)
     if len(entries) > MAX_FILES + 1:
         raise DomainError("map_package_invalid", [detail("package_base64", "too_many_files",
                           f"At most {MAX_FILES} files in a package.")])
@@ -232,19 +249,24 @@ def unpack(raw):
         if entry.flag_bits & 0x1:
             problems.add(f"archive.{index}", "encrypted", "Encrypted files are refused.")
             continue
-        cap = MAX_SCENE_BYTES if name == "scene.blend" else MAX_MANIFEST_BYTES if name == "carte.json" else MAX_FILE_BYTES
+        if entry.compress_type not in COMPRESSIONS:
+            problems.add(f"archive.{index}", "compression", "Only stored or deflated files are accepted (zip of the kit).")
+            continue
+        cap = file_cap(name)
+        if entry.file_size > cap:
+            problems.add(f"archive.{index}", "too_large", f"This file exceeds {cap // (1024 * 1024)} MiB.")
+            continue
         try:
-            with archive.open(entry) as stream:
-                content = stream.read(cap + 1)
+            content = read_entry(archive, entry, cap)
         except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError):
             problems.add(f"archive.{index}", "unreadable", "This file could not be read from the archive.")
-            continue
-        if len(content) > cap:
-            problems.add(f"archive.{index}", "too_large", f"This file exceeds {cap // (1024 * 1024)} MiB.")
             continue
         total += len(content)
         if total > MAX_UNPACKED_BYTES:
             raise DomainError("map_too_large")
+        if len(content) > cap:
+            problems.add(f"archive.{index}", "too_large", f"This file exceeds {cap // (1024 * 1024)} MiB.")
+            continue
         files[name] = content
     problems.raise_if_any()
     return files
@@ -276,8 +298,10 @@ def manifest_of(files):
     return manifest
 
 
-def image_problem(content, kind, size=None):
-    """Problème d'une image du paquet (None si elle est bonne) : type attendu, décodage complet, dimensions."""
+def image_problem(content, kind, size=None, *, limit=None, budget=None):
+    """Problème d'une image du paquet (None si elle est bonne) : type attendu, décodage complet, dimensions. ``limit`` :
+    taille à ne pas dépasser, lue dans l'en-tête avant tout décodage ; ``budget`` : pixels décodables qui restent pour le
+    paquet ([n], décompté)."""
     from PIL import Image, UnidentifiedImageError
     Image.MAX_IMAGE_PIXELS = MAX_PIXELS
     try:
@@ -286,6 +310,12 @@ def image_problem(content, kind, size=None):
                 return "wrong_type", f"Expected a {kind} image."
             if image.width > MAX_SIDE or image.height > MAX_SIDE or image.width * image.height > MAX_PIXELS:
                 return "image_size", "At most 8192 px per side and 40 Mpx."
+            if limit is not None and (image.width > limit[0] + 2 or image.height > limit[1] + 2):
+                return "image_size", f"A layer is at most the size of the map image ({limit[0]} x {limit[1]} px)."
+            if budget is not None:
+                budget[0] -= image.width * image.height
+                if budget[0] < 0:
+                    return "image_size", f"At most {MAX_DECODED_PIXELS // 1000000} Mpx of images in a package."
             image.load()
             if size is not None and image.size != size:
                 return "image_size", f"Expected {size[0]} x {size[1]} px (carte.json image)."
@@ -327,7 +357,7 @@ def verify(files, manifest):
                 problems.add(path + ".file", "wrong_path", f"Expected {layer_path(ambiance, layer)}.")
             elif ref.file in expected:
                 problems.add(path + ".file", "duplicate_file", "Two layers name the same file.")
-            expected[ref.file] = (ref.sha256, "PNG", "image/png", layer.visibility, None)
+            expected[ref.file] = (ref.sha256, "PNG", "image/png", layer.visibility, "layer")
     for name, ref, path in (("scene", manifest.scene, "scene.blend"), ("control_render", manifest.control_render, "controle.png")):
         if ref.file != path:
             problems.add(f"carte.json.{name}.file", "wrong_path", f"Expected {path}.")
@@ -337,7 +367,7 @@ def verify(files, manifest):
     for index, path in enumerate(files):
         if path not in expected and path != "carte.json":
             problems.add(f"archive.{index}", "unlisted_file", "Only the files listed in carte.json are accepted.")
-    result = {}
+    result, budget = {}, [MAX_DECODED_PIXELS]
     for path, (sha, kind, mime, visibility, wanted) in expected.items():
         content = files.get(path)
         if content is None:
@@ -349,7 +379,8 @@ def verify(files, manifest):
         if kind == "blend":
             if not content.startswith(BLEND_MAGIC):
                 problems.add(path, "wrong_type", "Expected a Blender file (.blend).")
-        elif (problem := image_problem(content, kind, wanted)) is not None:
+        elif (problem := image_problem(content, kind, None if wanted == "layer" else wanted,
+                                       limit=size if wanted == "layer" else None, budget=budget)) is not None:
             problems.add(path, *problem)
         result[path] = (mime, visibility)
     problems.raise_if_any()
@@ -599,10 +630,11 @@ class Maps3DMixin:
                                    level=value.level, places=value.places)
                 level = map_level(fields.level, False)
                 self.repository._reserve(session, universe_id, map_id)
-                card = UniverseMap(id=map_id, universe_id=universe_id, visibility=fields.visibility, world=False,
-                                   level=level, version=1, **content)
+                card = UniverseMap(id=map_id, universe_id=universe_id, visibility=fields.visibility,
+                                   world=level == "world", level=level, version=1, **content)
                 session.add(card)
                 session.flush()
+                self._world(session, card)
                 self._apply_places(session, card, fields.places)
                 self._store_files(session, card, files)
                 self.repository._journal(session, universe_id, card, "create")
@@ -633,8 +665,11 @@ class Maps3DMixin:
     def _announced_id(package):
         """Id de carte annoncé par un paquet refusé (pour noter le refus sur la carte existante), sans rien croire d'autre."""
         try:
-            files = unpack(decode_package(package))
-            data = json.loads(files["carte.json"])
+            archive, entries = open_archive(decode_package(package))
+            entry = next(item for item in entries if item.filename == "carte.json")
+            if entry.compress_type not in COMPRESSIONS or entry.file_size > MAX_MANIFEST_BYTES:
+                return None
+            data = json.loads(read_entry(archive, entry, MAX_MANIFEST_BYTES)[:MAX_MANIFEST_BYTES])
             map_id = data["map"]["id"]
         except Exception:
             return None

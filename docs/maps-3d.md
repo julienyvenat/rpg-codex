@@ -20,6 +20,7 @@ inconnu. Lancer `rpg-codex migrate` avant de démarrer la nouvelle version.
 Toute carte porte `way`, `version` et `author` (ce dernier pour le créateur et le MJ seulement). Une carte générée ou
 importée est en 2D ; une carte reçue en paquet est en 3D. `version` augmente à chaque paquet accepté ; les fichiers de la
 version précédente sont gardés (annulation, prise d'effet à la séance suivante au lot 3), les plus anciens supprimés.
+Supprimer une carte garde ses fichiers en base (annulation de la suppression par l'IA) ; ils ne sont plus servis.
 
 ## Envoyer un paquet
 
@@ -28,7 +29,8 @@ version précédente sont gardés (annulation, prise d'effet à la séance suiva
 par le kit (`carte.json` à la racine), 48 Mio au plus (corps de la requête borné en conséquence, `map_too_large` au-delà).
 L'id et le nom de la carte viennent de `carte.json`.
 
-- Carte absente : créée (visibilité `gm` par défaut, niveau `place` par défaut, lieux placés facultatifs). 201.
+- Carte absente : créée (visibilité `gm` par défaut, niveau `place` par défaut, lieux placés facultatifs ; au niveau
+  `world`, elle devient la carte du monde comme une carte importée). 201.
 - Carte présente, **2D de secours comprise** : remplacée avec `expected_revision` (sans elle : `conflict` `map_exists`) ;
   nom, image, murs, lumières, zones d'altitude, terrain difficile et description 3D suivent le paquet ; lieux placés,
   zones et visibilité restent. 200.
@@ -49,11 +51,11 @@ Tout est vérifié avant la moindre écriture ; un refus rend `map_package_inval
 |---|---|
 | `not_a_zip`, `too_many_files` | archive illisible, plus de 4 000 fichiers |
 | `path_unsafe` | chemin absolu, `..`, `\`, `:`, segment vide (désigné `archive.<rang>`, le nom n'est pas renvoyé) |
-| `duplicate_file`, `encrypted`, `unreadable`, `too_large` | entrée en double, chiffrée, illisible ; scène de plus de 48 Mio, image de plus de 16 Mio, `carte.json` de plus de 4 Mio (`map_too_large` au-delà de 96 Mio décompressés en tout) |
+| `duplicate_file`, `encrypted`, `compression`, `unreadable`, `too_large` | entrée en double, chiffrée, compressée autrement qu'en « stored » ou « deflate », illisible ; scène de plus de 48 Mio, image de plus de 16 Mio, `carte.json` de plus de 4 Mio, refusés sur la taille annoncée avant la lecture, puis sur la lecture bornée (`map_too_large` au-delà de 96 Mio décompressés en tout, fichiers refusés compris) |
 | `missing_file` | fichier annoncé dans `carte.json` absent de l'archive, ou `carte.json` absent de la racine |
 | `unlisted_file` | fichier de l'archive absent de `carte.json` |
 | `sha256_mismatch` | empreinte fausse |
-| `wrong_type`, `image_size` | ambiance qui n'est pas un WebP de la taille de l'image, calque ou rendu de contrôle qui n'est pas un PNG, image qui ne se décode pas ou dépasse 8 192 px / 40 Mpx, scène qui n'est pas un fichier Blender (en-tête seulement) |
+| `wrong_type`, `image_size` | ambiance qui n'est pas un WebP de la taille de l'image, calque ou rendu de contrôle qui n'est pas un PNG, image qui ne se décode pas ou dépasse 8 192 px / 40 Mpx, calque plus grand que l'image de la carte, plus de 256 Mpx d'images dans le paquet (lus dans les en-têtes, avant tout décodage), scène qui n'est pas un fichier Blender (en-tête seulement) |
 | `manifest_invalid`, `wrong_path`, `unknown_ambiance`, … | `carte.json` hors du format v1 (chemin du champ) ; murs, lumières et zones refusés comme pour `set_map_walls` |
 
 Un paquet refusé pour une carte existante laisse la carte telle quelle (contenu, image, fichiers, révision) ; le refus

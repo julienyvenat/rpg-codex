@@ -329,6 +329,58 @@ def test_too_large_archive_and_files_are_refused(http, monkeypatch):
     assert stored(access) == {}
 
 
+def test_a_zip_bomb_is_refused_without_decompressing_it(setup, monkeypatch):
+    """Revue : entrées très compressées. Une taille annoncée trop grande est refusée avant la lecture ; bzip2 et lzma
+    (lents à décompresser) sont refusés ; un paquet refusé n'est pas décompressé une seconde fois pour trouver son id."""
+    access, membership, owner = setup
+    reads = []
+    real = maps3d.read_entry
+    monkeypatch.setattr(maps3d, 'read_entry', lambda archive, entry, cap: reads.append(entry.filename) or real(archive, entry, cap))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, content in kit_files().items():
+            archive.writestr(name, content)
+        for index in range(20):
+            archive.writestr(f'bombe/{index}.bin', bytes(17 * 1024 * 1024))  # 17 Mio de zéros, quelques Ko compressés
+        archive.writestr('lent.bin', b'x' * 1000, compress_type=zipfile.ZIP_BZIP2)
+    with failure('map_package_invalid') as caught:
+        access.import_map_3d(owner, U, Map3DImport(package_base64=b64(out.getvalue())))
+    issues = [item['issue'] for item in caught.value.details]
+    assert issues.count('too_large') == 20 and 'compression' in issues
+    assert not any(name.startswith('bombe/') or name == 'lent.bin' for name in reads)
+    # Le refus est noté sans relire toute l'archive : seul carte.json est relu pour trouver l'id de la carte.
+    assert reads.count('carte.json') == 2 and reads.count('scene.blend') == 1
+    assert stored(access) == {}
+
+
+def layer_too_big(data, files):
+    out = io.BytesIO()
+    Image.new('RGBA', (2000, 2000)).save(out, format='PNG')
+    files['calques/jour/prop.coffre.closed.png'] = out.getvalue()
+
+
+def test_a_layer_larger_than_the_map_or_too_many_pixels_is_refused_before_decoding(setup, monkeypatch):
+    access, membership, owner = setup
+    with failure('map_package_invalid') as caught:
+        access.import_map_3d(owner, U, Map3DImport(**package(layer_too_big)))
+    assert [(item['path'], item['issue']) for item in caught.value.details] == [
+        ('calques/jour/prop.coffre.closed.png', 'image_size')]
+    monkeypatch.setattr(maps3d, 'MAX_DECODED_PIXELS', 320 * 240)  # une seule ambiance de la salle
+    with failure('map_package_invalid') as caught:
+        access.import_map_3d(owner, U, Map3DImport(**package()))
+    assert {item['issue'] for item in caught.value.details} == {'image_size'}
+    assert stored(access) == {}
+
+
+def test_a_new_3d_map_at_world_level_is_the_world_map(setup):
+    access, membership, owner = setup
+    access.import_map(owner, U, MapImport(id='map/monde', name={'en': 'World'}, image_base64=b64(png()), world=True))
+    built = access.import_map_3d(owner, U, Map3DImport(**package(level='world')))
+    assert (built['level'], built['world']) == ('world', True)
+    old = access.get_map(owner, U, 'map/monde')
+    assert (old['world'], old['level']) == (False, 'region')
+
+
 @pytest.mark.parametrize('content, issue', [(b'not a zip', 'not_a_zip'), (None, 'missing_file')])
 def test_not_a_zip_or_no_manifest_is_refused(setup, content, issue):
     access, membership, owner = setup
