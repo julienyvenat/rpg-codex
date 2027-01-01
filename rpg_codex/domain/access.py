@@ -42,7 +42,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, 
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
                     WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()
@@ -1021,6 +1021,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, 
                 if current_version_in_session(session) < 9:
                     raise DomainError("schema_not_initialized")
                 self._create_version(session, actor, universe, campaign_ref, source_campaign_ref)
+            self._pin_maps(session, campaign_ref, universe_id)  # début de séance : les cartes reçues depuis prennent effet (DC-17)
             return value.model_dump()
 
     def unlink_campaign(self, actor, universe_id, campaign_ref):
@@ -1036,6 +1037,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, 
             self._current(actor, campaign_ref, role="gm")
             if shared is not None:
                 session.delete(shared)
+            self._forget_map_pins(session, campaign_ref, universe_id)
             self._leave_world(session, universe_id, campaign_ref)  # monde partagé, lot 3 : ses propositions partent avec elle
             for revelation in session.exec(select(Revelation).where(
                     Revelation.universe_id == universe_id, Revelation.campaign_ref == campaign_ref)):

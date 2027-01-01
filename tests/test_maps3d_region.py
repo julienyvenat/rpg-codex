@@ -131,6 +131,7 @@ def test_the_region_link_is_for_the_creator_and_the_gm_only(setup, actors):
     access, _, owner = setup
     access.import_map_3d(owner, U, package('vallee', visibility='players'))
     access.import_map_3d(owner, U, package('clairiere', visibility='players'))
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     gm = actors('user/gm', campaigns={'campaign/a': 'gm'})
     access.grant_gm(owner, U, 'user/gm', can_edit=False)
     assert access.get_map(gm, U, 'map/clairiere', campaign_ref='campaign/a')['scene3d']['region']

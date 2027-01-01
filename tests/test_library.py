@@ -239,7 +239,7 @@ def test_migration_32_adds_the_library_columns(engine):  # noqa: F811
         connection.exec_driver_sql("INSERT INTO codex_share (universe_id, resource_id, level, copy_allowed, updated_at) VALUES "
                                    "('universe/old', '', 'public', false, CURRENT_TIMESTAMP)")
         connection.commit()
-    assert migrate(engine) == 34 and current_version(engine) == 34 and migrate(engine) == 34
+    assert migrate(engine) == 35 and current_version(engine) == 35 and migrate(engine) == 35
     columns = {table: {value["name"] for value in inspect(engine).get_columns(table)}
                for table in ("codex_universe", "codex_share")}
     assert {"genre", "cover"} <= columns["codex_universe"] and "withdrawn_at" in columns["codex_share"]

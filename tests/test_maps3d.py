@@ -105,7 +105,7 @@ def test_migration_34_keeps_existing_maps_in_2d(engine):
                                    "'[]', 1, '2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_map_place (universe_id, map_id, location_id, x, y, known) "
                                    "VALUES ('universe/old', 'map/old', 'location/inn', 0.5, 0.5, false)")
-    assert migrate(engine) == 34 and current_version(engine) == 34 and migrate(engine) == 34
+    assert migrate(engine) == 35 and current_version(engine) == 35 and migrate(engine) == 35
     assert 'codex_map_file' in inspect(engine).get_table_names()
     with engine.connect() as connection:
         row = connection.execute(text("SELECT way, version, author, scene3d FROM codex_map WHERE id = 'map/old'")).one()
@@ -121,6 +121,7 @@ def test_a_map_carries_its_way_version_and_author(setup, actors):
     built = access.import_map_3d(owner, U, Map3DImport(**package()))
     assert (built['way'], built['version'], built['author'], built['source']) == ('3d', 1, owner.sub, 'scene3d')
     assert built['scene3d']['kit'] == {'version': '1.0.0', 'blender': '5.3.1'}
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     # Un joueur voit la voie et la version (la table choisit l'affichage), jamais l'auteur.
     access.update_map(owner, U, 'map/salle', MapPatch(expected_revision=1, visibility='players'))
     view = access.get_map(player(actors), U, 'map/salle', campaign_ref='campaign/a')
@@ -193,6 +194,7 @@ def test_scene_control_render_and_gm_layers_never_reach_a_player(http, actors):
     access.import_map_3d(owner, U, Map3DImport(**package(visibility='players')))
     files = stored(access, 1)
     assert all(files[(1, path)] == 'gm' for path in GM_FILES) and all(files[(1, path)] == 'all' for path in PLAYER_FILES)
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     # Créateur, MJ autorisé et service de table : tout.
     gm = actors('user/gm', campaigns={'campaign/a': 'gm'})
     access.grant_gm(owner, U, 'user/gm', can_edit=False)
@@ -570,6 +572,7 @@ def test_a_layer_that_would_show_a_secret_is_made_stricter_and_reported(setup, a
     assert {('secret_visible', 'gm:piege'), ('secret_visible', 'door:secrete')} <= codes(view)
     layers = {(layer['element'], layer['state']): layer for layer in view['scene3d']['layers']}
     assert layers[('gm:piege', None)]['visibility'] == 'gm' and layers[('door:secrete', 'open')]['secret'] is True
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     reader = player(actors)
     shown = access.get_map(reader, U, 'map/salle', campaign_ref='campaign/a')['scene3d']['layers']
     assert {layer['element'] for layer in shown} == {'door:porte', 'prop:coffre'}
@@ -602,6 +605,7 @@ def test_an_incomplete_package_is_reported_and_the_previous_map_is_kept(http, ac
     assert client.get('/api/v1/universes/coast/maps/salle/image').content == image and stored(access) == {}
     rejected = kept['origin']['last_rejected']
     assert rejected['by'] == owner.sub and rejected['problems'][0]['issue'] == 'missing_file'
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     assert 'origin' not in access.get_map(player(actors), U, 'map/salle', campaign_ref='campaign/a')
     # Le paquet complet remplace la 2D de secours (DC-16) : version 2, voie 3D.
     built = access.import_map_3d(owner, U, Map3DImport(**package(expected_revision=flat['revision'])))
@@ -643,6 +647,7 @@ def test_the_rights_declaration_is_recorded(setup, actors, declared):
     recorded = view['scene3d']['rights']
     assert recorded['declared'] is declared and recorded['by'] == owner.sub and recorded['at']
     assert (('droits_non_declares', None) in codes(view)) is not declared
+    access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     assert 'rights' not in access.get_map(player(actors), U, 'map/salle', campaign_ref='campaign/a')['scene3d']
 
 

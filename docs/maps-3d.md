@@ -147,8 +147,35 @@ sans déclaration est accepté et signalé (`droits_non_declares`).
   Le contrôle est fait à la réception de la carte découpée : une carte de région envoyée ou changée ensuite ne le
   relance pas (renvoyer la carte découpée). Les intérieurs (donjons, bâtiments) ont leur propre scène, sans `region`.
 
+## Liste de tâches, bilan et séance suivante (lot 3, DC-14, DC-15, DC-17)
+
+- **Cartes à construire** (DC-15) : `GET /universes/{slug}/tasks` et `get_universe_tasks` listent des tâches `map_3d`
+  (filtre `kind=map_3d`) : chaque **carte encore en 2D**, 2D de secours comprise (`todo`, `result` `{way, version, level}`) ;
+  chaque **carte 3D dont le dernier paquet a été refusé** (`error`, `error_code` `map_package_invalid`, jusqu'au paquet
+  accepté suivant) ; chaque **lieu d'une scène placé sur aucune carte** (`todo`, cible le lieu). Une carte 3D reçue est
+  `ready`. Ces tâches n'ont pas de file (l'IA du créateur les traite avec le guide et le kit) : « Lancer » n'y touche pas.
+- **Bilan** (DC-14) : `GET /universes/{slug}/dashboard` ajoute un manque `map.<contrôle>` par carte et par code du rapport
+  (`scene3d.report`), gravité `suggestion`, élément la carte (`entity_type` `map`), message en/fr
+  (« Carte « Crypte » : une porte n’est pas alignée sur la grille. », « (×3) » s'il y en a plusieurs), et `map.package_rejected`
+  (`important`) tant que le dernier paquet est refusé. Règles de calcul : version 3.
+- **Prise d'effet à la séance suivante** (DC-17, option B : pas de signal de séance) : le hub rappelle `POST
+  /universes/{slug}/campaigns` à chaque préparation de partie (idempotent) ; cet appel **épingle**, pour la campagne, la
+  version de chaque carte (`codex_campaign_maps`). Lu avec `campaign_ref` (`list_maps`, `get_map`, image, fichiers), une
+  campagne épinglée voit la version épinglée : une **nouvelle version** reste invisible (le contenu d'avant est gardé dans
+  `codex_map_snapshot`, ses fichiers dans `codex_map_file`), une **carte 3D neuve** n'existe pas (`not_found`) ; une carte 2D
+  neuve ou modifiée à la main est visible tout de suite. Le `POST` suivant ré-épingle, libère les versions que plus aucune
+  campagne ne joue (`DELETE …/campaigns/{slug}` aussi). Sans `campaign_ref`, ou pour une campagne jamais rattachée, on
+  sert la dernière version.
+  **Limite admise** : « Réessayer » la préparation d'une partie déjà en cours rappelle le `POST` et ré-épingle en pleine séance.
+- **Carte 2D de secours** (DC-16) : générée par la préparation de rpg-gm-agents ; elle est une carte 2D comme une autre (tâche
+  `map_3d` à faire) et le paquet 3D de même id la remplace (`expected_revision`).
+
+## Migration 35
+
+Tables `codex_campaign_maps` (`campaign_ref`, `universe_id`, `pins` `{carte: version}`, `pinned_at`) et `codex_map_snapshot`
+(contenu d'une version épinglée puis remplacée : `fields`, `image`). Lancer `rpg-codex migrate`.
+
 ## Hors de ce lot
 
-Affichage à la table (lot 2), bilan de l'univers et liste de tâches (lot 3). Notés pour
-plus tard : envoi d'un gros paquet sans faire passer le base64 par l'IA (adresse d'envoi à usage unique) ; lecture de la
+Affichage à la table (lot 2). Notés pour plus tard : envoi d'un gros paquet sans faire passer le base64 par l'IA (adresse d'envoi à usage unique) ; lecture de la
 scène par MCP pour un co-créateur ; copie des fichiers 3D avec l'univers (DC-21) ; images en plusieurs tailles (§7).

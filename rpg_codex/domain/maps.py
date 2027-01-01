@@ -803,9 +803,10 @@ class MapsMixin:
                 item = {"id": area["id"], "c": area["c"], "name": name, "state": state}
             child = area.get("map_id")
             if child and state in ("known", "visited"):
-                visibility = session.exec(select(UniverseMap.visibility).where(
-                    UniverseMap.universe_id == card.universe_id, UniverseMap.id == child)).first()
-                if visibility == "players":
+                target = session.get(UniverseMap, {"id": child, "universe_id": card.universe_id})
+                target = None if target is None else self._pinned_card(
+                    session, target, self._pins(session, card.universe_id, campaign_ref))
+                if target is not None and target.visibility == "players":
                     item["map_id"] = child
             view["areas"].append(item)
         # Carte 3D : ambiances et calques montrables seulement (ni scène, ni calque MJ, ni porte secrète, ni rapport).
@@ -1008,6 +1009,7 @@ class MapsMixin:
                            lights=list(lights), author=author)
         session.add(card)
         session.flush()
+        self._pin_new_map(session, card)
         self._world(session, card)
         self._apply_places(session, card, places)
         self.repository._journal(session, universe_id, card, "create")
@@ -1031,9 +1033,11 @@ class MapsMixin:
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
             links = self._links(session, universe_id)
+            pins = self._pins(session, universe_id, campaign_ref)
             cards = session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id))
-            values = [view for card in cards
-                      if (view := self._map_view(session, card, mode, campaign_ref, lang, links)) is not None]
+            seen = (self._pinned_card(session, card, pins) for card in cards)
+            values = [view for shown in seen if shown is not None
+                      and (view := self._map_view(session, shown, mode, campaign_ref, lang, links)) is not None]
             return self._page(values, limit, offset, lang)
 
     def get_map(self, actor, universe_id, map_id, *, campaign_ref=None, lang="en", projection=None):
@@ -1041,7 +1045,8 @@ class MapsMixin:
         self._lang(lang)
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
-            view = self._map_view(session, self._map(session, universe_id, map_id), mode, campaign_ref, lang)
+            card = self._pinned_card(session, self._map(session, universe_id, map_id), self._pins(session, universe_id, campaign_ref))
+            view = None if card is None else self._map_view(session, card, mode, campaign_ref, lang)
             if view is None:
                 raise DomainError("not_found")
             return view
@@ -1054,7 +1059,9 @@ class MapsMixin:
             raise DomainError("validation_error", [detail("size", "size", "size is 512, 1024 or 2048.")])
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
-            card = self._map(session, universe_id, map_id)
+            card = self._pinned_card(session, self._map(session, universe_id, map_id), self._pins(session, universe_id, campaign_ref))
+            if card is None:
+                raise DomainError("not_found")
             clear = None
             if mode != "full":
                 view = self._map_view(session, card, mode, campaign_ref, "en")

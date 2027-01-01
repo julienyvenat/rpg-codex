@@ -121,7 +121,7 @@ def test_migration_26_keeps_the_effects_style(engine):  # noqa: F811
         connection.execute(text("INSERT INTO codex_art_direction (universe_id, effects, updated_by, revision, created_at, updated_at) "
                                 "VALUES ('universe/old', '{\"render\": \"smoky\"}', 'user/owner', 4, "
                                 "'2026-01-01 00:00:00', '2026-01-01 00:00:00')"))
-    assert migrate(engine) == 34 == current_version(engine) and migrate(engine) == 34
+    assert migrate(engine) == 35 == current_version(engine) and migrate(engine) == 35
     assert {"status", "images", "sound", "voice", "interface", "gm_notes"} <= {
         column["name"] for column in inspect(engine).get_columns("codex_art_direction")}
     with engine.connect() as connection:
@@ -397,7 +397,7 @@ def test_migration_33_admits_the_art_direction_task(engine, actors):  # noqa: F8
     with engine.begin() as connection:
         assert connection.execute(text("SELECT count(*) FROM codex_universe_task")).scalar() == 0
         connection.execute(insert, {"u": "universe/old", "k": "npc_portrait", "t": "npc/a"})
-    assert migrate(engine) == 34 == current_version(engine)  # contrainte reconstruite, tâches gardées
+    assert migrate(engine) == 35 == current_version(engine)  # contrainte reconstruite, tâches gardées
     with engine.begin() as connection:
         connection.execute(insert, {"u": "universe/old", "k": "art_direction", "t": "universe/old"})
         assert connection.execute(text("SELECT count(*) FROM codex_universe_task")).scalar() == 2

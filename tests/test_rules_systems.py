@@ -188,7 +188,7 @@ def test_migration_29_gives_existing_universes_their_edition(engine, actors):
                                               rules_system='Starfinder', name={'en': 'Pact'}))
     with engine.begin() as connection:  # universes written before migration 29 carry no systems
         connection.execute(text("UPDATE codex_universe SET editions = NULL WHERE id = 'universe/old'"))
-    assert migrate(engine) == 34
+    assert migrate(engine) == 35
     access = AccessService(Repository(engine), Membership(), RulesFixture())
     assert access.get_universe(owner, 'universe/old')['editions'] == [DND]
     assert access.get_universe(owner, 'universe/two')['editions'] == [DND, SF]

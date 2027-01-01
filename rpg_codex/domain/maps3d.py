@@ -35,14 +35,15 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import delete
+from sqlmodel import select
 
 from rpg_codex.core.actor import delegated
 
 from .maps import (MAX_ELEVATION, MAX_LIGHTS, MAX_PIXELS, MAX_PLACES, MAX_SIDE, MAX_TERRAIN, MAX_WALLS, DifficultTerrain,
                    ElementId, ElevationZone, Fraction, Light, MapFields, MapId, Meters, PlaceInput, Wall, check_elements,
                    iso, map_level)
-from .models import UniverseMap, MapFile, utc_now
-from .repository import DomainError, detail
+from .models import CampaignMaps, MapFile, MapSnapshot, UniverseMap, utc_now
+from .repository import DomainError, current_version_in_session, detail
 from .schemas import Localized, StrictModel, Visibility
 
 MAX_PACKAGE_BYTES = 48 * 1024 * 1024  # archive zip reçue
@@ -738,6 +739,11 @@ class Uploads:
             return self._by_id.get(upload_id)
 
 
+# Ce qu'un paquet accepté remplace dans la carte (gardé dans l'instantané d'une version épinglée, DC-17).
+PACKAGE_FIELDS = ("name", "source", "way", "author", "mime", "width", "height", "sha256", "image", "origin", "walls", "lights",
+                  "difficult_terrain", "elevation_zones", "wall_height", "scene3d", "visibility", "level", "world")
+
+
 class Maps3DMixin:
     """Réception et lecture des cartes 3D (méthodes de l'AccessService, mêmes contrôles que les autres cartes)."""
     if TYPE_CHECKING:  # fournis par l'AccessService et MapsMixin
@@ -762,6 +768,98 @@ class Maps3DMixin:
     @staticmethod
     def _scene3d_view(card, full):
         return scene3d_view(card, full)
+
+    # ---- Prise d'effet à la séance suivante (DC-17) ----
+    # Le hub rappelle ``POST /universes/{slug}/campaigns`` à chaque préparation de partie : cet appel épingle pour la
+    # campagne la version de chaque carte. Une carte reçue ensuite (nouvelle version, ou carte 3D neuve) reste invisible
+    # de la campagne jusqu'au prochain appel. Sans campagne épinglée (ou sans ``campaign_ref``), la dernière version est servie.
+
+    @staticmethod
+    def _pins(session, universe_id, campaign_ref):
+        """``{carte: version}`` épinglé par la campagne, ``None`` si elle lit la dernière version."""
+        if campaign_ref is None or current_version_in_session(session) < 35:
+            return None
+        row = session.get(CampaignMaps, (campaign_ref, universe_id))
+        return None if row is None else row.pins
+
+    @staticmethod
+    def _pinned_card(session, card, pins):
+        """La carte telle que la campagne la voit : ``card``, son instantané épinglé, ou ``None`` (carte 3D reçue depuis)."""
+        if pins is None:
+            return card
+        version = pins.get(card.id)
+        if version is None:
+            return None if card.way == "3d" else card
+        if version >= card.version:
+            return card
+        snapshot = session.get(MapSnapshot, {"universe_id": card.universe_id, "map_id": card.id, "version": version})
+        if snapshot is None:
+            return card  # jamais de blocage d'une partie
+        clone = UniverseMap(**{column.name: getattr(card, column.name) for column in UniverseMap.__table__.columns})
+        for key, item in snapshot.fields.items():
+            setattr(clone, key, item)
+        clone.image, clone.version = snapshot.image, version
+        return clone
+
+    @staticmethod
+    def _pinned_versions(session, universe_id):
+        return {(map_id, version) for row in session.exec(select(CampaignMaps).where(CampaignMaps.universe_id == universe_id))
+                for map_id, version in row.pins.items()}
+
+    def _pin_maps(self, session, campaign_ref, universe_id):
+        """Début de séance : la campagne épingle la version courante de chaque carte, et libère ce que plus personne n'épingle."""
+        if current_version_in_session(session) < 35:
+            return
+        pins = {card.id: card.version for card in session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id))}
+        row = session.get(CampaignMaps, (campaign_ref, universe_id))
+        if row is None:
+            session.add(CampaignMaps(campaign_ref=campaign_ref, universe_id=universe_id, pins=pins))
+        else:
+            row.pins, row.pinned_at = pins, utc_now()
+            session.add(row)
+        session.flush()
+        self._prune_map_versions(session, universe_id)
+
+    def _pin_new_map(self, session, card):
+        """Une carte 2D créée en cours de séance (carte de secours) reste vue de la campagne, même quand un paquet 3D la
+        remplace ensuite : sa version est ajoutée aux épingles."""
+        if current_version_in_session(session) < 35:
+            return
+        for row in session.exec(select(CampaignMaps).where(CampaignMaps.universe_id == card.universe_id)):
+            row.pins = {**row.pins, card.id: card.version}
+            session.add(row)
+        session.flush()
+
+    def _forget_map_pins(self, session, campaign_ref, universe_id):
+        if current_version_in_session(session) < 35:
+            return
+        row = session.get(CampaignMaps, (campaign_ref, universe_id))
+        if row is not None:
+            session.delete(row)
+            session.flush()
+            self._prune_map_versions(session, universe_id)
+
+    def _prune_map_versions(self, session, universe_id):
+        """Instantanés et fichiers des anciennes versions que plus aucune campagne n'épingle (la version précédente garde ses
+        fichiers pour l'annulation)."""
+        pinned = self._pinned_versions(session, universe_id)
+        current = dict(session.exec(select(UniverseMap.id, UniverseMap.version).where(UniverseMap.universe_id == universe_id)).all())
+        for snapshot in session.exec(select(MapSnapshot).where(MapSnapshot.universe_id == universe_id)):
+            if (snapshot.map_id, snapshot.version) not in pinned:
+                session.delete(snapshot)
+        for map_id, version in set(session.exec(select(MapFile.map_id, MapFile.version).where(MapFile.universe_id == universe_id)).all()):
+            if map_id in current and version < current[map_id] - 1 and (map_id, version) not in pinned:
+                session.exec(delete(MapFile).where(MapFile.universe_id == universe_id, MapFile.map_id == map_id,
+                                                   MapFile.version == version))
+
+    def _keep_pinned(self, session, card):
+        """Avant qu'un paquet remplace la carte : son contenu est gardé si une campagne a épinglé cette version."""
+        if (card.id, card.version) not in self._pinned_versions(session, card.universe_id) \
+                or session.get(MapSnapshot, {"universe_id": card.universe_id, "map_id": card.id, "version": card.version}):
+            return
+        keys = [key for key in PACKAGE_FIELDS if key != "image"]
+        session.add(MapSnapshot(universe_id=card.universe_id, map_id=card.id, version=card.version,
+                                fields={key: getattr(card, key) for key in keys}, image=card.image))
 
     def _refused(self, actor, universe_id, map_id, campaign_ref, error):
         """Paquet refusé pour une carte existante : la carte ne change pas (ni contenu, ni révision), le refus est noté
@@ -865,6 +963,7 @@ class Maps3DMixin:
                         "read it and send its revision in expected_revision to replace it with this package.")])
                 before = self._map_state(session, card, image=True)
                 self.repository._revision(card, value.expected_revision)
+                self._keep_pinned(session, card)
                 for key, item in content.items():
                     setattr(card, key, item)
                 card.version = card.version + 1
@@ -900,8 +999,10 @@ class Maps3DMixin:
     def _store_files(session, card, files):
         """Fichiers de la nouvelle version ; ceux de la version précédente restent (annulation, séance suivante), les plus
         anciens sont supprimés."""
+        keep = [version for map_id, version in Maps3DMixin._pinned_versions(session, card.universe_id) if map_id == card.id]
         session.exec(delete(MapFile).where(MapFile.universe_id == card.universe_id, MapFile.map_id == card.id,
-                                           (MapFile.version < card.version - 1) | (MapFile.version >= card.version)))
+                                           ((MapFile.version < card.version - 1) & MapFile.version.not_in(keep))
+                                           | (MapFile.version >= card.version)))
         for path, (content, mime, visibility) in sorted(files.items()):
             session.add(MapFile(universe_id=card.universe_id, map_id=card.id, version=card.version, path=path,
                                 sha256=hashlib.sha256(content).hexdigest(), mime=mime, size=len(content),
@@ -916,7 +1017,10 @@ class Maps3DMixin:
             raise DomainError("not_found")
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
-            card = self._map(session, universe_id, map_id)
+            card = self._pinned_card(session, self._map(session, universe_id, map_id),
+                                     self._pins(session, universe_id, campaign_ref))
+            if card is None:
+                raise DomainError("not_found")
             if mode != "full":
                 if self._map_view(session, card, mode, campaign_ref, "en") is None or not card.scene3d \
                         or path not in player_paths(card.scene3d):

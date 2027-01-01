@@ -53,7 +53,8 @@ texte seul, même CDC, lots 6 et 8). La version 29 ajoute la colonne `editions` 
 compatibles, CDC « Systèmes de règles multiples », lot 3), y range l'édition de chaque univers existant, et les tables
 `codex_text_only_wait` et `codex_rules_edition` du rattachement des univers en texte seul. La version 34 ajoute la voie,
 la version, l'auteur et la description 3D des cartes (les cartes existantes restent en 2D) et la table `codex_map_file`
-des fichiers des paquets ([cartes 3D](maps-3d.md)).
+des fichiers des paquets ([cartes 3D](maps-3d.md)). La version 35 ajoute les tables `codex_campaign_maps` et
+`codex_map_snapshot` (versions de carte épinglées par campagne, prise d'effet à la séance suivante).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier
