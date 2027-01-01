@@ -216,13 +216,46 @@ def test_a_member_flooding_refused_uploads_does_not_deprive_the_others(monkeypat
         uploads.add(member_upload('user/c', 100))
 
 
-def test_waiting_addresses_alone_can_still_fill_the_service(monkeypatch):
+def test_waiting_addresses_fill_the_service_only_until_they_expire(monkeypatch):
     monkeypatch.setattr(maps3d, 'MAX_UPLOADS', 2)
     uploads = maps3d.Uploads()
     uploads.add(member_upload('user/a', 1))
     uploads.add(member_upload('user/b', 2))
     with pytest.raises(maps3d.DomainError, match='rate_limited'):
         uploads.add(member_upload('user/c', 3))
+    now = maps3d.clock()
+    monkeypatch.setattr(maps3d, 'clock', lambda: now + maps3d.UPLOAD_SECONDS + 1)  # expirées : elles cèdent la place
+    assert uploads.add(member_upload('user/c', 4)) and uploads.get(f'{1:024x}') is None
+
+
+def test_nothing_is_evicted_when_it_would_not_make_room(monkeypatch):
+    monkeypatch.setattr(maps3d, 'MAX_UPLOADS', 3)
+    uploads = maps3d.Uploads()
+    done = member_upload('user/a', 1)
+    uploads.claim(uploads.add(done))
+    uploads.end(done, 'done', {})
+    uploads.add(member_upload('user/b', 2))
+    uploads.add(member_upload('user/c', 3))
+    uploads.add(member_upload('user/d', 4))  # le résultat terminé cède sa place
+    assert uploads.get(f'{1:024x}') is None
+    with pytest.raises(maps3d.DomainError, match='rate_limited'):
+        uploads.add(member_upload('user/e', 5))
+    assert all(uploads.get(f'{n:024x}') for n in (2, 3, 4))
+
+
+def test_an_announced_too_large_upload_is_refused_without_reading(http, monkeypatch):
+    client, token, access, membership, owner = http
+    monkeypatch.setattr(maps3d, 'MAX_PACKAGE_BYTES', 1000)
+    upload = ask(client).json()
+    read = []
+    monkeypatch.setattr('starlette.requests.Request.stream', lambda self: read.append(1) or iter_nothing())
+    sent = send(client, upload['upload_url'], pack(kit_files()))
+    assert sent.status_code == 413 and read == [] and status(client, upload['upload_id']).json()['state'] == 'refused'
+
+
+async def iter_nothing():
+    return
+    yield
 
 
 def test_an_upload_left_receiving_is_forgotten_in_the_end(monkeypatch):

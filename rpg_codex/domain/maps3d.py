@@ -648,10 +648,14 @@ class Uploads:
             self._purge(clock())
             if sum(1 for u in self._by_digest.values() if u.actor.sub == upload.actor.sub) >= MAX_UPLOADS_PER_MEMBER:
                 raise DomainError("rate_limited")
-            # Plein : les résultats déjà relisibles le plus longtemps cèdent la place avant qu'une demande soit refusée.
-            ended = sorted((u.ended, d) for d, u in self._by_digest.items() if u.ended is not None)
-            for _, digest in ended[:max(0, len(self._by_digest) - MAX_UPLOADS + 1)]:
-                self._by_id.pop(self._by_digest.pop(digest).id, None)
+            # Plein : les résultats relisibles et les adresses expirées les plus anciens cèdent la place, seulement si
+            # cela suffit à en faire une.
+            now, excess = clock(), len(self._by_digest) - MAX_UPLOADS + 1
+            old = sorted((u.ended if u.ended is not None else u.expires, d) for d, u in self._by_digest.items()
+                         if u.ended is not None or u.state == "waiting" and u.expires <= now)
+            if excess > 0 and len(old) >= excess:
+                for _, digest in old[:excess]:
+                    self._by_id.pop(self._by_digest.pop(digest).id, None)
             if len(self._by_digest) >= MAX_UPLOADS:
                 raise DomainError("rate_limited")
             self._by_digest[_digest(secret)] = self._by_id[upload.id] = upload
