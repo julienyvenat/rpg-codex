@@ -754,6 +754,9 @@ class Maps3DMixin:
     """Réception et lecture des cartes 3D (méthodes de l'AccessService, mêmes contrôles que les autres cartes)."""
     if TYPE_CHECKING:  # fournis par l'AccessService et MapsMixin
         repository: Any
+        _preparer: Any
+        _store_map: Any
+        music_media: Any
         _actor: Any
         _apply_places: Any
         _context: Any
