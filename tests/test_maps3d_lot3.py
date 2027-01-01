@@ -168,13 +168,17 @@ def test_a_pinned_version_is_kept_for_as_long_as_a_campaign_plays_it(setup, acto
         assert session.exec(select(MapSnapshot)).all() == []
 
 
-def test_a_campaign_never_linked_reads_the_latest_version_and_unlinking_forgets_the_pins(setup, actors):
+def test_unlinking_forgets_the_pins_and_a_new_map_stays_hidden_from_players(setup, actors):
     access, _, owner = setup
     gm = actors('user/gm', campaigns={'campaign/b': 'gm'})
+    reader = player(actors, 'b')
     access.grant_gm(owner, U, 'user/gm', can_edit=False)
     access.link_campaign(owner, U, 'campaign/b')
-    view = access.import_map_3d(owner, U, Map3DImport(**package()))
-    assert not seen(access, gm, 'campaign/b')
+    view = access.import_map_3d(owner, U, Map3DImport(**package(visibility='players')))  # reçue après l'épinglage
+    assert not seen(access, gm, 'campaign/b') and not seen(access, reader, 'campaign/b')
+    with failure('not_found'):
+        access.get_map(reader, U, 'map/salle', campaign_ref='campaign/b')
     access.unlink_campaign(owner, U, 'campaign/b')
     access.link_campaign(owner, U, 'campaign/b')
     assert set(seen(access, gm, 'campaign/b')) == {'map/salle'} and view['version'] == 1
+    assert set(seen(access, reader, 'campaign/b')) == {'map/salle'}

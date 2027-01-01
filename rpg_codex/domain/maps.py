@@ -803,9 +803,10 @@ class MapsMixin:
                 item = {"id": area["id"], "c": area["c"], "name": name, "state": state}
             child = area.get("map_id")
             if child and state in ("known", "visited"):
-                visibility = session.exec(select(UniverseMap.visibility).where(
-                    UniverseMap.universe_id == card.universe_id, UniverseMap.id == child)).first()
-                if visibility == "players":
+                target = session.get(UniverseMap, {"id": child, "universe_id": card.universe_id})
+                target = None if target is None else self._pinned_card(
+                    session, target, self._pins(session, card.universe_id, campaign_ref))
+                if target is not None and target.visibility == "players":
                     item["map_id"] = child
             view["areas"].append(item)
         # Carte 3D : ambiances et calques montrables seulement (ni scène, ni calque MJ, ni porte secrète, ni rapport).
@@ -1008,6 +1009,7 @@ class MapsMixin:
                            lights=list(lights), author=author)
         session.add(card)
         session.flush()
+        self._pin_new_map(session, card)
         self._world(session, card)
         self._apply_places(session, card, places)
         self.repository._journal(session, universe_id, card, "create")

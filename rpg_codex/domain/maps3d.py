@@ -741,7 +741,7 @@ class Uploads:
 
 # Ce qu'un paquet accepté remplace dans la carte (gardé dans l'instantané d'une version épinglée, DC-17).
 PACKAGE_FIELDS = ("name", "source", "way", "author", "mime", "width", "height", "sha256", "image", "origin", "walls", "lights",
-                  "difficult_terrain", "elevation_zones", "wall_height", "scene3d")
+                  "difficult_terrain", "elevation_zones", "wall_height", "scene3d", "visibility", "level", "world")
 
 
 class Maps3DMixin:
@@ -820,6 +820,16 @@ class Maps3DMixin:
         session.flush()
         self._prune_map_versions(session, universe_id)
 
+    def _pin_new_map(self, session, card):
+        """Une carte 2D créée en cours de séance (carte de secours) reste vue de la campagne, même quand un paquet 3D la
+        remplace ensuite : sa version est ajoutée aux épingles."""
+        if current_version_in_session(session) < 35:
+            return
+        for row in session.exec(select(CampaignMaps).where(CampaignMaps.universe_id == card.universe_id)):
+            row.pins = {**row.pins, card.id: card.version}
+            session.add(row)
+        session.flush()
+
     def _forget_map_pins(self, session, campaign_ref, universe_id):
         if current_version_in_session(session) < 35:
             return
@@ -838,7 +848,7 @@ class Maps3DMixin:
             if (snapshot.map_id, snapshot.version) not in pinned:
                 session.delete(snapshot)
         for map_id, version in set(session.exec(select(MapFile.map_id, MapFile.version).where(MapFile.universe_id == universe_id)).all()):
-            if map_id not in current or version < current[map_id] - 1 and (map_id, version) not in pinned:
+            if map_id in current and version < current[map_id] - 1 and (map_id, version) not in pinned:
                 session.exec(delete(MapFile).where(MapFile.universe_id == universe_id, MapFile.map_id == map_id,
                                                    MapFile.version == version))
 
