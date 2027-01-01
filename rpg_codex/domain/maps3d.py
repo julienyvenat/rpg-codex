@@ -12,6 +12,9 @@ Blender du créateur (contrat ``rpg-platform/docs/paquet-carte-3d.md``), vérifi
 - Murs, portes, fenêtres, lumières et hauteurs : modèle de ``maps.Wall``… ; 4e source de murs, ``scene3d`` (DC-7).
 - Lecture : le créateur et le MJ reçoivent tout ; un joueur seulement les ambiances et les calques ``all`` non secrets,
   jamais la scène, le rendu de contrôle, le rapport ni la déclaration de droits (DC-3, DC-18 à DC-20).
+- Région (lot 4, DC-11) : un paquet de niveau ``region`` donne la carte de région ; une carte de combat découpée dans
+  la scène de région porte son emprise sur la carte de région (``scene3d.region``, créateur et MJ seulement), dont la
+  cohérence est contrôlée sans bloquer.
 """
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ COMPRESSIONS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)  # celles du kit ; bzi
 MAX_LAYERS = 2000
 MAX_PROBLEMS = 100  # détails d'un refus
 MAX_REPORT = 500  # lignes du rapport de réception ; le total reste compté
+COMBAT_ONLY = ("aucun_mur", "ambiance_manquante")  # contrôles sans objet pour une carte de région ou du monde
 TOL = 0.1  # tolérance des contrôles, en fraction de case (celle du kit)
 LOC_PART = re.compile(r"[A-Za-z0-9_]{1,40}")
 MAX_WALL_CHECKS = 2_000_000  # comparaisons extrémité / mur du contrôle des murs fermés, au plus
@@ -89,6 +93,27 @@ class Kit(StrictModel):
 class MapRef(StrictModel):
     id: MapId
     name: Localized
+    level: Literal["place", "region"] | None = None  # absent : carte de combat
+
+
+class RegionRef(StrictModel):
+    """Place d'une carte de combat découpée dans une scène de région : emprise sur l'image de la carte de région."""
+    map_id: MapId
+    bbox: Annotated[list[Fraction], Field(min_length=4, max_length=4)]
+
+    @model_validator(mode="before")
+    @classmethod
+    def numbers(cls, value):
+        if isinstance(value, dict) and isinstance(value.get("bbox"), list):
+            value = {**value, "bbox": [float(item) if type(item) is int else item for item in value["bbox"]]}
+        return value
+
+    @model_validator(mode="after")
+    def ordered(self):
+        x0, y0, x1, y1 = self.bbox
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("bbox is [x0, y0, x1, y1] with x0 < x1 and y0 < y1")
+        return self
 
 
 class Grid(StrictModel):
@@ -166,6 +191,13 @@ class Manifest(StrictModel):
     control_render: GmFileRef
     rights: Rights
     controls: list[Control] = Field(default_factory=list, max_length=MAX_FILES)
+    region: RegionRef | None = None
+
+    @model_validator(mode="after")
+    def region_only_for_cut_maps(self):
+        if self.region is not None and self.map.level == "region":
+            raise ValueError("a region map is not cut out of a region: remove region")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -435,7 +467,8 @@ def _cells_crossed(a, b):
 
 def inspect_package(manifest, files):
     """Contrôles de la plateforme (le kit a fait les siens ; on ne s'y fie pas). Rend (contrôles, calques) : un calque
-    qui montrerait un secret à un joueur est rendu plus strict ici, avant tout stockage."""
+    qui montrerait un secret à un joueur est rendu plus strict ici, avant tout stockage. Les contrôles propres au combat
+    (``COMBAT_ONLY``) sont retirés ensuite pour une carte de région ou du monde."""
     controls = []
 
     def control(code, element=None, **values):
@@ -552,6 +585,30 @@ def read_package(value):
 
 # ---- Stockage et lecture ----
 
+def region_controls(session, universe_id, map_id, manifest):
+    """Contrôles du lien d'une carte découpée vers sa carte de région (DC-11, §14-2), sans bloquer : la carte de région
+    existe, a une scène 3D, n'est pas un lieu, et l'emprise a la taille en mètres de la carte découpée (à une case près)."""
+    region = manifest.region
+    if region is None:
+        return []
+    element = region.map_id
+    other = None if region.map_id == map_id else session.get(UniverseMap, {"id": region.map_id,
+                                                                            "universe_id": universe_id})
+    if other is None:
+        return [{"code": "region_inconnue", "element": element, "detail": None}]
+    if other.level == "place":
+        return [{"code": "region_niveau", "element": element, "detail": {"level": other.level}}]
+    if not other.scene3d:
+        return [{"code": "region_sans_scene", "element": element, "detail": None}]
+    grid = other.scene3d["grid"]
+    x0, y0, x1, y1 = region.bbox
+    size = [round((x1 - x0) * grid["cells"][0] * grid["cell_m"], 2), round((y1 - y0) * grid["cells"][1] * grid["cell_m"], 2)]
+    expected = [round(cells * manifest.grid.cell_m, 2) for cells in manifest.grid.cells]
+    if any(abs(a - b) > manifest.grid.cell_m for a, b in zip(size, expected)):
+        return [{"code": "decoupe_incoherente", "element": element, "detail": {"bbox_m": size, "grid_m": expected}}]
+    return []
+
+
 def file_url(card, path):
     return "/api/v1/universes/%s/maps/%s/files/%s" % (card.universe_id.split("/", 1)[1], card.id.split("/", 1)[1], path)
 
@@ -589,6 +646,8 @@ def scene3d_view(card, full):
     if full:
         view.update(kit=data["kit"], scene={**ref(data["scene"]), "size": data["scene"]["size"]},
                     control_render=ref(data["control_render"]), rights=data["rights"], report=data["report"])
+        if data.get("region"):
+            view["region"] = data["region"]
     return view
 
 
@@ -761,15 +820,35 @@ class Maps3DMixin:
                    "difficult_terrain": [zone.model_dump(mode="json") for zone in manifest.difficult_terrain],
                    "elevation_zones": [zone.model_dump(mode="json") for zone in manifest.elevation_zones],
                    "wall_height": manifest.wall_height, "scene3d": scene3d}
+        if manifest.region is not None:
+            scene3d["region"] = manifest.region.model_dump()
+        try:
+            return self._store_map_3d(actor, universe_id, value, campaign_ref, lang, manifest, files, controls, content)
+        except DomainError as error:
+            if error.code == "map_package_invalid":
+                self._refused(actor, universe_id, map_id, campaign_ref, error)
+            raise
+
+    def _store_map_3d(self, actor, universe_id, value, campaign_ref, lang, manifest, files, controls, content):
+        map_id, scene3d = manifest.map.id, content["scene3d"]
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
             card = session.get(UniverseMap, {"id": map_id, "universe_id": universe_id})
+            # Niveau effectif : celui de l'envoi, sinon celui de la carte remplacée, sinon celui du paquet.
+            level = value.level or (card.level if card is not None else manifest.map.level) or "place"
+            if manifest.region is not None and level != "place":
+                raise DomainError("map_package_invalid", [detail("carte.json.region", "manifest_invalid",
+                    f"A {level} map is not cut out of a region: remove region, or send a combat map (level place).")])
+            if level != "place":
+                controls = [item for item in controls if item["code"] not in COMBAT_ONLY]
+            controls = controls + region_controls(session, universe_id, map_id, manifest)
+            scene3d["report"].update(controls=controls[:MAX_REPORT], total=len(controls))
             if card is None:
                 if value.expected_revision is not None:
                     raise DomainError("not_found", [detail("expected_revision", "no_map",
                         f"{map_id} does not exist yet: send the package without expected_revision to create it.")])
                 fields = MapFields(id=map_id, name=manifest.map.name, visibility=value.visibility or "gm",
-                                   level=value.level, places=value.places)
+                                   level=level, places=value.places)
                 level = map_level(fields.level, False)
                 self.repository._reserve(session, universe_id, map_id)
                 card = UniverseMap(id=map_id, universe_id=universe_id, visibility=fields.visibility,
@@ -791,7 +870,7 @@ class Maps3DMixin:
                 card.version = card.version + 1
                 if value.visibility is not None:
                     card.visibility = value.visibility
-                if value.level is not None:
+                if value.level is not None:  # le niveau du paquet ne sert qu'à la création : une carte du monde le reste
                     card.level, card.world = value.level, value.level == "world"
                     self._check_level(session, card)
                 session.add(card)
