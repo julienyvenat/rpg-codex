@@ -236,7 +236,7 @@ def test_schema_28_adds_copy_permission_and_tables(engine):  # noqa: F811
                                    " VALUES ('universe/old', 'user/o', 'dnd5e-srd-5.2.1', '{}', 1, '2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_share (universe_id, resource_id, level, updated_at)"
                                    " VALUES ('universe/old', '', 'public', '2026-01-01')")
-    assert migrate(engine) == 33 == current_version(engine) and migrate(engine) == 33
+    assert migrate(engine) == 34 == current_version(engine) and migrate(engine) == 34
     with engine.connect() as connection:
         tables = set(inspect(connection).get_table_names())
         assert {"codex_universe_copy", "codex_copy_baseline"} <= tables

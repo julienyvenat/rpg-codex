@@ -137,5 +137,11 @@ droit d'édition reçoit `forbidden`, un joueur aussi). Repli : PC de calcul abs
 configuré ou réponse invalide `service_unavailable` ; le dessin en cours est conservé. Délai d'attente du codex :
 180 s. Pas d'outil MCP en v1 (le CDC demande le bouton du Studio).
 
+## Scène 3D (4e source)
+
+Une carte reçue en paquet du kit Blender (CDC « Décors et cartes de combat en 3D », DC-7) a `source: "scene3d"` : ses
+murs, portes, fenêtres, lumières, zones d'altitude, terrain difficile et hauteurs sont ceux de la scène, exacts, sans
+détection ni dessin. Même modèle, mêmes droits ; un nouveau paquet les remplace tous. Voir [cartes 3D](maps-3d.md).
+
 Une carte importée de Foundry VTT ou d'un fichier Universal VTT affiche son rapport d'import (éléments repris, éléments
 ignorés et leurs raisons).

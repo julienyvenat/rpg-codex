@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, String, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, Integer, String, ForeignKeyConstraint, Index, JSON, LargeBinary, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 DEFAULT_WALL_HEIGHT = 3.0  # mètres : hauteur d'un mur sans réglage (CDC « Hauteur et altitude », HA-7)
@@ -301,7 +301,8 @@ class UniverseMap(Versioned, table=True):
     __tablename__ = "codex_map"
     __table_args__ = (
         UniqueConstraint("universe_id", "id"),
-        CheckConstraint("source IN ('generated','png','foundry','uvtt')", name="codex_map_source"),
+        CheckConstraint("source IN ('generated','png','foundry','uvtt','scene3d')", name="codex_map_source"),
+        CheckConstraint("way IN ('2d','3d')", name="codex_map_way"),
         CheckConstraint("visibility IN ('gm','players')", name="codex_map_visibility"),
         CheckConstraint("mime IN ('image/png','image/jpeg','image/webp')", name="codex_map_mime"),
         CheckConstraint("width > 0 AND height > 0", name="codex_map_size"),
@@ -335,6 +336,32 @@ class UniverseMap(Versioned, table=True):
     # hauteur par défaut des murs, en mètres.
     elevation_zones: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     wall_height: float = Field(default=DEFAULT_WALL_HEIGHT, sa_column=Column(Float, nullable=False))
+    # Décors et cartes de combat en 3D, lot 1 (DC-1, DC-3 à DC-5, DC-22) : voie 3D ou 2D, version du contenu (+1 à chaque
+    # paquet accepté), membre qui a créé la carte ou envoyé le dernier paquet (vide pour les cartes d'avant la migration 34)
+    # et description de la carte 3D (``maps3d``) ; ses fichiers sont dans ``codex_map_file``.
+    way: str = Field(default="2d", sa_column=Column(String(2), nullable=False, server_default="2d"))
+    version: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
+    author: str | None = Field(default=None, sa_column=Column(String(200), nullable=True))
+    scene3d: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+
+
+class MapFile(SQLModel, table=True):  # type: ignore[call-arg]
+    """Fichier du paquet d'une carte 3D (ambiance, calque, scène, rendu de contrôle), par version de la carte. Stocké, jamais
+    exécuté (DC-2) ; ``visibility`` ``gm`` : jamais servi à un joueur (DC-19, DC-20)."""
+    __tablename__ = "codex_map_file"
+    __table_args__ = (
+        CheckConstraint("visibility IN ('all','gm')", name="codex_map_file_visibility"),
+        CheckConstraint("size >= 0", name="codex_map_file_size"),
+    )
+    universe_id: str = Field(primary_key=True, max_length=200)
+    map_id: str = Field(primary_key=True, max_length=200)
+    version: int = Field(primary_key=True)
+    path: str = Field(primary_key=True, max_length=200)
+    sha256: str = Field(max_length=64)
+    mime: str = Field(max_length=40)
+    size: int
+    visibility: str = Field(max_length=3)
+    content: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
 
 
 class MapPlace(SQLModel, table=True):

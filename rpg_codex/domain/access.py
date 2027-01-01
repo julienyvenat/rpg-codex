@@ -19,6 +19,7 @@ from .house_rules import HouseRulesMixin
 from .music import MusicMixin
 from .random_tables import RandomTablesMixin
 from .maps import MapsMixin
+from .maps3d import Maps3DMixin
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
@@ -37,11 +38,11 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
                       SLUG, SensitiveTheme, UniverseCreate, UniversePatch)
 
 
-class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
+class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
                     IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
                     WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
-        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33):
+        if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34):
             raise DomainError("schema_not_initialized")
         self.repository = repository
         self.membership = membership or UnavailableMembership()

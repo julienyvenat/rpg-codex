@@ -19,6 +19,7 @@ from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, 
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
+from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, Map3DImport
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
@@ -48,6 +49,7 @@ Access = Annotated[object, Depends(access)]
 Sharing = Annotated[AccessService, Depends(access)]  # typé : le partage n'entre pas dans mypy-baseline.txt
 CoCreation = Annotated[AccessService, Depends(access)]  # typé, de même (partage d'univers, lot 2)
 Styles = Annotated[AccessService, Depends(access)]  # typé, de même (direction artistique, lot 1)
+Maps3D = Annotated[AccessService, Depends(access)]  # typé, de même (cartes 3D, lot 1)
 Member = Annotated[VerifiedActor, Depends(actor)]
 Campaign = Annotated[CampaignRef | None, Query()]
 Limit = Annotated[int, Query(ge=1, le=200)]
@@ -1197,14 +1199,15 @@ def reorder_any(slug: Slug, value: ReorderRequest, who: Actor, service: Access, 
 
 # ---- Cartes d'univers (CDC « Créer un univers par chat », lot 6) et rattachement tardif du système (lot 8) ----
 MAP_BODY_BYTES = 24 * 1024 * 1024
+PACKAGE_BODY_BYTES = (MAX_PACKAGE_BYTES * 4) // 3 + 64 * 1024  # paquet de carte 3D en base64
 
 
-async def bounded(request, schema):
+async def bounded(request, schema, limit=MAP_BODY_BYTES):
     """Corps JSON borné (image en base64 comprise), validé avec le schéma du domaine."""
     content = bytearray()
     async for chunk in request.stream():
         content.extend(chunk)
-        if len(content) > MAP_BODY_BYTES:
+        if len(content) > limit:
             raise DomainError('map_too_large')
     try:
         return schema.model_validate_json(bytes(content))
@@ -1264,6 +1267,18 @@ async def import_uvtt(slug: Slug, request: Request, who: Actor, service: Access,
     return await run_in_threadpool(service.import_uvtt, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
 
 
+@router.post('/universes/{slug}/maps/3d', status_code=201)
+async def import_map_3d(slug: Slug, request: Request, response: Response, who: Actor, service: Maps3D,
+                        campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
+    """Paquet d'une carte 3D exporté par le kit Blender (CDC Décors et cartes 3D, lot 1) : crée la carte (201) ou remplace
+    son contenu (200, avec expected_revision) ; un paquet refusé ne change rien."""
+    value = await bounded(request, Map3DImport, PACKAGE_BODY_BYTES)
+    view = await run_in_threadpool(service.import_map_3d, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+    if view['version'] > 1:
+        response.status_code = 200
+    return view
+
+
 @router.post('/universes/{slug}/maps/generate', status_code=201)
 def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
     return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
@@ -1282,6 +1297,20 @@ def map_image(slug: Slug, map_slug: Slug, who: Actor, service: Access, campaign_
                                               projection=projection, size=size)
     return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store', 'ETag': '"' + digest + '"',
                                                       'X-Content-Type-Options': 'nosniff', 'Vary': 'Authorization, Cookie'})
+
+
+@router.get('/universes/{slug}/maps/{map_slug}/files/{path:path}', response_class=Response)
+def map_file(slug: Slug, map_slug: Slug, path: str, who: Actor, service: Maps3D, campaign_ref: Campaign = None,
+             projection: Projection = None):
+    """Fichier d'une carte 3D : ambiance, calque, scène ou rendu de contrôle (ces deux derniers et les calques MJ : créateur
+    et MJ seulement)."""
+    content, mime, digest = service.map_file(who, uid(slug), map_id(map_slug), path, campaign_ref=campaign_ref,
+                                             projection=projection)
+    headers = {'Cache-Control': 'private, no-store', 'ETag': '"' + digest + '"', 'X-Content-Type-Options': 'nosniff',
+               'Vary': 'Authorization, Cookie'}
+    if not mime.startswith('image/'):
+        headers['Content-Disposition'] = 'attachment; filename="scene.blend"'
+    return Response(content, media_type=mime, headers=headers)
 
 
 @router.patch('/universes/{slug}/maps/{map_slug}')

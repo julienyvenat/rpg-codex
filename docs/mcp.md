@@ -126,6 +126,8 @@ provenance « ai » avec `conversation_id`. Règles : [cartes et texte seul](uni
 Carte du monde et voyages, lot 0 : `set_map_areas` (zones d'une carte, outil du créateur) et `set_place_knowledge`
 (lieu entendu ou visité par le groupe, MJ de la campagne, scope `codex:reveal`) ; `list_maps` et `get_map` acceptent
 `view: "player"` (projection joueur de la campagne). Voir [cartes](universe-maps.md#carte-du-monde-et-voyages-lot-0).
+Décors et cartes de combat en 3D, lot 1 : `import_map_3d` (paquet du kit Blender en base64 ; refus détaillé
+`map_package_invalid`). Voir [cartes 3D](maps-3d.md).
 
 ### Vue joueur (`view`)
 

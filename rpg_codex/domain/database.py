@@ -11,10 +11,10 @@ from sqlmodel import SQLModel, create_engine, Session, select
 from sqlmodel.sql.sqltypes import AutoString
 
 from rpg_codex.config import Settings
-from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
+from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapFile, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -49,6 +49,7 @@ MIGRATION_TABLES = {
     31: ("codex_universe_copy", "codex_copy_baseline"),  # copies d'univers partagé, lot 1 (PU-13 à PU-16)
     32: (),  # bibliothèque publique, lot 4 (PU-22, PU-24) : genre et illustration de l'univers, retrait par la modération
     33: (),  # direction artistique, lot 2 (DAU-9) : tâche « art_direction » (proposition de la fiche, planche de référence)
+    34: ("codex_map_file",),  # cartes 3D, lot 1 (DC-1, DC-3 à DC-5) : voie, version, auteur, fichiers du paquet
 }
 
 
@@ -462,10 +463,12 @@ def _map_walls_v15(connection):
     quote = connection.dialect.identifier_preparer.quote
     # Les colonnes des migrations 19 et 20 manquent aussi à une table antérieure aux murs : la reconstruction les ajoute
     # vides (hauteur de mur par défaut : 3 m).
-    # Idem pour le niveau et les zones de la migration 23 (la carte du monde est de niveau « world »).
+    # Idem pour le niveau et les zones de la migration 23 (la carte du monde est de niveau « world ») et pour la voie, la
+    # version, l'auteur et la description 3D de la migration 34.
     columns = ", ".join("'[]'" if value.name in ("walls", "lights", "difficult_terrain", "elevation_zones", "areas")
                         else str(DEFAULT_WALL_HEIGHT) if value.name == "wall_height"
-                        else "CASE WHEN world THEN 'world' ELSE 'place' END" if value.name == "level" else quote(value.name)
+                        else "CASE WHEN world THEN 'world' ELSE 'place' END" if value.name == "level"
+                        else {"way": "'2d'", "version": "1", "author": "NULL", "scene3d": "NULL"}.get(value.name, quote(value.name))
                         for value in table.columns)
     _sqlite_rebuild(connection, table, columns)
     connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
@@ -638,6 +641,38 @@ def _library_v32(connection):
             connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 34 (CDC « Décors et cartes de combat en 3D », lot 1) : voie (les cartes existantes restent en 2D), version (1),
+# auteur (inconnu) et description 3D (vide) de chaque carte, source « scene3d » (4e source de murs, DC-7), fichiers des
+# paquets (table neuve).
+# ---------------------------------------------------------------------------------------------------------------------
+def _maps_3d_v34(connection):
+    MapFile.__table__.create(connection)
+    table = UniverseMap.__table__
+    present = {value["name"] for value in inspect(connection).get_columns(table.name)}
+    if connection.dialect.name == "postgresql":
+        for name, definition in (("way", "VARCHAR(2) NOT NULL DEFAULT '2d'"), ("version", "INTEGER NOT NULL DEFAULT 1"),
+                                 ("author", "VARCHAR(200)"), ("scene3d", "JSON")):
+            if name not in present:
+                connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN {name} {definition}")
+        for name in ("codex_map_source", "codex_map_way"):
+            check = next(value for value in table.constraints if getattr(value, "name", None) == name)
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} DROP CONSTRAINT IF EXISTS {name}")
+            connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD CONSTRAINT {name} CHECK ({check.sqltext})")
+        return
+    # SQLite : une table créée d'un coup depuis le modèle courant (migration 13) est déjà à jour ; sinon elle est recréée
+    # (contrainte de source élargie), les lieux placés, qui la référencent, mis de côté le temps de la copie.
+    if "scene3d" in present:
+        return
+    connection.exec_driver_sql("CREATE TEMP TABLE _backup_codex_map_place AS SELECT * FROM codex_map_place")
+    connection.exec_driver_sql("DELETE FROM codex_map_place")
+    quote = connection.dialect.identifier_preparer.quote
+    added = {"way": "'2d'", "version": "1", "author": "NULL", "scene3d": "NULL"}
+    _sqlite_rebuild(connection, table, ", ".join(added.get(value.name, quote(value.name)) for value in table.columns))
+    connection.exec_driver_sql("INSERT INTO codex_map_place SELECT * FROM _backup_codex_map_place")
+    connection.exec_driver_sql("DROP TABLE _backup_codex_map_place")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -698,6 +733,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _library_v32(connection)
             elif version == 33:
                 _task_kinds(connection)  # tâche « art_direction » (CDC Direction artistique par univers, lot 2)
+            elif version == 34:
+                _maps_3d_v34(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

@@ -1,0 +1,103 @@
+# Cartes de combat en 3D : réception du paquet (lot 1)
+
+CDC « Décors et cartes de combat en 3D » (v1.0), lot 1 : modèle de carte 3D, réception et vérification du paquet,
+stockage de la scène, des ambiances et des calques (DC-1, DC-3 à DC-5, DC-7, DC-14, DC-18 à DC-20, DC-22). Le paquet est
+écrit par le kit Blender de rpg-gm-agents, dans le Blender du créateur ; son format est le contrat
+`rpg-platform/docs/paquet-carte-3d.md` (v1). La plateforme ne fait aucun calcul 3D et n'ouvre jamais la scène : elle
+vérifie, stocke et sert des fichiers. Code : `rpg_codex/domain/maps3d.py`. Tests : `tests/test_maps3d.py` (paquet de
+l'essai du lot 0 dans `tests/fixtures/carte3d-salle.zip`).
+
+## Migration 34
+
+Colonnes de `codex_map` : `way` (`2d` ou `3d`), `version` (1 au départ), `author` (membre qui a créé la carte ou envoyé
+son dernier paquet), `scene3d` (description 3D, vide pour une carte 2D) ; source `scene3d` admise. Table
+`codex_map_file` : fichiers des paquets par carte et par version (chemin, sha256, type, taille, visibilité `all` ou
+`gm`, contenu), dans la base comme les images des cartes. Les cartes existantes restent en 2D, version 1, auteur
+inconnu. Lancer `rpg-codex migrate` avant de démarrer la nouvelle version.
+
+## Voie, version, auteur (DC-1)
+
+Toute carte porte `way`, `version` et `author` (ce dernier pour le créateur et le MJ seulement). Une carte générée ou
+importée est en 2D ; une carte reçue en paquet est en 3D. `version` augmente à chaque paquet accepté ; les fichiers de la
+version précédente sont gardés (annulation, prise d'effet à la séance suivante au lot 3), les plus anciens supprimés.
+
+## Envoyer un paquet
+
+`POST /universes/{slug}/maps/3d` ou l'outil MCP `import_map_3d` (profil créateur) :
+`{package_base64, expected_revision?, visibility?, level?, places?}`. `package_base64` est l'archive zip du dossier écrit
+par le kit (`carte.json` à la racine), 48 Mio au plus (corps de la requête borné en conséquence, `map_too_large` au-delà).
+L'id et le nom de la carte viennent de `carte.json`.
+
+- Carte absente : créée (visibilité `gm` par défaut, niveau `place` par défaut, lieux placés facultatifs). 201.
+- Carte présente, **2D de secours comprise** : remplacée avec `expected_revision` (sans elle : `conflict` `map_exists`) ;
+  nom, image, murs, lumières, zones d'altitude, terrain difficile et description 3D suivent le paquet ; lieux placés,
+  zones et visibilité restent. 200.
+- Droits : ceux des autres écritures de carte (créateur, co-créateurs). Un contributeur ne peut pas envoyer de paquet
+  (il propose élément par élément) ; un MJ sans droit d'édition, un joueur ou un service non plus.
+- Une écriture de l'IA est journalisée : l'annuler supprime la carte créée, ou rétablit la version d'avant, image 2D
+  comprise. Un paquet remplace la carte en entier : il ne passe pas par l'avant / après d'une carte corrigée à la main.
+
+L'image de la carte (`GET …/image`) est la première ambiance du paquet : les lecteurs d'aujourd'hui (table, Studio,
+télé) l'affichent sans changement.
+
+## Vérification avant stockage (§7, §11)
+
+Tout est vérifié avant la moindre écriture ; un refus rend `map_package_invalid` (422) avec la liste des manques
+(`details` : chemin, problème ; par MCP seulement, l'enveloppe REST reste scellée) et **ne change rien**.
+
+| Problème | Quand |
+|---|---|
+| `not_a_zip`, `too_many_files` | archive illisible, plus de 4 000 fichiers |
+| `path_unsafe` | chemin absolu, `..`, `\`, `:`, segment vide (désigné `archive.<rang>`, le nom n'est pas renvoyé) |
+| `duplicate_file`, `encrypted`, `unreadable`, `too_large` | entrée en double, chiffrée, illisible ; scène de plus de 48 Mio, image de plus de 16 Mio, `carte.json` de plus de 4 Mio (`map_too_large` au-delà de 96 Mio décompressés en tout) |
+| `missing_file` | fichier annoncé dans `carte.json` absent de l'archive, ou `carte.json` absent de la racine |
+| `unlisted_file` | fichier de l'archive absent de `carte.json` |
+| `sha256_mismatch` | empreinte fausse |
+| `wrong_type`, `image_size` | ambiance qui n'est pas un WebP de la taille de l'image, calque ou rendu de contrôle qui n'est pas un PNG, image qui ne se décode pas ou dépasse 8 192 px / 40 Mpx, scène qui n'est pas un fichier Blender (en-tête seulement) |
+| `manifest_invalid`, `wrong_path`, `unknown_ambiance`, … | `carte.json` hors du format v1 (chemin du champ) ; murs, lumières et zones refusés comme pour `set_map_walls` |
+
+Un paquet refusé pour une carte existante laisse la carte telle quelle (contenu, image, fichiers, révision) ; le refus
+est noté dans son `origin.last_rejected` (`at`, `by`, `problems`), lu par le créateur et le MJ (bilan au lot 3).
+
+## Vérifications à la réception, sans bloquer (DC-14)
+
+Le codex refait ses propres contrôles (il ne se fie pas à ceux du kit, gardés à part dans `kit_controls`) ; les manques
+vont dans `scene3d.report` `{checked_at, controls: [{code, element, detail}], total, kit_controls}` (500 lignes au plus) :
+
+| Code | Contrôle |
+|---|---|
+| `echelle` | l'image ne fait pas `cells × cell_px`, ou `cell_m` ne vaut pas `distance_per_cell` (1 pied = 0,3 m) |
+| `mur_ouvert` | extrémité de mur, porte ou fenêtre qui ne touche ni un autre segment ni le bord (tolérance 0,1 case) |
+| `porte_non_alignee` | extrémité de porte hors d'un coin de case |
+| `porte_sans_calque`, `calque_sans_porte`, `etat_manquant` | porte sans calque, calque de porte sans porte, porte sans état `closed` ou `open` |
+| `etat_initial` | élément sans un et un seul état de départ |
+| `calque_invalide`, `calque_incomplet`, `calque_taille` | emprise vide, ambiance sans fichier, PNG qui n'a pas la taille de son emprise |
+| `secret_visible` | calque qui montrerait un secret à un joueur : élément `gm` marqué `all` (rendu `gm`), calque d'une porte secrète non marqué `secret` (rendu `secret`) |
+| `secret_incoherent` | calque `secret` dont la porte n'est pas secrète (le calque reste secret) |
+| `aucun_mur`, `droits_non_declares` | carte sans mur, droits non déclarés |
+
+## Lecture et rôles (DC-3, DC-18 à DC-20)
+
+La vue d'une carte 3D porte `scene3d` :
+
+- créateur, co-créateurs, MJ autorisé, comptes de service délégués (table, MJ IA) : `grid`, `image`, `ambiances`
+  (`name`, `url`, `sha256`, taille), `layers` (élément, type, id, état, départ, emprise, visibilité, secret, fichier par
+  ambiance), `kit`, `scene` (`url`, `sha256`, taille), `control_render`, `rights`, `report` ;
+- joueur (et `projection=players`) : `grid`, `image`, `ambiances` et les seuls calques `all` non secrets ; jamais la
+  scène, le rendu de contrôle, un calque MJ, un calque de porte secrète, le rapport, les droits ni l'auteur. La table
+  enverra le calque d'une porte secrète après sa découverte (lot 2).
+
+`GET /universes/{slug}/maps/{map_slug}/files/{chemin}` sert un fichier de la version courante (mêmes en-têtes que
+l'image : `no-store`, `ETag`, `nosniff` ; `scene.blend` en pièce jointe). Un joueur reçoit `not_found` pour tout fichier
+hors des ambiances et des calques montrables, et pour toute carte qu'il ne voit pas.
+
+## Droits sur les modèles et textures (DC-22)
+
+`scene3d.rights` `{declared, by, at}` garde la déclaration du paquet, le membre qui l'a envoyé et la date ; un paquet
+sans déclaration est accepté et signalé (`droits_non_declares`).
+
+## Hors de ce lot
+
+Affichage à la table (lot 2), bilan de l'univers et liste de tâches (lot 3), région et découpage (lot 4). Notés pour
+plus tard : envoi d'un gros paquet sans faire passer le base64 par l'IA (adresse d'envoi à usage unique) ; lecture de la
+scène par MCP pour un co-créateur ; copie des fichiers 3D avec l'univers (DC-21) ; images en plusieurs tailles (§7).

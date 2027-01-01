@@ -33,9 +33,10 @@ import unicodedata
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
+from sqlalchemy import delete
 from sqlmodel import select
 
-from .models import DEFAULT_WALL_HEIGHT, Entity, MapPlace, PlaceKnowledge, UniverseMap, UniverseServiceGrant, utc_now
+from .models import DEFAULT_WALL_HEIGHT, Entity, MapFile, MapPlace, PlaceKnowledge, UniverseMap, UniverseServiceGrant, utc_now
 from .repository import DomainError, current_version_in_session, detail
 from .schemas import SLUG, LocalId, Localized, StrictModel, Visibility
 
@@ -746,6 +747,7 @@ class MapsMixin:
         view = {"id": card.id, "universe_id": card.universe_id, "name": card.name, "source": card.source,
                 "visibility": card.visibility, "world": card.world, "level": card.level, "mime": card.mime,
                 "width": card.width, "height": card.height, "sha256": card.sha256, "revision": card.revision,
+                "way": card.way, "version": card.version,
                 "image_url": "/api/v1/universes/%s/maps/%s/image" % slug,
                 "parent": {"map_id": parent[0], "area_id": parent[1]["id"]} if parent else None,
                 "created_at": iso(card.created_at), "updated_at": iso(card.updated_at)}
@@ -767,7 +769,8 @@ class MapsMixin:
             # ce qu'il voit.
             return {**self._localize(view, lang), "areas": areas, "walls": card.walls, "lights": card.lights,
                     "difficult_terrain": card.difficult_terrain, "elevation_zones": card.elevation_zones,
-                    "wall_height": card.wall_height, "lang": lang}
+                    "wall_height": card.wall_height, "author": card.author, "scene3d": self._scene3d_view(card, True),
+                    "lang": lang}
         # Projection joueur : un lieu secret ou une terre inconnue n'apparaît pas du tout (ni nom, ni position, ni lien).
         view["places"] = []
         for place in places:
@@ -805,7 +808,8 @@ class MapsMixin:
                 if visibility == "players":
                     item["map_id"] = child
             view["areas"].append(item)
-        return {**self._localize(view, lang), "lang": lang}
+        # Carte 3D : ambiances et calques montrables seulement (ni scène, ni calque MJ, ni porte secrète, ni rapport).
+        return {**self._localize(view, lang), "scene3d": self._scene3d_view(card, False), "lang": lang}
 
     @staticmethod
     def _map_state(session, card, *, image=False):
@@ -819,7 +823,8 @@ class MapsMixin:
                  "places": [{"location_id": place.location_id, "x": place.x, "y": place.y, "known": place.known}
                             for place in places],
                  "walls": card.walls, "lights": card.lights, "difficult_terrain": card.difficult_terrain,
-                 "elevation_zones": card.elevation_zones, "wall_height": card.wall_height}
+                 "elevation_zones": card.elevation_zones, "wall_height": card.wall_height,
+                 "way": card.way, "version": card.version, "author": card.author, "scene3d": card.scene3d}
         if image:
             state["image_base64"] = base64.b64encode(card.image).decode()
         return state
@@ -854,6 +859,14 @@ class MapsMixin:
             current.difficult_terrain = before.get("difficult_terrain", [])
             current.elevation_zones, current.wall_height = (before.get("elevation_zones", []),
                                                             before.get("wall_height", DEFAULT_WALL_HEIGHT))
+            if "image_base64" in before:  # paquet 3D annulé : la version d'avant revient, avec son image (2D comprise)
+                current.source, current.mime, current.width, current.height = (before["source"], before["mime"],
+                                                                              before["width"], before["height"])
+                current.sha256, current.image = before["sha256"], base64.b64decode(before["image_base64"])
+                current.way, current.version = before.get("way", "2d"), before.get("version", 1)
+                current.author, current.scene3d = before.get("author"), before.get("scene3d")
+                session.exec(delete(MapFile).where(MapFile.universe_id == current.universe_id,
+                                                   MapFile.map_id == current.id, MapFile.version > current.version))
         else:
             if current is not None:
                 raise changed
@@ -868,7 +881,9 @@ class MapsMixin:
                                   walls=before.get("walls", []), lights=before.get("lights", []),
                                   difficult_terrain=before.get("difficult_terrain", []),
                                   elevation_zones=before.get("elevation_zones", []),
-                                  wall_height=before.get("wall_height", DEFAULT_WALL_HEIGHT))
+                                  wall_height=before.get("wall_height", DEFAULT_WALL_HEIGHT),
+                                  way=before.get("way", "2d"), version=before.get("version", 1),
+                                  author=before.get("author"), scene3d=before.get("scene3d"))
             current.areas = self._valid_links(session, current, before.get("areas", []))
         session.add(current)
         session.flush()
@@ -983,14 +998,14 @@ class MapsMixin:
         return result
 
     def _store_map(self, session, universe_id, value, *, source, content, mime, width, height, origin, places, walls=(),
-                   lights=()):
+                   lights=(), author=None):
         level = map_level(value.level, value.world)
         self.repository._reserve(session, universe_id, value.id)
         card = UniverseMap(id=value.id, universe_id=universe_id, name=value.name.model_dump(), source=source,
                            visibility=value.visibility, world=level == "world", level=level, mime=mime, width=width,
                            height=height,
                            sha256=hashlib.sha256(content).hexdigest(), image=content, origin=origin, walls=list(walls),
-                           lights=list(lights))
+                           lights=list(lights), author=author)
         session.add(card)
         session.flush()
         self._world(session, card)
@@ -1076,7 +1091,7 @@ class MapsMixin:
         with self.repository.transaction() as session:
             self._map_writer(session, actor, universe_id, campaign_ref)
             card = self._store_map(session, universe_id, value, source="png", content=content, mime=mime, width=width,
-                                   height=height, origin={"filename": value.filename}, places=value.places)
+                                   height=height, origin={"filename": value.filename}, places=value.places, author=actor.sub)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
     def import_foundry_scene(self, actor, universe_id, value: FoundryImport, *, campaign_ref=None, lang="en"):
@@ -1103,7 +1118,7 @@ class MapsMixin:
             fields = MapFields(id=value.id, name=name, visibility=value.visibility, world=value.world, level=value.level)
             card = self._store_map(session, universe_id, fields, source="foundry", content=content, mime=mime,
                                    width=width, height=height, origin=origin, places=places, walls=elements["walls"],
-                                   lights=elements["lights"])
+                                   lights=elements["lights"], author=actor.sub)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
     def import_uvtt(self, actor, universe_id, value: UvttImport, *, campaign_ref=None, lang="en"):
@@ -1127,7 +1142,7 @@ class MapsMixin:
                                level=value.level)
             card = self._store_map(session, universe_id, fields, source="uvtt", content=content, mime=mime, width=width,
                                    height=height, origin=origin, places=value.places, walls=elements["walls"],
-                                   lights=elements["lights"])
+                                   lights=elements["lights"], author=actor.sub)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
     def generate_map(self, actor, universe_id, value: MapGenerate, *, campaign_ref=None, lang="en"):
@@ -1149,7 +1164,7 @@ class MapsMixin:
             origin = {"prompt": value.prompt, "asset_ref": generated["asset_ref"], "job_ref": generated["job_ref"],
                       "provider": generated.get("provider"), "model": generated.get("model")}
             card = self._store_map(session, universe_id, value, source="generated", content=content, mime=mime,
-                                   width=width, height=height, origin=origin, places=value.places)
+                                   width=width, height=height, origin=origin, places=value.places, author=actor.sub)
             return self._map_view(session, card, "full", campaign_ref, lang)
 
     def detect_map_walls(self, actor, universe_id, map_id, *, campaign_ref=None):
