@@ -225,7 +225,7 @@ async function showWorld(){const node=content('Monde partagé'),generation=scree
  const chronicle=el('section');chronicle.append(el('h3','Chronique officielle des autres campagnes'));const theirs=world.items.filter(row=>row.origin==='other');if(!theirs.length)chronicle.append(el('p','Aucun événement officiel venu d’ailleurs.','muted'));for(const event of theirs){const card=el('article');card.append(el('h4',event.title),el('p',event.summary));chronicle.append(card);}node.append(chronicle);}
 // Univers par chat (lots 3 à 5) : tableau de bord calculé par le codex (le même que dans le chat), liste de tâches, avant / après.
 function lang2(value){return value?.[S.lang]??value?.fr??value?.en??'';}
-const taskKinds={npc_portrait:'Portrait',npc_voice:'Voix',location_image:'Image de lieu',npc_lines:'Répliques fétiches',creature_cry:'Cri de créature',random_tables:'Tables aléatoires proposées',art_direction:'Direction artistique et planche',scene_preparation:'Scène à préparer'};
+const taskKinds={npc_portrait:'Portrait',npc_voice:'Voix',location_image:'Image de lieu',npc_lines:'Répliques fétiches',creature_cry:'Cri de créature',random_tables:'Tables aléatoires proposées',art_direction:'Direction artistique et planche',scene_preparation:'Scène à préparer',map_3d:'Carte 3D à construire'};
 const taskStates={todo:'À faire',queued:'En file',in_progress:'En cours',ready:'Prêt',error:'En erreur'};
 async function showDashboard(){const node=content('Tableau de bord'),generation=screen;if(S.context.campaign_version||!S.context.full_view){node.append(el('p','Le tableau de bord porte sur l’univers de base, en vue MJ.'));return;}
  const board=await api(base()+'/dashboard'+query());const tasks=await api(base()+'/tasks'+query());if(generation!==screen)return;

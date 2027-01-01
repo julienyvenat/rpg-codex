@@ -1031,9 +1031,11 @@ class MapsMixin:
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
             links = self._links(session, universe_id)
+            pins = self._pins(session, universe_id, campaign_ref)
             cards = session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id))
-            values = [view for card in cards
-                      if (view := self._map_view(session, card, mode, campaign_ref, lang, links)) is not None]
+            seen = (self._pinned_card(session, card, pins) for card in cards)
+            values = [view for shown in seen if shown is not None
+                      and (view := self._map_view(session, shown, mode, campaign_ref, lang, links)) is not None]
             return self._page(values, limit, offset, lang)
 
     def get_map(self, actor, universe_id, map_id, *, campaign_ref=None, lang="en", projection=None):
@@ -1041,7 +1043,8 @@ class MapsMixin:
         self._lang(lang)
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
-            view = self._map_view(session, self._map(session, universe_id, map_id), mode, campaign_ref, lang)
+            card = self._pinned_card(session, self._map(session, universe_id, map_id), self._pins(session, universe_id, campaign_ref))
+            view = None if card is None else self._map_view(session, card, mode, campaign_ref, lang)
             if view is None:
                 raise DomainError("not_found")
             return view
@@ -1054,7 +1057,9 @@ class MapsMixin:
             raise DomainError("validation_error", [detail("size", "size", "size is 512, 1024 or 2048.")])
         with self.repository.transaction() as session:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
-            card = self._map(session, universe_id, map_id)
+            card = self._pinned_card(session, self._map(session, universe_id, map_id), self._pins(session, universe_id, campaign_ref))
+            if card is None:
+                raise DomainError("not_found")
             clear = None
             if mode != "full":
                 view = self._map_view(session, card, mode, campaign_ref, "en")

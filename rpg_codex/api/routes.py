@@ -759,7 +759,7 @@ def universe_dashboard(slug: Slug, who: Actor, service: Access, campaign_ref: Ca
 @router.get('/universes/{slug}/tasks')
 def universe_tasks(slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None,
                    kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
-                                 'art_direction', 'scene_preparation'] | None = None,
+                                 'art_direction', 'scene_preparation', 'map_3d'] | None = None,
                    state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None) -> dict:
     return service.universe_tasks(who, uid(slug), kind=kind, state=state, campaign_ref=campaign_ref)
 

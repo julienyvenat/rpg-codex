@@ -103,7 +103,7 @@ Toutes ces écritures exigent `codex:write` et les mêmes droits d'éditeur que 
 | Route | Rôle |
 |---|---|
 | `GET /universes/{slug}/dashboard` | Bilan (durée, complexité, niveau) et manques, calculés sans IA ; même résultat que MCP `get_universe_dashboard`. Vue complète. |
-| `GET /universes/{slug}/tasks` | Liste de tâches (portraits, voix, images de lieux, scènes) et avancement ; filtres `kind`, `state`. |
+| `GET /universes/{slug}/tasks` | Liste de tâches (portraits, voix, images de lieux, scènes, cartes 3D à construire `map_3d`) et avancement ; filtres `kind`, `state`. |
 | `POST /universes/{slug}/tasks/launch` | Corps facultatif `{kinds, target_ids, redo_ready}` : remet en file ce qui est à faire ou en erreur. `codex:write`. |
 | `GET /tasks/queue`, `GET /universes/{slug}/tasks/material`, `POST /universes/{slug}/tasks/report` | File de l'agent de génération, scope service `codex:prepare`. |
 | `GET /universes/{slug}/pending-changes` | Modifications de l'IA en attente (avant / après), filtre `status`. |

@@ -345,6 +345,27 @@ class UniverseMap(Versioned, table=True):
     scene3d: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
 
+class CampaignMaps(SQLModel, table=True):  # type: ignore[call-arg]
+    """Versions de carte épinglées par une campagne (CDC « Cartes 3D », lot 3, DC-17) : ``pins`` ``{id de carte: version}`` au
+    dernier ``POST /universes/{slug}/campaigns`` (début de séance). Sans ligne, la campagne lit toujours la dernière version."""
+    __tablename__ = "codex_campaign_maps"
+    campaign_ref: str = Field(primary_key=True, max_length=200)
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    pins: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    pinned_at: datetime = Field(default_factory=utc_now, sa_type=DateTime(timezone=True))
+
+
+class MapSnapshot(SQLModel, table=True):  # type: ignore[call-arg]
+    """Contenu d'une carte telle qu'elle était à une version, gardé tant qu'une campagne l'a épinglée (les fichiers du paquet
+    de cette version restent dans ``codex_map_file``). ``fields`` : tout ce qu'un paquet remplace, image exceptée."""
+    __tablename__ = "codex_map_snapshot"
+    universe_id: str = Field(primary_key=True, max_length=200)
+    map_id: str = Field(primary_key=True, max_length=200)
+    version: int = Field(primary_key=True)
+    fields: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    image: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
 class MapFile(SQLModel, table=True):  # type: ignore[call-arg]
     """Fichier du paquet d'une carte 3D (ambiance, calque, scène, rendu de contrôle), par version de la carte. Stocké, jamais
     exécuté (DC-2) ; ``visibility`` ``gm`` : jamais servi à un joueur (DC-19, DC-20)."""

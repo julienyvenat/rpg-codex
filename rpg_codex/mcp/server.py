@@ -608,10 +608,10 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def get_universe_dashboard(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await authoring(ctx, lambda service, who: service.universe_dashboard(who, universe_id, campaign_ref=campaign_ref))
 
-    @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
+    @server.tool(description='Liste de tâches de l’univers : portrait et voix de chaque PNJ, image de chaque lieu, préparation de chaque scène, cartes 3D à construire (kind map_3d : cartes encore en 2D, carte refusée, lieu de scène sans carte ; à traiter par l’IA avec le guide et le kit, sans file), avec leur état (todo, queued, in_progress, ready, error). Vue créateur/MJ ; aucune écriture.', annotations=READ)
     async def get_universe_tasks(universe_id: LocalId, ctx: Context,
                                  kind: Literal['npc_portrait', 'npc_voice', 'location_image', 'npc_lines', 'creature_cry',
-                                               'art_direction', 'scene_preparation'] | None = None,
+                                               'art_direction', 'scene_preparation', 'map_3d'] | None = None,
                                  state: Literal['todo', 'queued', 'in_progress', 'ready', 'error'] | None = None,
                                  campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.universe_tasks(who, universe_id, kind=kind, state=state,

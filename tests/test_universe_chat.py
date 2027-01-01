@@ -184,7 +184,10 @@ def test_task_list_triggers_preparation_and_npc_identity_and_follows_progress(ht
     assert states[('location_image', 'location/trouville')] == states[('location_image', 'location/lighthouse')] == 'queued'
     assert states[('scene_preparation', 'scene/dock')] == 'queued'
     assert states[('art_direction', U)] == 'queued'  # fiche et planche de référence, dès la création (DAU-9)
-    assert listed['totals']['npc_portrait']['queued'] == 1 and listed['count'] == 6
+    # Le lieu de la scène, placé sur aucune carte, est une carte à construire (cartes 3D, lot 3, DC-15) : sans file.
+    assert [key for key in states if key[0] == 'map_3d'] == [('map_3d', 'location/trouville')]
+    assert states[('map_3d', 'location/trouville')] == 'todo'
+    assert listed['totals']['npc_portrait']['queued'] == 1 and listed['count'] == 7
 
     worker = agent(actors)
     queue = access.task_queue(worker, limit=200)['items']
@@ -240,7 +243,7 @@ def test_migration_12_puts_existing_npcs_and_locations_in_the_task_queue(engine,
     old.create_entity(owner, item('universe/old', 'npc', 'mara'))
     old.create_entity(owner, item('universe/old', 'location', 'port'))
     old.create_entity(owner, item('universe/old', 'lore', 'myth'))
-    assert migrate(engine) == 34
+    assert migrate(engine) == 35
     with Session(engine) as session:
         rows = {(row.kind, row.target_id, row.reason) for row in session.exec(select(UniverseTask))}
     assert rows == {('npc_portrait', 'npc/mara', 'migration'), ('npc_voice', 'npc/mara', 'migration'),

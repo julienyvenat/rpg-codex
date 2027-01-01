@@ -17,7 +17,7 @@ from sqlmodel import select
 from .models import Entity, MapPlace, Relation, UniverseMap
 from .repository import DomainError, current_version_in_session
 
-RULES_VERSION = 2  # 2 : manques des cartes (universe.no_map, location.no_map)
+RULES_VERSION = 3  # 2 : manques des cartes (universe.no_map, location.no_map) ; 3 : manques relevés à la réception d'une carte 3D
 
 # ---------- Durée (UC-13) ----------
 SCENE_MINUTES = 30      # une scène jouée
@@ -90,6 +90,35 @@ GAP_RULES = {
     "scene.no_npc": (SUGGESTION, "{name} has no NPC.", "{name} n’a aucun PNJ."),
     "scene.no_outcome": (SUGGESTION, "{name} has no outcome.", "{name} n’a aucune issue."),
 }
+# Manques relevés à la réception d'une carte 3D (CDC « Cartes 3D », DC-14) : un manque par carte et par contrôle du rapport
+# de la carte (`scene3d.report`), code `map.<contrôle>`, sans bloquer ; le paquet refusé (`origin.last_rejected`) est important.
+MAP_PREFIX = {"en": "Map “{name}”: ", "fr": "Carte « {name} » : "}
+MAP_CONTROLS = {
+    "echelle": ("the image or the cell size does not match the grid", "l’image ou la taille d’une case ne correspond pas à la grille"),
+    "mur_ouvert": ("a wall, door or window end touches no other wall", "une extrémité de mur, de porte ou de fenêtre ne touche aucun autre mur"),
+    "murs_non_verifies": ("the walls are too many or too close to be checked", "les murs sont trop nombreux ou trop serrés pour être vérifiés"),
+    "ambiance_manquante": ("an ambiance (day, dusk or night) is missing", "une ambiance (jour, crépuscule ou nuit) manque"),
+    "porte_non_alignee": ("a door is not aligned on the grid", "une porte n’est pas alignée sur la grille"),
+    "porte_sans_calque": ("a door has no layer", "une porte n’a pas de calque"),
+    "calque_sans_porte": ("a door layer matches no door", "un calque de porte ne correspond à aucune porte"),
+    "etat_manquant": ("a door has no open or closed state", "une porte n’a pas son état ouvert ou fermé"),
+    "etat_initial": ("an element has no single starting state", "un élément n’a pas un et un seul état de départ"),
+    "calque_invalide": ("a layer has an empty footprint", "l’emprise d’un calque est vide"),
+    "calque_incomplet": ("a layer lacks an ambiance file", "un calque n’a pas son fichier pour une ambiance"),
+    "calque_taille": ("a layer image does not have the size of its footprint", "l’image d’un calque n’a pas la taille de son emprise"),
+    "secret_visible": ("a layer would show a secret to players (made stricter)", "un calque montrerait un secret aux joueurs (rendu plus strict)"),
+    "secret_incoherent": ("a secret layer belongs to a door that is not secret", "un calque secret appartient à une porte qui n’est pas secrète"),
+    "aucun_mur": ("the map has no wall", "la carte n’a aucun mur"),
+    "droits_non_declares": ("the rights on models and textures are not declared", "les droits sur les modèles et textures ne sont pas déclarés"),
+    "region_inconnue": ("the region map it is cut from does not exist", "la carte de région dont elle est découpée n’existe pas"),
+    "region_niveau": ("the map it is cut from is a place, not a region", "la carte dont elle est découpée est un lieu, pas une région"),
+    "region_sans_scene": ("the region map it is cut from is in 2D", "la carte de région dont elle est découpée est en 2D"),
+    "decoupe_incoherente": ("its footprint does not match its grid", "son emprise ne correspond pas à sa grille"),
+}
+for _code, (_en, _fr) in MAP_CONTROLS.items():
+    GAP_RULES["map." + _code] = (SUGGESTION, MAP_PREFIX["en"] + _en + ".", MAP_PREFIX["fr"] + _fr + ".")
+GAP_RULES["map.package_rejected"] = (IMPORTANT, MAP_PREFIX["en"] + "the last package was refused, the previous map is kept.",
+                                     MAP_PREFIX["fr"] + "le dernier paquet a été refusé, la carte précédente est gardée.")
 RULES["gaps"]["codes"] = {
     code: {"severity": severity, "en": en.replace("{name}", "<element>"), "fr": fr.replace("{name}", "<élément>")}
     for code, (severity, en, fr) in GAP_RULES.items()}
@@ -147,10 +176,11 @@ def challenge(rules, reference):
     return value
 
 
-def compute(universe, entities, relations, rules, maps=0, placed=frozenset()):
+def compute(universe, entities, relations, rules, maps=0, placed=frozenset(), map_reports=()):
     """Tableau de bord d'un univers à partir de son contenu (vue MJ complète). Pur et déterministe.
 
-    `maps` : nombre de cartes de l'univers ; `placed` : lieux placés sur au moins une carte (lot 6)."""
+    `maps` : nombre de cartes de l'univers ; `placed` : lieux placés sur au moins une carte (lot 6) ; `map_reports` :
+    (id, nom, contrôles du rapport, paquet refusé ou None) des cartes 3D."""
     by_type = {}
     for row in sorted(entities, key=lambda value: value.id):
         by_type.setdefault(row.type, []).append(row)
@@ -238,6 +268,13 @@ def compute(universe, entities, relations, rules, maps=0, placed=frozenset()):
                      "entity_type": row.type if row is not None else "universe",
                      "message": {"en": en.format(name=label["en"]), "fr": fr.format(name=label["fr"])}})
 
+    def map_gap(code, map_id, name, count=1):
+        severity, en, fr = GAP_RULES[code]
+        more = f" (×{count})" if count > 1 else ""
+        gaps.append({"code": code, "severity": severity, "entity_id": map_id, "entity_type": "map",
+                     "message": {"en": en.format(name=name.get("en") or name.get("fr") or map_id) + more,
+                                 "fr": fr.format(name=name.get("fr") or name.get("en") or map_id) + more}})
+
     links = {}
     for relation in relations:
         links.setdefault((relation.kind, "source", relation.source_id), []).append(relation.target_id)
@@ -315,6 +352,15 @@ def compute(universe, entities, relations, rules, maps=0, placed=frozenset()):
             gap("scene.no_npc", scene)
         if not scene.data.get("issues"):
             gap("scene.no_outcome", scene)
+    for map_id, name, controls, rejected in map_reports:
+        if rejected:
+            map_gap("map.package_rejected", map_id, name)
+        counts = {}
+        for control in controls:
+            counts[control["code"]] = counts.get(control["code"], 0) + 1
+        for code, count in sorted(counts.items()):
+            if "map." + code in GAP_RULES:
+                map_gap("map." + code, map_id, name, count)
     order = {code: index for index, code in enumerate(GAP_RULES)}
     gaps.sort(key=lambda value: (value["severity"] != IMPORTANT, value["entity_id"] != universe.id, value["entity_id"],
                                  order[value["code"]]))
@@ -350,9 +396,13 @@ class DashboardMixin:
             universe = self._full(session, actor, universe_id, campaign_ref, "read")
             entities = list(session.exec(select(Entity).where(Entity.universe_id == universe_id)))
             relations = list(session.exec(select(Relation).where(Relation.universe_id == universe_id)))
-            maps, placed = 0, frozenset()
+            maps, placed, reports = 0, frozenset(), []
             if current_version_in_session(session) >= 13:  # cartes (migration 13)
-                maps = len(session.exec(select(UniverseMap.id).where(UniverseMap.universe_id == universe_id)).all())
+                cards = session.exec(select(UniverseMap.id, UniverseMap.name, UniverseMap.origin, UniverseMap.scene3d)
+                                     .where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id)).all()
+                maps = len(cards)
                 placed = frozenset(session.exec(select(MapPlace.location_id).where(MapPlace.universe_id == universe_id)))
+                reports = [(map_id, name, ((scene3d or {}).get("report") or {}).get("controls") or [],
+                            (origin or {}).get("last_rejected")) for map_id, name, origin, scene3d in cards]
         # rpg-rules (facteurs de puissance) est lu hors de la transaction, qui ne reste pas ouverte pendant ces appels.
-        return compute(universe, entities, relations, self.rules, maps, placed)
+        return compute(universe, entities, relations, self.rules, maps, placed, reports)

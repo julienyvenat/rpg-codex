@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 from sqlmodel import select
 
-from .models import Entity, PreparationRequest, PreparedElement, UniverseTask, UniverseVersion, utc_now
+from .models import Entity, MapPlace, PreparationRequest, PreparedElement, UniverseMap, UniverseTask, UniverseVersion, utc_now
 from .preparation import bounded, entity_material, enqueue, iso
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, StrictModel
@@ -30,7 +30,9 @@ TASK_KINDS = ("npc_portrait", "npc_voice", "location_image", "npc_lines", "creat
 # Schéma qui accepte le type (contrainte de la table) : avant, la tâche n'est pas mise en file.
 KIND_SCHEMA = {"art_direction": 33}
 KIND_TARGET = {kind: target for target, kinds in TARGET_KINDS.items() for kind in kinds}
-LIST_KINDS = (*TASK_KINDS, "scene_preparation")
+# Cartes 3D (CDC « Décors et cartes de combat en 3D », lot 3, DC-15) : `map_3d` ne passe par aucune file, ce sont les cartes à
+# construire par l'IA du créateur, dans son Blender ; la liste les déduit de l'univers, « Lancer » n'y touche pas.
+LIST_KINDS = (*TASK_KINDS, "scene_preparation", "map_3d")
 STATES = ("todo", "queued", "in_progress", "ready", "error")
 
 
@@ -141,6 +143,8 @@ class TasksMixin:
                 items.append({"kind": "scene_preparation", "target_id": entity.id, "target_type": "scene", "name": name,
                               "state": state, "error_code": None, "result": None,
                               "updated_at": iso(request.requested_at) if request else None})
+        if current_version_in_session(session) >= 13:
+            items.extend(self._map_3d_tasks(session, universe_id, entities))
         if current_version_in_session(session) >= KIND_SCHEMA["art_direction"]:  # toujours listée : chaque univers a sa fiche
             row = rows.pop(("art_direction", universe_id), None)
             items.append({"kind": "art_direction", "target_id": universe_id, "target_type": "universe",
@@ -156,6 +160,26 @@ class TasksMixin:
                           "name": names.get(target_id) or {"en": target_id.split("/", 1)[1], "fr": None},
                           "state": state_of(row), "error_code": row.error_code, "result": row.result,
                           "updated_at": iso(row.updated_at)})
+        return items
+
+    @staticmethod
+    def _map_3d_tasks(session, universe_id, entities):
+        """Cartes à construire en 3D (DC-15) : chaque carte encore en 2D (dont la 2D de secours), chaque carte 3D dont le
+        dernier paquet a été refusé, et chaque lieu d'une scène qu'aucune carte ne place. Une carte 3D reçue est prête."""
+        items = []
+        placed = set(session.exec(select(MapPlace.location_id).where(MapPlace.universe_id == universe_id)))
+        for card in session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id)):
+            rejected = (card.origin or {}).get("last_rejected")
+            state = "error" if rejected else "ready" if card.way == "3d" else "todo"
+            items.append({"kind": "map_3d", "target_id": card.id, "target_type": "map", "name": card.name, "state": state,
+                          "error_code": rejected.get("code") if rejected else None,
+                          "result": {"way": card.way, "version": card.version, "level": card.level},
+                          "updated_at": iso(card.updated_at)})
+        scenes = {entity.data.get("location_id") for entity in entities if entity.type == "scene"}
+        for entity in entities:
+            if entity.type == "location" and entity.id in scenes and entity.id not in placed:
+                items.append({"kind": "map_3d", "target_id": entity.id, "target_type": "location", "name": entity.name,
+                              "state": "todo", "error_code": None, "result": None, "updated_at": None})
         return items
 
     def universe_tasks(self, actor, universe_id, *, kind=None, state=None, campaign_ref=None):
@@ -188,6 +212,8 @@ class TasksMixin:
             redo = ("todo", "error", "ready") if launch.redo_ready else ("todo", "error")
             launched = []
             for item in self._task_list(session, universe_id):
+                if item["kind"] == "map_3d":
+                    continue  # construit par l'IA du créateur : aucune file à remplir
                 if item["kind"] not in wanted or targets is not None and item["target_id"] not in targets or item["state"] not in redo:
                     continue
                 if item["kind"] == "scene_preparation":
