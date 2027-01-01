@@ -178,6 +178,8 @@ sans déclaration est accepté et signalé (`droits_non_declares`).
   - Ne remplace jamais rien : lieu déjà placé sur une carte ou id déjà pris (ou supprimé, un id n'est jamais réutilisé) →
     `200 {"status": "skipped", "reason": "location_has_map" | "map_exists"}`, sans écriture ni lecture de l'image. Rejouer
     l'appel est donc sans effet. Créée : `{"status": "stored", "map": …}`.
+  - `get_preparation_material` d'une scène porte `location_map` : l'id de la carte qui place son lieu, sinon `null` (la
+    préparation n'écrit une 2D de secours que dans ce second cas).
   - Une carte créée en cours de séance reste vue des campagnes (voir ci-dessus) même si le paquet 3D la remplace ensuite.
 
 ## Migration 35
