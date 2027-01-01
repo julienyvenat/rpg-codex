@@ -19,7 +19,7 @@ from .house_rules import HouseRulesMixin
 from .music import MusicMixin
 from .random_tables import RandomTablesMixin
 from .maps import MapsMixin
-from .maps3d import Maps3DMixin
+from .maps3d import Maps3DMixin, Uploads
 from .versions import VersionsMixin, routed, routed_value
 from .preparation import PreparationMixin, enqueue
 from .dashboard import DashboardMixin
@@ -50,6 +50,7 @@ class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, 
         self.embeddings = embeddings
         from rpg_codex.core.media import UnavailableMedia
         self.media = media or UnavailableMedia()
+        self._map_uploads = Uploads()  # adresses d'envoi des cartes 3D, partagées par les copies du service (REST, MCP)
 
     # Lecture « comme un joueur » : portée par l'instance de service (jamais d'état global ni partagé entre appels).
     _read_as_player = False

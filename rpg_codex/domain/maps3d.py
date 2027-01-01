@@ -22,11 +22,18 @@ import io
 import json
 import math
 import re
+import secrets
+import threading
+import time
 import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import delete
+
+from rpg_codex.core.actor import delegated
 
 from .maps import (MAX_ELEVATION, MAX_LIGHTS, MAX_PIXELS, MAX_PLACES, MAX_SIDE, MAX_TERRAIN, MAX_WALLS, DifficultTerrain,
                    ElementId, ElevationZone, Fraction, Light, MapFields, MapId, Meters, PlaceInput, Wall, check_elements,
@@ -58,14 +65,18 @@ Base64Package = Annotated[str, StringConstraints(min_length=8, max_length=(MAX_P
 Ambiance = Literal["jour", "crepuscule", "nuit", "souterrain"]
 
 
-class Map3DImport(StrictModel):
-    """Paquet d'une carte 3D (archive zip du dossier exporté par le kit, en base64). L'id et le nom viennent de
-    ``carte.json`` ; une carte existante (2D de secours comprise) est remplacée avec ``expected_revision``."""
-    package_base64: Base64Package
+class Map3DOptions(StrictModel):
+    """Réglages d'un envoi de carte 3D ; seuls, ils accompagnent la demande d'une adresse d'envoi (YVE-557)."""
     expected_revision: int | None = Field(default=None, ge=1)
     visibility: Visibility | None = None  # nouvelle carte : « gm » par défaut ; carte remplacée : inchangée si absente
     level: Literal["world", "region", "place"] | None = None
     places: list[PlaceInput] = Field(default_factory=list, max_length=MAX_PLACES)
+
+
+class Map3DImport(Map3DOptions):
+    """Paquet d'une carte 3D (archive zip du dossier exporté par le kit, en base64). L'id et le nom viennent de
+    ``carte.json`` ; une carte existante (2D de secours comprise) est remplacée avec ``expected_revision``."""
+    package_base64: Base64Package
 
 
 # ---- carte.json (contrat v1) ----
@@ -192,6 +203,10 @@ class Problems:
 
 
 def decode_package(value):
+    if isinstance(value, bytes):  # zip brut reçu à une adresse d'envoi
+        if len(value) > MAX_PACKAGE_BYTES:
+            raise DomainError("map_too_large")
+        return value
     value = value.split(",", 1)[1] if value.startswith("data:") and "," in value else value
     try:
         raw = base64.b64decode(value, validate=True)
@@ -577,12 +592,104 @@ def scene3d_view(card, full):
     return view
 
 
+# ---- Adresses d'envoi à usage unique (YVE-557) ----
+# La passerelle MCP borne le corps d'une requête à 256 Kio : l'IA du créateur ne relaie pas le paquet en base64, elle
+# demande une adresse où le zip brut est envoyé directement (curl, kit). L'adresse ne porte qu'un secret aléatoire, gardé
+# haché, valable une fois et UPLOAD_SECONDS ; elle est liée à l'univers, au membre et aux réglages de la demande. À
+# l'envoi, le paquet passe par ``import_map_3d`` avec l'identité vérifiée du membre (droits revérifiés : propriétaire,
+# rôle courant de l'invité au hub). Adresses et résultats restent en mémoire du service (un seul processus) : un
+# redémarrage les perd, l'IA en demande une nouvelle.
+
+UPLOAD_SECONDS = 600  # pour commencer l'envoi
+RECEIVE_SECONDS = 600  # pour recevoir et vérifier le paquet, une fois l'envoi commencé
+UPLOAD_KEPT_SECONDS = 3600  # résultat relisible une heure
+MAX_UPLOADS = 500
+MAX_UPLOADS_PER_MEMBER = 30  # envois gardés d'un même membre (en attente, en réception ou relisibles) : un seul ne prive pas les autres
+UPLOAD_PATH = "/api/v1/map-uploads/"
+clock = time.time
+
+
+def _digest(secret):
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+@dataclass
+class Upload:
+    id: str
+    universe_id: str
+    campaign_ref: str | None
+    actor: Any
+    options: Map3DOptions
+    lang: str
+    author: tuple[str, str | None]  # provenance de la demande (« ai » et conversation par MCP)
+    expires: float
+    state: str = "waiting"  # waiting, receiving, done, refused
+    result: dict = field(default_factory=dict)
+    ended: float | None = None
+
+
+class Uploads:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._by_digest: dict[str, Upload] = {}
+        self._by_id: dict[str, Upload] = {}
+
+    def _purge(self, now):
+        for digest, upload in list(self._by_digest.items()):
+            if upload.state == "waiting" and upload.expires + UPLOAD_KEPT_SECONDS < now \
+                    or upload.state == "receiving" and upload.expires + RECEIVE_SECONDS + UPLOAD_KEPT_SECONDS < now \
+                    or upload.ended is not None and upload.ended + UPLOAD_KEPT_SECONDS < now:
+                del self._by_digest[digest]
+                self._by_id.pop(upload.id, None)
+
+    def add(self, upload):
+        secret = secrets.token_urlsafe(32)
+        with self._lock:
+            self._purge(clock())
+            if sum(1 for u in self._by_digest.values() if u.actor.sub == upload.actor.sub) >= MAX_UPLOADS_PER_MEMBER:
+                raise DomainError("rate_limited")
+            # Plein : les résultats relisibles et les adresses expirées les plus anciens cèdent la place, seulement si
+            # cela suffit à en faire une.
+            now, excess = clock(), len(self._by_digest) - MAX_UPLOADS + 1
+            old = sorted((u.ended if u.ended is not None else u.expires, d) for d, u in self._by_digest.items()
+                         if u.ended is not None or u.state == "waiting" and u.expires <= now)
+            if excess > 0 and len(old) >= excess:
+                for _, digest in old[:excess]:
+                    self._by_id.pop(self._by_digest.pop(digest).id, None)
+            if len(self._by_digest) >= MAX_UPLOADS:
+                raise DomainError("rate_limited")
+            self._by_digest[_digest(secret)] = self._by_id[upload.id] = upload
+        return secret
+
+    def claim(self, secret):
+        """Adresse consommée dès le début de l'envoi : un second envoi, même simultané, est refusé."""
+        with self._lock:
+            upload = self._by_digest.get(_digest(secret)) if isinstance(secret, str) else None
+            if upload is None or upload.state != "waiting" or upload.expires <= clock():
+                raise DomainError("not_found")
+            upload.state = "receiving"
+            return upload
+
+    def end(self, upload, state, result):
+        with self._lock:
+            upload.state, upload.result, upload.ended = state, result, clock()
+
+    def get(self, upload_id):
+        with self._lock:
+            return self._by_id.get(upload_id)
+
+
 class Maps3DMixin:
     """Réception et lecture des cartes 3D (méthodes de l'AccessService, mêmes contrôles que les autres cartes)."""
     if TYPE_CHECKING:  # fournis par l'AccessService et MapsMixin
         repository: Any
         _actor: Any
         _apply_places: Any
+        _context: Any
+        _map_uploads: Uploads
+        _origin: str
+        _conversation: str | None
+        as_author: Any
         _check_level: Any
         _contributes: Any
         _lang: Any
@@ -611,8 +718,11 @@ class Maps3DMixin:
         except DomainError:
             pass
 
-    def import_map_3d(self, actor, universe_id, value: Map3DImport, *, campaign_ref=None, lang="en"):
-        """Reçoit un paquet de carte 3D : vérifié en entier avant tout stockage ; crée la carte ou remplace son contenu."""
+    def import_map_3d(self, actor, universe_id, value: Map3DOptions, *, campaign_ref=None, lang="en", package=None):
+        """Reçoit un paquet de carte 3D : vérifié en entier avant tout stockage ; crée la carte ou remplace son contenu.
+        ``package`` : zip brut reçu à une adresse d'envoi, à la place de ``value.package_base64``."""
+        if package is None:
+            package = value.package_base64
         self._actor(actor, "write")
         self._lang(lang)
         if self._contributes(actor, universe_id, campaign_ref):
@@ -621,10 +731,10 @@ class Maps3DMixin:
             self._map_writer(session, actor, universe_id, campaign_ref)
         map_id = None
         try:
-            manifest, files, controls, layers = read_package(value.package_base64)
+            manifest, files, controls, layers = read_package(package)
         except DomainError as error:
             if error.code == "map_package_invalid":
-                map_id = self._announced_id(value.package_base64)
+                map_id = self._announced_id(package)
                 if map_id is not None:
                     self._refused(actor, universe_id, map_id, campaign_ref, error)
             raise
@@ -736,3 +846,64 @@ class Maps3DMixin:
             if row is None or mode != "full" and row.visibility != "all":
                 raise DomainError("not_found")
             return row.content, row.mime, row.sha256
+
+    # ---- Adresses d'envoi à usage unique (YVE-557) ----
+
+    def request_map_3d_upload(self, actor, universe_id, value: Map3DOptions, *, campaign_ref=None, lang="en"):
+        """Adresse d'envoi d'un paquet de carte 3D : mêmes droits que ``import_map_3d`` (créateur, co-créateur, MJ qui
+        peut modifier), vérifiés à la demande puis de nouveau à l'envoi."""
+        self._actor(actor, "write")
+        self._lang(lang)
+        if self._contributes(actor, universe_id, campaign_ref):
+            raise DomainError("forbidden")
+        with self.repository.transaction() as session:
+            self._map_writer(session, actor, universe_id, campaign_ref)
+        upload = Upload(id=secrets.token_hex(12), universe_id=universe_id, campaign_ref=campaign_ref,
+                        actor=actor, options=value, lang=lang, author=(self._origin, self._conversation),
+                        expires=clock() + UPLOAD_SECONDS)
+        secret = self._map_uploads.add(upload)
+        return {**self._upload_view(upload), "upload_path": UPLOAD_PATH + secret, "method": "PUT",
+                "content_type": "application/zip", "max_bytes": MAX_PACKAGE_BYTES}
+
+    def claim_map_3d_upload(self, secret):
+        """Début de l'envoi à une adresse : la consomme (usage unique) ; inconnue, déjà servie ou expirée : not_found."""
+        return self._map_uploads.claim(secret)
+
+    def abort_map_3d_upload(self, upload, error):
+        """Envoi interrompu avant le paquet complet (trop gros, coupure) : l'adresse reste consommée."""
+        code = error.code if isinstance(error, DomainError) else "bad_request"
+        self._map_uploads.end(upload, "refused", {"error": {"code": code, "details": []}})
+
+    def receive_map_3d_upload(self, upload, package):
+        """Paquet reçu à une adresse : ``import_map_3d`` au nom du membre qui l'a demandée, avec sa provenance."""
+        service = self.as_author(*upload.author)
+        try:
+            view = service.import_map_3d(delegated(upload.actor, RECEIVE_SECONDS), upload.universe_id, upload.options,
+                                         campaign_ref=upload.campaign_ref, lang=upload.lang, package=package)
+        except DomainError as error:
+            self._map_uploads.end(upload, "refused", {"error": {"code": error.code, "details": list(error.details)}})
+            raise
+        except Exception:
+            self._map_uploads.end(upload, "refused", {"error": {"code": "internal_error", "details": []}})
+            raise
+        self._map_uploads.end(upload, "done", {"map": view})
+        return view
+
+    def get_map_3d_upload(self, actor, universe_id, upload_id):
+        """État d'un envoi, pour le membre qui a demandé l'adresse et tant qu'il garde ses droits sur l'univers :
+        waiting, receiving, expired, done (carte et rapport) ou refused (code et manques)."""
+        self._actor(actor, "read")
+        upload = self._map_uploads.get(upload_id) if isinstance(upload_id, str) else None
+        if upload is None or upload.universe_id != universe_id or upload.actor.sub != actor.sub:
+            raise DomainError("not_found")
+        with self.repository.transaction() as session:
+            _, mode = self._context(session, actor, universe_id, upload.campaign_ref, "read")
+        if mode != "full" or self._contributes(actor, universe_id, upload.campaign_ref):
+            raise DomainError("not_found")
+        return self._upload_view(upload)
+
+    @staticmethod
+    def _upload_view(upload):
+        state = "expired" if upload.state == "waiting" and upload.expires <= clock() else upload.state
+        return {"upload_id": upload.id, "universe_id": upload.universe_id, "state": state,
+                "expires_at": iso(datetime.fromtimestamp(upload.expires, timezone.utc)), **upload.result}

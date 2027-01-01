@@ -29,7 +29,8 @@ def create_app(settings=None, *, identity_transport=None, sso_settings=None, sso
     sso_settings = sso_settings or SSOSettings.from_env('codex', settings)
     runtime = DomainRuntime(settings, hub_origin=sso_settings.hub_origin, access_service=access_service,
                             membership=membership, membership_transport=membership_transport)
-    mcp = create_mcp(settings, transport='http', identity=identity, access_provider=runtime.get)
+    mcp = create_mcp(settings, transport='http', identity=identity, access_provider=runtime.get,
+                     public_origin=sso_settings.ui_origin)
     allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
     allowed_hosts.extend(h.strip() for h in os.environ.get("CODEX_ALLOWED_HOSTS", "").split(",") if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,

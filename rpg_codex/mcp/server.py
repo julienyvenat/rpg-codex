@@ -35,7 +35,7 @@ from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, 
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
-from rpg_codex.domain.maps3d import Map3DImport
+from rpg_codex.domain.maps3d import Map3DImport, Map3DOptions
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapId, MapImport, MapPatch,
                                    PlacesUpdate, UvttImport, WallsUpdate)
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
@@ -74,7 +74,9 @@ AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_univ
                        # CDC Carte du monde et voyages, lot 0 : zones des cartes (terres, régions, carte qu'elles ouvrent).
                        'set_map_areas',
                        # CDC Décors et cartes de combat en 3D, lot 1 : paquet exporté par le kit Blender.
-                       'import_map_3d'})
+                       'import_map_3d',
+                       # Même lot, YVE-557 : adresse d'envoi à usage unique du zip (la passerelle borne ses requêtes à 256 Kio).
+                       'request_map_3d_upload', 'get_map_3d_upload'})
 DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid', 'map_package_invalid')
 
 
@@ -174,6 +176,14 @@ class AttachResult(BaseModel):
     to_link: list[dict]
     # Univers corrigé à la main : le rattachement attend le choix du créateur (UC-8), rien n'est changé.
     pending_change: dict | None = None
+
+
+class MapUploadView(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    upload_id: str
+    universe_id: str
+    state: str
+    expires_at: str
 
 
 class MapView(BaseModel):
@@ -324,10 +334,12 @@ class SafeMCPServer(MCPServer):
         return details or schema_details(validator, arguments)
 
 
-def create_mcp(settings=None, *, transport='stdio', identity=None, access_provider=None, token_file=None) -> MCPServer:
+def create_mcp(settings=None, *, transport='stdio', identity=None, access_provider=None, token_file=None,
+               public_origin=None) -> MCPServer:
     if transport not in ('stdio', 'http'):
         raise ValueError('Unsupported MCP transport')
     settings = settings or Settings.from_env()
+    public_origin = public_origin or SSOSettings.from_env('codex', settings).ui_origin  # adresses d'envoi des cartes 3D
     identity = identity or IdentityVerifier(settings)
     runtime = None
     if access_provider is None:
@@ -688,6 +700,21 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                             conversation_id: ConversationId | None = None) -> MapView:
         return await authoring(ctx, lambda service, who: service.import_map_3d(who, universe_id, map, campaign_ref=campaign_ref),
                                conversation_id)
+
+    @server.tool(description='Adresse d’envoi à usage unique d’une carte de combat 3D, pour ne jamais passer le paquet en base64 : upload_url (valable une fois, 10 min) où envoyer le zip brut du dossier écrit par le kit Blender, par exemple curl --fail-with-body -X PUT -H "Content-Type: application/zip" --data-binary @carte.zip "<upload_url>", sans autre en-tête ; la réponse est celle de import_map_3d. options : mêmes réglages que import_map_3d (expected_revision pour remplacer une carte existante, visibility, level, places). Mêmes droits que import_map_3d, revérifiés à l’envoi. Relire le résultat avec get_map_3d_upload. Provenance « ai ».', annotations=WRITE)
+    async def request_map_3d_upload(universe_id: LocalId, ctx: Context, options: Map3DOptions | None = None,
+                                    campaign_ref: CampaignRef | None = None, lang: Lang = 'en',
+                                    conversation_id: ConversationId | None = None) -> MapUploadView:
+        def request(service, who):
+            upload = service.request_map_3d_upload(who, universe_id, options or Map3DOptions(), campaign_ref=campaign_ref,
+                                                   lang=lang)
+            return {'upload_url': public_origin + upload.pop('upload_path'), **upload}
+        return await authoring(ctx, request, conversation_id)
+
+    @server.tool(description='Résultat d’un envoi de carte 3D (upload_id rendu par request_map_3d_upload) : state waiting (rien reçu), receiving, expired (demander une nouvelle adresse), done (map : la carte, son rapport dans map.scene3d.report) ou refused (error : code, dont map_package_invalid, et chaque manque dans details). Seulement pour le membre qui a demandé l’adresse ; aucune écriture.', annotations=READ)
+    async def get_map_3d_upload(universe_id: LocalId, upload_id: Annotated[str, Field(pattern=r'^[0-9a-f]{24}$')],
+                                ctx: Context) -> MapUploadView:
+        return await authoring(ctx, lambda service, who: service.get_map_3d_upload(who, universe_id, upload_id))
 
     @server.tool(description='Placer, déplacer (places : location_id, x, y en fractions 0–1 de l’image) ou retirer (remove) des lieux sur une carte, d’un bloc, avec expected_revision de la carte. Les autres lieux ne bougent pas. Provenance « ai ».', annotations=UPDATE)
     async def place_locations(universe_id: LocalId, map_id: MapId, update: PlacesUpdate, ctx: Context,

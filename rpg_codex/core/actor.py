@@ -91,3 +91,17 @@ def _from_verified_claims(claims):
     object.__setattr__(actor, "_claims", MappingProxyType(copied))
     object.__setattr__(actor, "_seal", _SEAL)
     return actor
+
+
+def delegated(actor, seconds):
+    """Identité rejouée à l'envoi d'un paquet de carte 3D à une adresse à usage unique (YVE-557) : les claims vérifiés du
+    membre qui a demandé l'adresse, valables ``seconds`` à partir de maintenant, le temps de recevoir le paquet. Seul le
+    domaine l'appelle, sur une identité vérifiée ; les droits sur l'univers restent revérifiés à l'envoi."""
+    if type(actor) is not VerifiedActor or actor._seal is not _SEAL or not 0 < seconds <= 900:
+        raise InvalidIdentity("Invalid identity")
+    claims = dict(actor._claims)
+    claims["exp"] = int(time()) + seconds
+    renewed = object.__new__(VerifiedActor)
+    object.__setattr__(renewed, "_claims", MappingProxyType(claims))
+    object.__setattr__(renewed, "_seal", _SEAL)
+    return renewed
