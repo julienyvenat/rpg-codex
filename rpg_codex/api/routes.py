@@ -19,7 +19,8 @@ from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, 
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
-from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, Map3DImport
+from rpg_codex.domain import maps3d
+from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, Map3DImport, Map3DOptions
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
@@ -1274,6 +1275,50 @@ async def import_map_3d(slug: Slug, request: Request, response: Response, who: A
     son contenu (200, avec expected_revision) ; un paquet refusé ne change rien."""
     value = await bounded(request, Map3DImport, PACKAGE_BODY_BYTES)
     view = await run_in_threadpool(service.import_map_3d, who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+    if view['version'] > 1:
+        response.status_code = 200
+    return view
+
+
+@router.post('/universes/{slug}/maps/3d/uploads', status_code=201)
+async def request_map_3d_upload(slug: Slug, request: Request, who: Actor, service: Maps3D, campaign_ref: Campaign = None,
+                                lang: Lang = 'en') -> dict:
+    """Adresse d'envoi à usage unique d'un paquet de carte 3D (YVE-557) : le zip brut y est envoyé sans jeton (PUT), avec
+    les réglages donnés ici."""
+    value = await bounded(request, Map3DOptions)
+    upload = await run_in_threadpool(service.request_map_3d_upload, who, uid(slug), value, campaign_ref=campaign_ref,
+                                     lang=lang)
+    return upload_address(request, upload)
+
+
+def upload_address(request, upload):
+    """Adresse publique du codex (celle du Studio) suivie du chemin secret."""
+    path = upload.pop('upload_path')
+    return {'upload_url': request.app.state.sso.settings.ui_origin + path, **upload}
+
+
+@router.get('/universes/{slug}/maps/3d/uploads/{upload_id}')
+def map_3d_upload(slug: Slug, upload_id: Annotated[str, Path(pattern=r'^[0-9a-f]{24}$')], who: Actor, service: Maps3D) -> dict:
+    """État d'un envoi : waiting, receiving, expired, done (carte et rapport) ou refused (code et manques)."""
+    return service.get_map_3d_upload(who, uid(slug), upload_id)
+
+
+@router.put('/map-uploads/{secret}', status_code=201)
+async def receive_map_3d_upload(secret: Annotated[str, Path(pattern=r'^[A-Za-z0-9_-]{43}$')], request: Request,
+                                response: Response, service: Maps3D) -> dict:
+    """Zip brut d'une carte 3D envoyé à une adresse à usage unique, sans jeton : le secret de l'adresse en tient lieu.
+    Mêmes vérifications et mêmes réponses que POST /universes/{slug}/maps/3d."""
+    upload = service.claim_map_3d_upload(secret)
+    content = bytearray()
+    try:
+        async for chunk in request.stream():
+            content.extend(chunk)
+            if len(content) > maps3d.MAX_PACKAGE_BYTES:
+                raise DomainError('map_too_large')
+    except Exception as error:
+        service.abort_map_3d_upload(upload, error)
+        raise
+    view = await run_in_threadpool(service.receive_map_3d_upload, upload, bytes(content))
     if view['version'] > 1:
         response.status_code = 200
     return view
