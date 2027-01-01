@@ -764,6 +764,7 @@ class Maps3DMixin:
         _origin: str
         _conversation: str | None
         as_author: Any
+        _author: Any
         _check_level: Any
         _contributes: Any
         _lang: Any
