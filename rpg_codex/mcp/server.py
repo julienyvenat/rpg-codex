@@ -35,7 +35,7 @@ from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, 
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
-from rpg_codex.domain.maps3d import Map3DImport, Map3DOptions
+from rpg_codex.domain.maps3d import FallbackMap, Map3DImport, Map3DOptions
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapId, MapImport, MapPatch,
                                    PlacesUpdate, UvttImport, WallsUpdate)
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
@@ -694,6 +694,10 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                    conversation_id: ConversationId | None = None) -> MapView:
         return await authoring(ctx, lambda service, who: service.import_foundry_scene(who, universe_id, map, campaign_ref=campaign_ref),
                                conversation_id)
+
+    @server.tool(description='Enregistrer la carte 2D de secours d’un lieu de scène sans carte (DC-16) : asset_ref = image vue du dessus déjà produite par rpg-media pour cet univers, name facultatif (le nom du lieu par défaut). Crée map/<lieu> (générée, niveau place, visibilité gm, lieu au centre) ; ne remplace jamais rien : lieu déjà placé sur une carte (location_has_map) ou id pris (map_exists) rendent skipped sans écriture. Le paquet 3D de même id la remplace ensuite (import_map_3d avec expected_revision). Agent de préparation seulement (scope codex:prepare).', annotations=WRITE)
+    async def store_fallback_map(universe_id: LocalId, location_id: LocalId, map: FallbackMap, ctx: Context) -> OpenResult:
+        return await invoke(ctx, lambda service, who: service.store_fallback_map(who, universe_id, location_id, map), authoring=True)
 
     @server.tool(description='Envoyer une carte de combat 3D : package_base64 = archive zip (48 Mio au plus) du dossier écrit par le kit Blender (creator_get_map_3d_kit), carte.json à la racine. L’id et le nom viennent de carte.json. Carte absente : créée (visibility gm par défaut, level, places) ; carte existante, 2D de secours comprise : remplacée avec expected_revision (lieux, zones et visibilité gardés). Le paquet est vérifié avant tout stockage (fichiers listés et présents, sha256, types d’image) : refusé, il rend map_package_invalid avec chaque manque et la carte d’avant reste. Les contrôles de la plateforme (échelle, murs fermés, portes, calques, secrets, droits) sont dans scene3d.report, sans bloquer. La scène n’est jamais ouverte par la plateforme. Provenance « ai ».', annotations=WRITE)
     async def import_map_3d(universe_id: LocalId, map: Map3DImport, ctx: Context, campaign_ref: CampaignRef | None = None,

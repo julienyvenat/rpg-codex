@@ -41,8 +41,8 @@ from rpg_codex.core.actor import delegated
 
 from .maps import (MAX_ELEVATION, MAX_LIGHTS, MAX_PIXELS, MAX_PLACES, MAX_SIDE, MAX_TERRAIN, MAX_WALLS, DifficultTerrain,
                    ElementId, ElevationZone, Fraction, Light, MapFields, MapId, Meters, PlaceInput, Wall, check_elements,
-                   iso, map_level)
-from .models import CampaignMaps, MapFile, MapSnapshot, UniverseMap, utc_now
+                   iso, map_level, normalize_image)
+from .models import CampaignMaps, Entity, MapFile, MapPlace, MapSnapshot, UniverseMap, utc_now
 from .repository import DomainError, current_version_in_session, detail
 from .schemas import Localized, StrictModel, Visibility
 
@@ -85,6 +85,12 @@ class Map3DImport(Map3DOptions):
 
 
 # ---- carte.json (contrat v1) ----
+
+class FallbackMap(StrictModel):
+    """Carte 2D de secours d'un lieu (DC-16) : l'image vue du dessus déjà produite par rpg-media pour cet univers."""
+    asset_ref: Annotated[str, StringConstraints(pattern=r"^media:asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+    name: Localized | None = None
+
 
 class Kit(StrictModel):
     version: Annotated[str, StringConstraints(max_length=20)]
@@ -1031,6 +1037,50 @@ class Maps3DMixin:
             return row.content, row.mime, row.sha256
 
     # ---- Adresses d'envoi à usage unique (YVE-557) ----
+
+    def store_fallback_map(self, actor, universe_id, location_id, value: FallbackMap):
+        """Carte 2D de secours d'un lieu de scène sans carte (DC-16), pour la préparation (service ``codex:prepare``).
+
+        Ne remplace jamais rien : lieu déjà placé sur une carte (``location_has_map``) ou id ``map/<lieu>`` déjà pris
+        (``map_exists``) rendent ``skipped`` sans écriture ni lecture de l'image. Le paquet 3D de même id la remplace ensuite."""
+        self._preparer(actor)
+        value = FallbackMap.model_validate(value.model_dump())
+        with self.repository.transaction() as session:
+            skipped = self._fallback_skip(session, universe_id, location_id)
+        if skipped:
+            return {"status": "skipped", "reason": skipped}
+        if self.music_media is None:
+            raise DomainError("service_unavailable")  # rpg-media non configuré
+        content, _ = self.music_media.file(value.asset_ref, universe_id)  # jamais sous verrou ; même univers vérifié
+        content, mime, width, height = normalize_image(content, "asset_ref")
+        with self.repository.transaction() as session:
+            skipped = self._fallback_skip(session, universe_id, location_id)  # rejeu concurrent : rien n'est écrasé
+            if skipped:
+                return {"status": "skipped", "reason": skipped}
+            location = session.get(Entity, {"id": location_id, "universe_id": universe_id})
+            name = value.name or Localized.model_validate(location.name)
+            fields = MapFields(id="map/" + location_id.split("/", 1)[1], name=name, visibility="gm", level="place")
+            origin = {"fallback": True, "asset_ref": value.asset_ref}
+            place = PlaceInput(location_id=location_id, x=0.5, y=0.5)
+            card = self._store_map(session, universe_id, fields, source="generated", content=content, mime=mime,
+                                   width=width, height=height, origin=origin, places=[place], author=None)
+            return {"status": "stored", "map": self._map_view(session, card, "full", None, "en")}
+
+    def _fallback_skip(self, session, universe_id, location_id):
+        """Raison de ne rien écrire, ou None. Lieu inconnu (ou qui n'est pas un lieu) : ``not_found``."""
+        self.repository._universe(session, universe_id)
+        if self._version_of(session, universe_id) is not None:
+            raise DomainError("not_found")  # une version de campagne n'a pas de carte propre
+        self._maps_ready(session)
+        location = session.get(Entity, {"id": location_id, "universe_id": universe_id}) if isinstance(location_id, str) else None
+        if location is None or location.type != "location":
+            raise DomainError("not_found")
+        if session.exec(select(MapPlace.map_id).where(MapPlace.universe_id == universe_id,
+                                                      MapPlace.location_id == location_id)).first() is not None:
+            return "location_has_map"
+        if self.repository._reserved(session, universe_id, "map/" + location_id.split("/", 1)[1]) is not None:
+            return "map_exists"
+        return None
 
     def request_map_3d_upload(self, actor, universe_id, value: Map3DOptions, *, campaign_ref=None, lang="en"):
         """Adresse d'envoi d'un paquet de carte 3D : mêmes droits que ``import_map_3d`` (créateur, co-créateur, MJ qui
