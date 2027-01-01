@@ -119,4 +119,4 @@ def test_member_provider_rate_limit_and_busy_member_have_their_own_codes(http, g
 
 def test_dashboard_rules_version_follows_the_map_gaps(http):
     client, *_ = http
-    assert client.get('/api/v1/universes/coast/dashboard').json()['rules']['version'] == 2
+    assert client.get('/api/v1/universes/coast/dashboard').json()['rules']['version'] == 3
