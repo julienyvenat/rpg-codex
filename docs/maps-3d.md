@@ -49,8 +49,9 @@ zip y est envoyé directement (curl).
 
 - `POST /universes/{slug}/maps/3d/uploads` ou l'outil MCP `request_map_3d_upload` : `{expected_revision?, visibility?,
   level?, places?}`. Mêmes droits que l'envoi ci-dessus. Rend `upload_id`, `upload_url` (origine du Studio +
-  `/api/v1/map-uploads/<secret>`), `method` `PUT`, `content_type`, `max_bytes`, `expires_at` (10 min). 20 adresses en
-  attente au plus par membre, 500 en tout (`rate_limited`).
+  `/api/v1/map-uploads/<secret>`), `method` `PUT`, `content_type`, `max_bytes`, `expires_at` (10 min). 30 envois gardés au
+  plus par membre (en attente, en réception ou relisibles), 500 en tout, les plus vieux résultats cédant la place
+  (`rate_limited`). Un envoi annoncé ou lu au-delà de 48 Mio : `map_too_large`.
 - `PUT /api/v1/map-uploads/{secret}` : le zip brut, sans jeton ; mêmes vérifications et mêmes réponses que `POST …/maps/3d`,
   au nom du membre, dont les droits sont revérifiés. L'adresse est consommée dès le début de l'envoi : réutilisée,
   expirée ou inconnue, `not_found`. Réception bornée à 10 min (`bad_request` au-delà, ou si le client coupe).

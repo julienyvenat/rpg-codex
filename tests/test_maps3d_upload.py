@@ -180,16 +180,49 @@ def test_a_slow_upload_is_cut_and_refused(http, monkeypatch):
 
 
 def test_one_member_cannot_hold_every_address(http, monkeypatch):
+    """Tout envoi encore gardé compte pour son membre (en attente, servi ou refusé, relisible une heure)."""
     client, token, access, membership, owner = http
     monkeypatch.setattr(maps3d, 'MAX_UPLOADS_PER_MEMBER', 2)
-    first, second = ask(client).json(), ask(client).json()
+    first = ask(client).json()
+    assert send(client, first['upload_url'], b'x').status_code == 422  # refusée, mais relisible : elle compte
+    assert ask(client).status_code == 201
     refused = ask(client)
     assert refused.status_code == 429 and refused.json()['error']['code'] == 'rate_limited'
-    assert send(client, first['upload_url'], pack(kit_files())).status_code == 201  # une adresse servie ne compte plus
-    assert ask(client).status_code == 201
     now = maps3d.clock()
-    monkeypatch.setattr(maps3d, 'clock', lambda: now + maps3d.UPLOAD_SECONDS + 1)  # ni une adresse expirée
-    assert ask(client).status_code == 201 and second['upload_id']
+    monkeypatch.setattr(maps3d, 'clock', lambda: now + maps3d.UPLOAD_SECONDS + maps3d.UPLOAD_KEPT_SECONDS + 1)
+    assert ask(client).status_code == 201  # oubliés une fois leur résultat périmé
+
+
+def member_upload(sub, n):
+    return maps3d.Upload(id=f'{n:024x}', universe_id=U, campaign_ref=None, actor=type('A', (), {'sub': sub})(),
+                         options=Map3DOptions(), lang='en', author=('human', None), expires=maps3d.clock() + 60)
+
+
+def test_a_member_flooding_refused_uploads_does_not_deprive_the_others(monkeypatch):
+    """Revue YVE-557 : demandes et envois refusés en boucle jusqu'au plafond global ; un autre membre obtient toujours
+    une adresse, les plus vieux résultats cédant la place."""
+    monkeypatch.setattr(maps3d, 'MAX_UPLOADS', 6)
+    monkeypatch.setattr(maps3d, 'MAX_UPLOADS_PER_MEMBER', 2)
+    uploads, n = maps3d.Uploads(), 0
+    for member in ('user/a', 'user/b', 'user/c'):
+        for _ in range(2):
+            n += 1
+            upload = member_upload(member, n)
+            uploads.claim(uploads.add(upload))
+            uploads.end(upload, 'refused', {})
+    assert uploads.add(member_upload('user/d', 99))
+    assert uploads.get(f'{1:024x}') is None and uploads.get(f'{2:024x}') is not None
+    with pytest.raises(maps3d.DomainError):  # le membre qui a rempli garde son plafond
+        uploads.add(member_upload('user/c', 100))
+
+
+def test_waiting_addresses_alone_can_still_fill_the_service(monkeypatch):
+    monkeypatch.setattr(maps3d, 'MAX_UPLOADS', 2)
+    uploads = maps3d.Uploads()
+    uploads.add(member_upload('user/a', 1))
+    uploads.add(member_upload('user/b', 2))
+    with pytest.raises(maps3d.DomainError, match='rate_limited'):
+        uploads.add(member_upload('user/c', 3))
 
 
 def test_an_upload_left_receiving_is_forgotten_in_the_end(monkeypatch):
@@ -202,6 +235,18 @@ def test_an_upload_left_receiving_is_forgotten_in_the_end(monkeypatch):
     monkeypatch.setattr(maps3d, 'clock', lambda: later)
     uploads._purge(later)
     assert uploads.get(upload.id) is None
+
+
+def test_a_too_large_chunked_upload_is_refused_while_reading(http, monkeypatch):
+    client, token, access, membership, owner = http
+    monkeypatch.setattr(maps3d, 'MAX_PACKAGE_BYTES', 1000)
+    upload = ask(client).json()
+    path = upload['upload_url'].split('://', 1)[1].split('/', 1)[1]
+    body = pack(kit_files())
+    sent = client.put('/' + path, content=iter([body[:500], body[500:]]),
+                      headers={'Authorization': '', 'Content-Type': 'application/zip'})
+    assert sent.status_code == 413 and sent.json()['error']['code'] == 'map_too_large'
+    assert status(client, upload['upload_id']).json()['state'] == 'refused'
 
 
 def test_the_address_carries_no_member_token_and_the_secret_is_never_logged(http, caplog, monkeypatch):

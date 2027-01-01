@@ -1313,6 +1313,9 @@ async def receive_map_3d_upload(secret: Annotated[str, Path(pattern=r'^[A-Za-z0-
     content = bytearray()
 
     async def receive():
+        length = request.headers.get('content-length', '')
+        if length.isdigit() and int(length) > maps3d.MAX_PACKAGE_BYTES:
+            raise DomainError('map_too_large')  # annoncé trop gros : refusé sans rien lire
         async for chunk in request.stream():
             content.extend(chunk)
             if len(content) > maps3d.MAX_PACKAGE_BYTES:
