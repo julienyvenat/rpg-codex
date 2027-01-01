@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from pydantic import Field, ValidationError
 
 from rpg_codex.demo import package
@@ -1310,11 +1311,17 @@ async def receive_map_3d_upload(secret: Annotated[str, Path(pattern=r'^[A-Za-z0-
     Mêmes vérifications et mêmes réponses que POST /universes/{slug}/maps/3d."""
     upload = service.claim_map_3d_upload(secret)
     content = bytearray()
-    try:
+
+    async def receive():
         async for chunk in request.stream():
             content.extend(chunk)
             if len(content) > maps3d.MAX_PACKAGE_BYTES:
                 raise DomainError('map_too_large')
+    try:
+        await asyncio.wait_for(receive(), maps3d.RECEIVE_SECONDS)  # un envoi lent ne garde pas l'adresse indéfiniment
+    except (ClientDisconnect, asyncio.TimeoutError) as error:
+        service.abort_map_3d_upload(upload, error)
+        raise DomainError('bad_request') from error
     except Exception as error:
         service.abort_map_3d_upload(upload, error)
         raise

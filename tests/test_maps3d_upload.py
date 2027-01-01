@@ -168,6 +168,42 @@ def test_a_too_large_upload_is_refused(http, monkeypatch):
     assert status(client, upload['upload_id']).json()['state'] == 'refused'
 
 
+def test_a_slow_upload_is_cut_and_refused(http, monkeypatch):
+    """Un envoi qui ne finit pas dans le délai libère l'adresse (refus relisible) au lieu de la garder en réception."""
+    client, token, access, membership, owner = http
+    monkeypatch.setattr(maps3d, 'RECEIVE_SECONDS', 0)
+    upload = ask(client).json()
+    sent = send(client, upload['upload_url'], pack(kit_files()))
+    assert sent.status_code == 400 and sent.json()['error']['code'] == 'bad_request'
+    assert status(client, upload['upload_id']).json()['state'] == 'refused'
+    assert client.get('/api/v1/universes/coast/maps/salle').status_code == 404
+
+
+def test_one_member_cannot_hold_every_address(http, monkeypatch):
+    client, token, access, membership, owner = http
+    monkeypatch.setattr(maps3d, 'MAX_UPLOADS_PER_MEMBER', 2)
+    first, second = ask(client).json(), ask(client).json()
+    refused = ask(client)
+    assert refused.status_code == 429 and refused.json()['error']['code'] == 'rate_limited'
+    assert send(client, first['upload_url'], pack(kit_files())).status_code == 201  # une adresse servie ne compte plus
+    assert ask(client).status_code == 201
+    now = maps3d.clock()
+    monkeypatch.setattr(maps3d, 'clock', lambda: now + maps3d.UPLOAD_SECONDS + 1)  # ni une adresse expirée
+    assert ask(client).status_code == 201 and second['upload_id']
+
+
+def test_an_upload_left_receiving_is_forgotten_in_the_end(monkeypatch):
+    uploads = maps3d.Uploads()
+    upload = maps3d.Upload(id='a' * 24, universe_id=U, campaign_ref=None, actor=type('A', (), {'sub': 'user/x'})(),
+                           options=Map3DOptions(), lang='en', author=('human', None), expires=maps3d.clock() + 60)
+    uploads.claim(uploads.add(upload))
+    assert uploads.get(upload.id).state == 'receiving'
+    later = upload.expires + maps3d.RECEIVE_SECONDS + maps3d.UPLOAD_KEPT_SECONDS + 1
+    monkeypatch.setattr(maps3d, 'clock', lambda: later)
+    uploads._purge(later)
+    assert uploads.get(upload.id) is None
+
+
 def test_the_address_carries_no_member_token_and_the_secret_is_never_logged(http, caplog, monkeypatch):
     client, token, access, membership, owner = http
     bearer = token()

@@ -604,6 +604,7 @@ UPLOAD_SECONDS = 600  # pour commencer l'envoi
 RECEIVE_SECONDS = 600  # pour recevoir et vérifier le paquet, une fois l'envoi commencé
 UPLOAD_KEPT_SECONDS = 3600  # résultat relisible une heure
 MAX_UPLOADS = 500
+MAX_UPLOADS_PER_MEMBER = 20  # adresses en attente d'un même membre : un seul ne prive pas les autres
 UPLOAD_PATH = "/api/v1/map-uploads/"
 clock = time.time
 
@@ -636,6 +637,7 @@ class Uploads:
     def _purge(self, now):
         for digest, upload in list(self._by_digest.items()):
             if upload.state == "waiting" and upload.expires + UPLOAD_KEPT_SECONDS < now \
+                    or upload.state == "receiving" and upload.expires + RECEIVE_SECONDS + UPLOAD_KEPT_SECONDS < now \
                     or upload.ended is not None and upload.ended + UPLOAD_KEPT_SECONDS < now:
                 del self._by_digest[digest]
                 self._by_id.pop(upload.id, None)
@@ -644,7 +646,9 @@ class Uploads:
         secret = secrets.token_urlsafe(32)
         with self._lock:
             self._purge(clock())
-            if len(self._by_digest) >= MAX_UPLOADS:
+            waiting = sum(1 for u in self._by_digest.values() if u.state == "waiting" and u.expires > clock()
+                          and u.actor.sub == upload.actor.sub)
+            if len(self._by_digest) >= MAX_UPLOADS or waiting >= MAX_UPLOADS_PER_MEMBER:
                 raise DomainError("rate_limited")
             self._by_digest[_digest(secret)] = self._by_id[upload.id] = upload
         return secret

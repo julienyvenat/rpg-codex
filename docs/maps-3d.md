@@ -42,6 +42,24 @@ L'id et le nom de la carte viennent de `carte.json`.
 L'image de la carte (`GET …/image`) est la première ambiance du paquet : les lecteurs d'aujourd'hui (table, Studio,
 télé) l'affichent sans changement.
 
+### Adresse d'envoi à usage unique (YVE-557)
+
+La passerelle Claude borne chaque requête à 256 Kio : l'IA ne transporte jamais le zip. Elle demande une adresse, et le
+zip y est envoyé directement (curl).
+
+- `POST /universes/{slug}/maps/3d/uploads` ou l'outil MCP `request_map_3d_upload` : `{expected_revision?, visibility?,
+  level?, places?}`. Mêmes droits que l'envoi ci-dessus. Rend `upload_id`, `upload_url` (origine du Studio +
+  `/api/v1/map-uploads/<secret>`), `method` `PUT`, `content_type`, `max_bytes`, `expires_at` (10 min). 20 adresses en
+  attente au plus par membre, 500 en tout (`rate_limited`).
+- `PUT /api/v1/map-uploads/{secret}` : le zip brut, sans jeton ; mêmes vérifications et mêmes réponses que `POST …/maps/3d`,
+  au nom du membre, dont les droits sont revérifiés. L'adresse est consommée dès le début de l'envoi : réutilisée,
+  expirée ou inconnue, `not_found`. Réception bornée à 10 min (`bad_request` au-delà, ou si le client coupe).
+- `GET /universes/{slug}/maps/3d/uploads/{upload_id}` ou l'outil MCP `get_map_3d_upload`, pour le seul membre qui a
+  demandé l'adresse et tant qu'il garde ses droits : `state` `waiting`, `receiving`, `expired`, `done` (`map`) ou
+  `refused` (`error` : code et `details`). Relisible une heure.
+- Le secret n'est gardé que haché, n'apparaît dans aucun journal (route journalisée par son gabarit) et l'adresse ne porte
+  aucun jeton du membre.
+
 ## Vérification avant stockage (§7, §11)
 
 Tout est vérifié avant la moindre écriture ; un refus rend `map_package_invalid` (422) avec la liste des manques
