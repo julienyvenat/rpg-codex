@@ -11,7 +11,7 @@ CODES = {400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_fo
          500: 'internal_error', 503: 'service_unavailable'}
 STATUS = {value: key for key, value in CODES.items() if key != 405}
 STATUS.update(external_source_invalid=422, external_source_too_large=413, external_source_unavailable=503, external_mapping_invalid=422, external_pdf_invalid=422,
-              map_image_invalid=422, map_too_large=413, map_generation_pending=503,
+              map_image_invalid=422, map_too_large=413, map_package_invalid=422, map_generation_pending=503,
               wall_detection_unavailable=503, wall_detection_busy=503, token_unavailable=503,
               assistant_unavailable=503, lyrics_touch_a_line=409, member_key_rejected=422, member_rate_limited=429, assistant_busy=429)
 MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication required',
@@ -19,6 +19,7 @@ MESSAGES = {'bad_request': 'Invalid request', 'unauthorized': 'Authentication re
             'validation_error': 'Invalid input', 'rate_limited': 'Request limit reached',
             'external_source_invalid': 'Unsupported or invalid external source', 'external_source_too_large': 'External source exceeds import limits', 'external_source_unavailable': 'External source unavailable', 'external_mapping_invalid': 'JSON mapping does not match the source', 'external_pdf_invalid': 'PDF text extraction failed',
             'map_image_invalid': 'Map image, Foundry scene or Universal VTT file is invalid', 'map_too_large': 'Map image exceeds import limits',
+            'map_package_invalid': '3D map package is incomplete or invalid; the previous map is kept',
             'map_generation_pending': 'Map generation still running; retry the same request',
             'wall_detection_unavailable': 'Wall detection unavailable: the local computing PC is off, missing or needs an update; draw the walls or retry later',
             'token_unavailable': 'Token cutout unavailable: the local computing PC is off, missing or needs an update; retry later or upload your own token',

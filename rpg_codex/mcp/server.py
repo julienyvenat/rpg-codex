@@ -35,6 +35,7 @@ from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, 
 from rpg_codex.domain.pending import UndoRequest
 from rpg_codex.domain.preparation import ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, UsageRecord
 from rpg_codex.domain.tasks import TaskLaunch, TaskReport
+from rpg_codex.domain.maps3d import Map3DImport
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapId, MapImport, MapPatch,
                                    PlacesUpdate, UvttImport, WallsUpdate)
 from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
@@ -71,8 +72,10 @@ AUTHORING = frozenset({'get_authoring_schema', 'list_my_universes', 'create_univ
                        # CDC Murs, portes, vision et éclairage, lot 0 : murs et lumières des cartes, import Universal VTT.
                        'set_map_walls', 'import_universal_vtt',
                        # CDC Carte du monde et voyages, lot 0 : zones des cartes (terres, régions, carte qu'elles ouvrent).
-                       'set_map_areas'})
-DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid')
+                       'set_map_areas',
+                       # CDC Décors et cartes de combat en 3D, lot 1 : paquet exporté par le kit Blender.
+                       'import_map_3d'})
+DETAILED = ('validation_error', 'conflict', 'not_found', 'map_image_invalid', 'map_package_invalid')
 
 
 class ServiceInfo(BaseModel):
@@ -678,6 +681,12 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
     async def import_foundry_scene(universe_id: LocalId, map: FoundryImport, ctx: Context, campaign_ref: CampaignRef | None = None,
                                    conversation_id: ConversationId | None = None) -> MapView:
         return await authoring(ctx, lambda service, who: service.import_foundry_scene(who, universe_id, map, campaign_ref=campaign_ref),
+                               conversation_id)
+
+    @server.tool(description='Envoyer une carte de combat 3D : package_base64 = archive zip (48 Mio au plus) du dossier écrit par le kit Blender (creator_get_map_3d_kit), carte.json à la racine. L’id et le nom viennent de carte.json. Carte absente : créée (visibility gm par défaut, level, places) ; carte existante, 2D de secours comprise : remplacée avec expected_revision (lieux, zones et visibilité gardés). Le paquet est vérifié avant tout stockage (fichiers listés et présents, sha256, types d’image) : refusé, il rend map_package_invalid avec chaque manque et la carte d’avant reste. Les contrôles de la plateforme (échelle, murs fermés, portes, calques, secrets, droits) sont dans scene3d.report, sans bloquer. La scène n’est jamais ouverte par la plateforme. Provenance « ai ».', annotations=WRITE)
+    async def import_map_3d(universe_id: LocalId, map: Map3DImport, ctx: Context, campaign_ref: CampaignRef | None = None,
+                            conversation_id: ConversationId | None = None) -> MapView:
+        return await authoring(ctx, lambda service, who: service.import_map_3d(who, universe_id, map, campaign_ref=campaign_ref),
                                conversation_id)
 
     @server.tool(description='Placer, déplacer (places : location_id, x, y en fractions 0–1 de l’image) ou retirer (remove) des lieux sur une carte, d’un bloc, avec expected_revision de la carte. Les autres lieux ne bougent pas. Provenance « ai ».', annotations=UPDATE)

@@ -139,8 +139,10 @@ Règles et contrats : [univers par chat](universe-chat.md).
 | `PUT /universes/{slug}/maps/{map_slug}/areas` | `{expected_revision, areas}` : zones de la carte (terres, régions, carte qu'elles ouvrent, connues au départ), d'un bloc (CDC Carte du monde, lot 0). |
 | `PUT /universes/{slug}/place-knowledge/{location_slug}?campaign_ref=` | `{state: heard \| visited \| none}` : lieu entendu ou visité par le groupe ; MJ de la campagne seul. |
 | `GET …/maps`, `GET …/maps/{map_slug}`, `GET …/image` avec `projection=players&campaign_ref=` | Vue exacte des joueurs de la campagne pour le MJ et la table (télé) ; `GET …/image?size=512\|1024\|2048` : image réduite pour le téléphone. |
+| `POST /universes/{slug}/maps/3d` | `{package_base64, expected_revision?, visibility?, level?, places?}` : paquet d'une carte 3D (zip du kit Blender) ; 201 carte créée, 200 carte remplacée ; 422 `map_package_invalid` (rien n'est changé), 413 `map_too_large` (CDC Décors et cartes 3D, lot 1). |
+| `GET /universes/{slug}/maps/{map_slug}/files/{chemin}` | Fichier d'une carte 3D : ambiance, calque, `scene.blend`, `controle.png` ; un joueur reçoit seulement les ambiances et les calques montrables. |
 
-Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md).
+Règles et contrats : [cartes et texte seul](universe-maps.md), [murs, portes et lumières](walls.md), [cartes 3D](maps-3d.md).
 
 ## Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4)
 

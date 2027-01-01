@@ -48,7 +48,8 @@ ne les reprend pas (images jusqu'à 16 Mio chacune pour une archive bornée à 2
 
 Studio : vue « Cartes » (import PNG, Foundry ou Universal VTT, génération, lieux déplaçables à la souris ou au clavier).
 
-Murs, portes, fenêtres et lumières de chaque carte (import, dessin, droits) : voir [murs](walls.md).
+Murs, portes, fenêtres et lumières de chaque carte (import, dessin, droits) : voir [murs](walls.md). Cartes construites en
+3D chez le créateur et reçues en paquet (voie 3D, version, auteur) : voir [cartes 3D](maps-3d.md).
 
 ## Carte du monde et voyages (lot 0)
 
