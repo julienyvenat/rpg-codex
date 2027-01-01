@@ -412,6 +412,17 @@ def test_a_manifest_outside_the_format_is_refused_with_its_paths(setup):
     assert caught.value.details[0]['path'] == 'carte.json.walls.0.c'
 
 
+def test_an_unknown_key_of_the_manifest_is_never_sent_back(setup):
+    access, membership, owner = setup
+
+    def extra(data, files):
+        data['<b>' + 'x' * 5000] = 1
+        data['inconnu'] = 1
+    with failure('map_package_invalid') as caught:
+        access.import_map_3d(owner, U, Map3DImport(**package(extra)))
+    assert sorted(item['path'] for item in caught.value.details) == ['carte.json.*', 'carte.json.inconnu']
+
+
 # ---- 5. Vérifications à la réception : signalées dans le rapport, sans bloquer ----
 
 def wall_named(data, ident):
@@ -465,7 +476,42 @@ def incomplete_layer(data, files):
     files.pop(layer['files'].pop('nuit')['file'])
 
 
+def layer_without_door(data, files):
+    door = wall_named(data, 'porte')  # la porte devient un mur : ses calques n'ont plus de porte
+    door['kind'] = 'wall'
+    door.pop('door', None)
+    door.pop('secret', None)
+
+
+def secret_prop(data, files):
+    for layer in data['layers']:
+        if layer['element'] == 'prop:coffre':
+            layer['secret'] = True
+
+
+def empty_layer(data, files):
+    layer = next(layer for layer in data['layers'] if layer['element'] == 'prop:coffre' and layer['state'] == 'open')
+    layer['bbox'] = [0.5, 0.5, 0.5, 0.6]
+
+
+def no_walls(data, files):
+    data['walls'] = []
+
+
+def twilight_missing(data, files):
+    gone = next(ambiance for ambiance in data['ambiances'] if ambiance['name'] == 'crepuscule')
+    data['ambiances'].remove(gone)
+    files.pop(gone['file'])
+    for layer in data['layers']:
+        files.pop(layer['files'].pop('crepuscule')['file'])
+
+
 @pytest.mark.parametrize('change, expected', [
+    (layer_without_door, ('calque_sans_porte', 'door:porte')),
+    (secret_prop, ('secret_incoherent', 'prop:coffre')),
+    (empty_layer, ('calque_invalide', 'prop:coffre')),
+    (no_walls, ('aucun_mur', None)),
+    (twilight_missing, ('ambiance_manquante', None)),
     (scale, ('echelle', None)),
     (metres, ('echelle', None)),
     (open_wall, ('mur_ouvert', 'wall:sud-o')),
@@ -481,6 +527,34 @@ def test_each_reception_check_is_reported_without_blocking(setup, change, expect
     view = access.import_map_3d(owner, U, Map3DImport(**package(change)))
     assert view['way'] == '3d' and expected in codes(view), codes(view)
     assert view['scene3d']['report']['total'] == len(view['scene3d']['report']['controls'])
+
+
+def many_walls(long):
+    def coords(i):
+        if long:  # diagonales sur toute la carte
+            e = (i % 97) / 1000
+            return [e, 0.01, 1.0 - e, 0.99]
+        x, y = 0.4 + (i % 70) * 0.12 / 200, 0.4 + (i // 70) * 0.12 / 200  # courts murs ouverts, serrés
+        return [x, y, x + 0.05 / 200, y]
+
+    def change(data, files):
+        data['grid']['cells'] = [200, 200]
+        tmpl = {key: value for key, value in wall_named(data, 'ouest').items() if key not in ('door', 'secret')}
+        data['walls'] = [{**tmpl, 'id': f'w{i}', 'kind': 'wall', 'c': coords(i)} for i in range(maps3d.MAX_WALLS)]
+    return change
+
+
+@pytest.mark.parametrize('long', [True, False])
+def test_the_open_wall_check_is_bounded_with_the_most_walls_allowed(long):
+    import time
+    files = kit_files()
+    data = manifest(files)
+    many_walls(long)(data, files)
+    parsed = maps3d.Manifest.model_validate(data)
+    start = time.monotonic()
+    controls, _ = maps3d.inspect_package(parsed, files)
+    assert time.monotonic() - start < 10
+    assert any(item['code'] in ('mur_ouvert', 'murs_non_verifies') for item in controls)
 
 
 def test_a_layer_that_would_show_a_secret_is_made_stricter_and_reported(setup, actors):

@@ -47,6 +47,8 @@ MAX_LAYERS = 2000
 MAX_PROBLEMS = 100  # détails d'un refus
 MAX_REPORT = 500  # lignes du rapport de réception ; le total reste compté
 TOL = 0.1  # tolérance des contrôles, en fraction de case (celle du kit)
+LOC_PART = re.compile(r"[A-Za-z0-9_]{1,40}")
+MAX_WALL_CHECKS = 2_000_000  # comparaisons extrémité / mur du contrôle des murs fermés, au plus
 FEET_TO_M = 0.3  # 1 pied = 0,3 m, comme le moteur de règles
 AMBIANCES = ("jour", "crepuscule", "nuit", "souterrain")
 BLEND_MAGIC = (b"BLENDER", b"\x28\xb5\x2f\xfd", b"\x1f\x8b")  # .blend brut, compressé zstd (Blender 3+) ou gzip
@@ -285,7 +287,9 @@ def manifest_of(files):
     except ValidationError as error:
         problems = Problems()
         for item in error.errors():
-            problems.add("carte.json." + ".".join(str(part) for part in item["loc"]), "manifest_invalid",
+            # Une clé inconnue (valeur de l'appelant) n'est renvoyée que courte et sans signe : sinon « * ».
+            problems.add("carte.json." + ".".join(str(part) if isinstance(part, int) or LOC_PART.fullmatch(part) else "*"
+                                                  for part in item["loc"]), "manifest_invalid",
                          "This field does not follow the package format v1 (rpg-platform docs/paquet-carte-3d.md).")
         problems.raise_if_any()
         raise
@@ -316,9 +320,9 @@ def image_problem(content, kind, size=None, *, limit=None, budget=None):
                 budget[0] -= image.width * image.height
                 if budget[0] < 0:
                     return "image_size", f"At most {MAX_DECODED_PIXELS // 1000000} Mpx of images in a package."
-            image.load()
-            if size is not None and image.size != size:
+            if size is not None and image.size != size:  # lue dans l'en-tête : rien n'est décodé pour rien
                 return "image_size", f"Expected {size[0]} x {size[1]} px (carte.json image)."
+            image.load()
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         return "image_size", "At most 8192 px per side and 40 Mpx."
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError):
@@ -396,6 +400,24 @@ def _point_segment(p, a, b):
     return math.dist(p, (a[0] + t * dx, a[1] + t * dy))
 
 
+def _cells_crossed(a, b):
+    """Cases traversées par le segment a-b, en coordonnées de case (parcours de grille, au plus |Δx| + |Δy| + 1 cases)."""
+    x, y = math.floor(a[0]), math.floor(a[1])
+    end = (math.floor(b[0]), math.floor(b[1]))
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    step_x, step_y = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+    next_x = ((x + (step_x > 0)) - a[0]) / dx if dx else math.inf
+    next_y = ((y + (step_y > 0)) - a[1]) / dy if dy else math.inf
+    delta_x, delta_y = (abs(1 / dx) if dx else math.inf), (abs(1 / dy) if dy else math.inf)
+    yield x, y
+    for _ in range(abs(end[0] - x) + abs(end[1] - y)):
+        if next_x < next_y:
+            x, next_x = x + step_x, next_x + delta_x
+        else:
+            y, next_y = y + step_y, next_y + delta_y
+        yield x, y
+
+
 def inspect_package(manifest, files):
     """Contrôles de la plateforme (le kit a fait les siens ; on ne s'y fie pas). Rend (contrôles, calques) : un calque
     qui montrerait un secret à un joueur est rendu plus strict ici, avant tout stockage."""
@@ -420,18 +442,25 @@ def inspect_package(manifest, files):
     def at(p):
         return [round(p[0], 2), round(p[1], 2)]
 
-    # Murs fermés : chaque extrémité touche un autre mur, une porte, une fenêtre ou le bord de la carte. Index par case.
+    # Murs fermés : chaque extrémité touche un autre mur, une porte, une fenêtre ou le bord de la carte. Chaque mur est
+    # indexé dans les seules cases qu'il traverse ; une extrémité regarde sa case et ses voisines (TOL < 1 case). Au-delà
+    # de MAX_WALL_CHECKS comparaisons, le contrôle s'arrête et le dit, au lieu d'occuper le service.
     segments = [(wall, cell(*wall.c[:2]), cell(*wall.c[2:])) for wall in manifest.walls]
     buckets = {}
     for index, (_, a, b) in enumerate(segments):
-        for gx in range(math.floor(min(a[0], b[0]) - TOL), math.floor(max(a[0], b[0]) + TOL) + 1):
-            for gy in range(math.floor(min(a[1], b[1]) - TOL), math.floor(max(a[1], b[1]) + TOL) + 1):
-                buckets.setdefault((gx, gy), []).append(index)
+        for key in _cells_crossed(a, b):
+            buckets.setdefault(key, []).append(index)
+    checks = 0
     for index, (wall, a, b) in enumerate(segments):
         for p in (a, b):
-            if min(p[0], p[1], cells_x - p[0], cells_y - p[1]) <= TOL:
+            if checks > MAX_WALL_CHECKS or min(p[0], p[1], cells_x - p[0], cells_y - p[1]) <= TOL:
                 continue
-            near = buckets.get((math.floor(p[0]), math.floor(p[1])), ())
+            gx, gy = math.floor(p[0]), math.floor(p[1])
+            near = {other for dx in (-1, 0, 1) for dy in (-1, 0, 1) for other in buckets.get((gx + dx, gy + dy), ())}
+            checks += len(near)
+            if checks > MAX_WALL_CHECKS:
+                control("murs_non_verifies", None, walls=len(segments))
+                continue
             if not any(other != index and _point_segment(p, *segments[other][1:]) <= TOL for other in near):
                 control("mur_ouvert", f"{wall.kind}:{wall.id}", at=at(p))
         # Portes alignées sur la grille : leurs extrémités tombent sur des coins de case.
@@ -482,6 +511,9 @@ def inspect_package(manifest, files):
                 if abs(width - wanted[0]) > 2 or abs(height - wanted[1]) > 2:
                     control("calque_taille", element, state=layer.state, ambiance=ambiance.name, size=[width, height])
             layers.append(value)
+    names = {ambiance.name for ambiance in manifest.ambiances}
+    for missing in [name for name in AMBIANCES[:3] if name not in names]:
+        control("ambiance_manquante", None, ambiance=missing)  # jour, crépuscule et nuit attendus (contrat, DC-4)
     if not manifest.walls:
         control("aucun_mur")
     if not manifest.rights.declared:

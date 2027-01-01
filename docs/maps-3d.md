@@ -70,6 +70,8 @@ vont dans `scene3d.report` `{checked_at, controls: [{code, element, detail}], to
 |---|---|
 | `echelle` | l'image ne fait pas `cells × cell_px`, ou `cell_m` ne vaut pas `distance_per_cell` (1 pied = 0,3 m) |
 | `mur_ouvert` | extrémité de mur, porte ou fenêtre qui ne touche ni un autre segment ni le bord (tolérance 0,1 case) |
+| `murs_non_verifies` | murs trop nombreux ou trop serrés : le contrôle précédent s'arrête après 2 millions de comparaisons |
+| `ambiance_manquante` | ambiance `jour`, `crepuscule` ou `nuit` absente du paquet |
 | `porte_non_alignee` | extrémité de porte hors d'un coin de case |
 | `porte_sans_calque`, `calque_sans_porte`, `etat_manquant` | porte sans calque, calque de porte sans porte, porte sans état `closed` ou `open` |
 | `etat_initial` | élément sans un et un seul état de départ |
