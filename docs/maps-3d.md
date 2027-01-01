@@ -119,8 +119,36 @@ hors des ambiances et des calques montrables, et pour toute carte qu'il ne voit 
 `scene3d.rights` `{declared, by, at}` garde la déclaration du paquet, le membre qui l'a envoyé et la date ; un paquet
 sans déclaration est accepté et signalé (`droits_non_declares`).
 
+## Région et cartes découpées (lot 4, DC-11)
+
+- **Carte de région** : un paquet dont `carte.json` porte `map.level: "region"` (kit lancé avec `--region`) crée une
+  carte de niveau `region` (le `level` de l'envoi l'emporte, par exemple `world` pour en faire la carte du monde). Le
+  niveau du paquet ne sert qu'à la création : une carte remplacée ne change de niveau qu'avec `level` à l'envoi.
+  **Niveau effectif** d'un envoi : `level` de l'envoi, sinon celui de la carte remplacée, sinon celui du paquet. Une
+  carte dont le niveau effectif est `region` ou `world` n'a pas les contrôles propres au combat (`aucun_mur`,
+  `ambiance_manquante`), qu'une carte de combat garde même remplacée par un paquet marqué région ; sa grille
+  (cases de 100 m par exemple) donne son étendue en mètres. Zones, lieux et connaissance du groupe : comme toute carte
+  de région ([carte du monde](universe-maps.md#carte-du-monde-et-voyages-lot-0)).
+- **Carte de combat découpée dans la région** (`--decoupe` du kit) : `carte.json` porte `region: {map_id, bbox}`,
+  l'emprise de la carte sur l'image de la carte de région, en fractions. Une emprise vide ou hors de [0, 1], un `map_id`
+  mal écrit ou `region` sur une carte dont le niveau effectif n'est pas `place` sont refusés (`map_package_invalid`,
+  noté dans `origin.last_rejected` d'une carte existante), par `POST …/maps/3d` comme par une adresse d'envoi. Le lien est gardé dans
+  `scene3d.region` et rendu au créateur et au MJ seulement (jamais dans la projection joueur) ; il ne crée pas de zone
+  sur la carte de région (les zones cliquables restent dessinées par le créateur, avec la connaissance du groupe).
+- **Contrôles, sans bloquer** (rapport de la carte découpée, à la réception) :
+
+| Code | Contrôle |
+|---|---|
+| `region_inconnue` | la carte de région n'existe pas (encore) dans l'univers, ou c'est la carte elle-même |
+| `region_niveau` | la carte visée est un lieu (`place`) : une carte de combat se découpe dans une région (ou le monde) |
+| `region_sans_scene` | la carte de région est en 2D : pas d'étendue en mètres à comparer |
+| `decoupe_incoherente` | la largeur ou la hauteur de l'emprise, en mètres sur la carte de région, diffère de plus d'une case de celle de la grille de la carte découpée (`detail` : `bbox_m`, `grid_m`) |
+
+  Le contrôle est fait à la réception de la carte découpée : une carte de région envoyée ou changée ensuite ne le
+  relance pas (renvoyer la carte découpée). Les intérieurs (donjons, bâtiments) ont leur propre scène, sans `region`.
+
 ## Hors de ce lot
 
-Affichage à la table (lot 2), bilan de l'univers et liste de tâches (lot 3), région et découpage (lot 4). Notés pour
+Affichage à la table (lot 2), bilan de l'univers et liste de tâches (lot 3). Notés pour
 plus tard : envoi d'un gros paquet sans faire passer le base64 par l'IA (adresse d'envoi à usage unique) ; lecture de la
 scène par MCP pour un co-créateur ; copie des fichiers 3D avec l'univers (DC-21) ; images en plusieurs tailles (§7).
