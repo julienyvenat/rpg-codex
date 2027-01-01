@@ -154,3 +154,11 @@ def test_rest_and_mcp_store_the_fallback_map_for_the_preparation_only(http, acto
     client.headers['Authorization'] = 'Bearer ' + token('user/owner')
     view = client.get('/api/v1/universes/coast/maps/cellar').json()
     assert view['origin']['fallback'] is True
+
+
+def test_the_material_tells_whether_the_scene_location_is_already_on_a_map(prepared):
+    from rpg_codex.domain.maps3d import FallbackMap
+    access, owner, agent = prepared
+    assert access.preparation_material(agent, U, 'scene/dock')['location_map'] is None
+    access.store_fallback_map(agent, U, 'location/port', FallbackMap(asset_ref=REF))
+    assert access.preparation_material(agent, U, 'scene/dock')['location_map'] == 'map/port'
