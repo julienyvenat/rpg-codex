@@ -184,3 +184,10 @@ def test_a_region_link_sent_to_a_one_time_address_is_kept_and_checked(http):
     upload = ask(client, level='region').json()
     refused = send(client, upload['upload_url'], pack(files('clairiere'), lambda m, f: m['map'].update(id='map/r2')))
     assert refused.status_code == 422 and refused.json()['error']['code'] == 'map_package_invalid'
+    # Remplacer la carte de région par un paquet qui porte un lien de région : refusé, carte gardée, refus noté.
+    upload = ask(client, expected_revision=region['revision']).json()
+    refused = send(client, upload['upload_url'], pack(files('clairiere'), lambda m, f: m['map'].update(id='map/vallee')))
+    assert refused.status_code == 422 and refused.json()['error']['code'] == 'map_package_invalid'
+    kept = client.get('/api/v1/universes/coast/maps/vallee').json()
+    assert (kept['revision'], kept['level'], kept['version']) == (region['revision'], 'region', 1)
+    assert kept['origin']['last_rejected']['problems'][0]['path'] == 'carte.json.region'
