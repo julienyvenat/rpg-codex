@@ -362,7 +362,7 @@ async function showArtDirection(){const node=content('Direction artistique'),gen
 // Changement de style (lot 4, DAU-13 à DAU-15) : images de l'univers de base, repère « style précédent », choix des images
 // à regénérer ou « Tout regénérer » (nombre et temps estimé avant confirmation). Une image corrigée à la main ne repart que cochée.
 const restyleKinds={npc_portrait:'Portrait',location_image:'Lieu',scene_image:'Scène',map:'Carte'};
-const restyleStates={queued:'Regénération en file',in_progress:'Regénération en cours',error:'Dernière génération en échec'};
+const restyleStates={queued:'Regénération en file',in_progress:'Regénération en cours',error:'Dernière génération en échec',to_confirm:'Nouveau portrait à confirmer (écran Identités)'};
 function aboutMinutes(seconds){return 'environ '+Math.max(1,Math.round(seconds/60))+' min';}
 async function artImages(node,edit,generation){const section=el('section');section.id='restyle';section.append(el('h3','Images de l’univers'));node.append(section);
  if(S.campaign){section.append(el('p','Les images de l’univers suivent la fiche et les précisions de style de l’univers de base ; celles de cette campagne ne servent qu’aux images demandées en partie (MJ, MJ IA). Le choix des images à regénérer se fait dans l’univers de base.','muted'));return;}

@@ -97,10 +97,13 @@ class RestyleMixin:
                 continue  # PNJ supprimé
             kind, name = row.owner_id.split("/", 1)
             item = "confirmed" if confirmed else chosen.get("id")
-            # Portrait importé par le créateur (candidat sans prompt) : corrigé à la main.
+            # Portrait importé par le créateur (candidat sans prompt) : corrigé à la main. Des candidats à côté du portrait
+            # confirmé attendent le choix du créateur (écran Identités) : « Tout regénérer » ne les refait pas.
+            state = task_state("npc_portrait", row.owner_id) or ("to_confirm" if confirmed and portrait.get("candidates")
+                                                                  else None)
             add("npc_portrait", row.owner_id, entity.name if entity else {"en": name, "fr": None}, asset,
                 f"identities/{kind}/{name}/media/portrait/{item}", subject=row.owner_id if entity else None,
-                corrected=bool(confirmed) and not confirmed.get("prompt"), state=task_state("npc_portrait", row.owner_id))
+                corrected=bool(confirmed) and not confirmed.get("prompt"), state=state)
         for (kind, target_id), row in sorted(tasks.items()):
             if kind != "location_image" or target_id not in entities:
                 continue

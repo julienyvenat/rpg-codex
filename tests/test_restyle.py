@@ -80,7 +80,7 @@ def universe(setup):  # noqa: F811
                                              requested_revision=1, processed_revision=1)
     write(access, [
         *(done(kind, f"npc/{slug}") for slug in ("keeper", "sailor", "ghost") for kind in ("npc_portrait", "npc_voice")),
-        NpcIdentity(universe_id=COAST, owner_id="npc/keeper", portrait={"candidates": [generated(1)], "confirmed": generated(1)}),
+        NpcIdentity(universe_id=COAST, owner_id="npc/keeper", portrait={"candidates": [], "confirmed": generated(1)}),
         NpcIdentity(universe_id=COAST, owner_id="npc/sailor", portrait={"candidates": [], "confirmed": {
             "id": "c1", "asset_ref": ref(2), "title": "Import du créateur"}}),
         NpcIdentity(universe_id=COAST, owner_id="npc/ghost", portrait={"candidates": [generated(3), {**generated(4), "id": "c2"}]}),
@@ -320,3 +320,18 @@ def test_media_clients_read_revisions_in_one_call_and_submit_maps_without_waitin
     assert [path for _, path, _ in seen][-1] == "/api/v1/universe-maps/jobs"  # aucune attente du job
     result = maps.map_result("user/owner", COAST, "media:job/" + job)
     assert result["status"] == "done" and result["asset_ref"] == "media:asset/" + asset
+
+
+def test_a_relaunched_confirmed_portrait_waits_for_the_creator_choice_and_is_not_redone_by_regenerate_all(universe):
+    """Les nouveaux candidats d'un portrait confirmé attendent le créateur : « Tout regénérer » ne les refait pas en boucle."""
+    access, owner, revisions, _ = universe
+    with access.repository.transaction() as session:
+        row = session.get(NpcIdentity, (COAST, "npc/keeper"))
+        row.portrait = {**row.portrait, "candidates": [{"id": "c2", "asset_ref": ref(60), "prompt": "New keeper"}]}
+        session.add(row)
+    keeper = next(item for item in listing(access, owner, revisions)["items"] if item["id"] == "npc_portrait:npc/keeper")
+    assert (keeper["state"], keeper["previous_style"], keeper["selected_by_all"]) == ("to_confirm", True, False)
+    done = access.regenerate_art_direction_images(owner, COAST, Regenerate(all_previous=True), revisions=revisions)
+    assert "npc_portrait:npc/keeper" not in done["launched"]
+    assert access.regenerate_art_direction_images(owner, COAST, Regenerate(ids=["npc_portrait:npc/keeper"]),
+                                                  revisions=revisions)["launched"] == ["npc_portrait:npc/keeper"]

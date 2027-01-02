@@ -156,7 +156,8 @@ de l'univers de base et le créateur choisit celles à regénérer, ou lance « 
 - `corrected` (DAU-15) : élément préparé corrigé à la main (PS-6), portrait confirmé importé par le créateur (sans prompt),
   carte générée qui porte des murs ou des lumières. `all_previous` ne le relance jamais : seulement s'il est dans `ids`.
 - `state` : `queued` ou `in_progress` (déjà relancée : écartée avec la raison `pending`), `error` (dernière génération en
-  échec), sinon `null`. Réponse : `{"launched": [...], "skipped": [{"id": "...", "reason": "pending|not_found|..."}]}`.
+  échec), `to_confirm` (portrait confirmé à côté de nouveaux candidats, que le créateur choisit dans l'écran Identités :
+  « Tout regénérer » ne le refait pas, une case cochée oui), sinon `null`. Réponse : `{"launched": [...], "skipped": [{"id": "...", "reason": "pending|not_found|..."}]}`.
 - Relances (§7 Coût et charge GPU) : portrait et lieu remettent leur tâche en file, une image de scène repasse comme
   « Regénérer » de l'élément (PS-6), toutes avec la raison `restyle` ; rpg-gm-agents soumet alors ses images à rpg-media en
   priorité `background`, servie après les autres et retenue pendant une partie sur le PC de calcul. Une carte repart en job
