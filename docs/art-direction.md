@@ -130,7 +130,7 @@ La partie `interface` remplace, dans les parties jouées dans l'univers, l'accen
 titres (Cinzel) (DAU-17). Tout le reste de la charte est commun à tous les univers (DAU-18).
 
 - **Police des titres** (DAU-20) : `Cinzel` (charte), `Cormorant SC`, `IM Fell English SC`, `Grenze Gotisch`,
-  `Texturina`, `New Rocker`, `Tektur` ou `Exo 2`. Ces polices sont libres (SIL OFL 1.1 vérifiée, sans nom de police
+  `Texturina`, `Sancreek`, `Tektur` ou `Exo 2`. Ces polices sont libres (SIL OFL 1.1 vérifiée, sans nom de police
   réservé, comme la charte). Elles couvrent les lettres accentuées du français, œ et æ compris ; Ÿ manque à
   Cormorant SC, IM Fell English SC et Exo 2, comme à Cinzel. Les fichiers sont servis par rpg-table,
   rpg-characters et rpg-hub (`title-fonts.css`), sans CDN. Une autre valeur est refusée (`PUT` : 422). Dans une

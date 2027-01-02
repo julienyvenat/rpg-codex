@@ -335,7 +335,7 @@ async function stylePrecision(node,id){const path=base()+'/style-precisions/'+id
   await api(path+query(),{method:'PUT',json:body});clean();await showEntity(id);status('Précision de style enregistrée : elle servira à la prochaine image.');},'Enregistrer la précision');
  if(current.revision)form.querySelector('.actions').append(button('Retirer la précision',async()=>{if(!window.confirm('Retirer la précision de style ?'))return;await api(path+query({expected_revision:current.revision}),{method:'DELETE'});clean();await showEntity(id);status('Précision de style retirée.');},'danger'));}
 // Polices de titres admises (lot 6, DAU-20) : la liste de domain/interface_theme.py, servie par les interfaces des parties.
-const titleFonts=['Cinzel','Cormorant SC','IM Fell English SC','Grenze Gotisch','Texturina','New Rocker','Tektur','Exo 2'];
+const titleFonts=['Cinzel','Cormorant SC','IM Fell English SC','Grenze Gotisch','Texturina','Sancreek','Tektur','Exo 2'];
 const accentReasons={contrast:'trop peu contrasté sur le fond sombre'};
 function adjustedText(adjusted){if(!adjusted?.accent)return '';const why=adjusted.accent.reasons.map(r=>accentReasons[r]||'trop proche de la couleur de sens « '+r.replace('meaning:','')+' »').join(', ');return ' Accent '+adjusted.accent.requested+' '+why+' : remplacé par la teinte voisine '+adjusted.accent.applied+'.';}
 const artStates={none:'Fiche vide : la charte commune s’applique',proposed:'Proposée par l’IA',modified:'Modifiée par le créateur'};

@@ -60,7 +60,7 @@ def test_the_accent_is_normalised_to_lower_case():
 def test_the_title_font_list_is_the_checked_ofl_list():
     """DAU-20 : Cinzel (charte) en tête, polices libres dont les fichiers sont servis par les interfaces."""
     assert TITLE_FONTS[0] == "Cinzel"
-    assert TITLE_FONTS == ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "New Rocker",
+    assert TITLE_FONTS == ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "Sancreek",
                            "Tektur", "Exo 2")
 
 

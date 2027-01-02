@@ -19,7 +19,7 @@ from functools import lru_cache
 # les lettres accentuées du français, œ et æ compris (Ÿ manque à Cormorant SC, IM Fell English SC et Exo 2, comme à
 # Cinzel de la charte). Même liste dans `title-fonts.css` de rpg-table, rpg-characters
 # et rpg-hub, qui servent les fichiers : la modifier dans les quatre dépôts.
-TITLE_FONTS = ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "New Rocker", "Tektur",
+TITLE_FONTS = ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "Sancreek", "Tektur",
                "Exo 2")
 
 # Charte (DA-1, DA-5) : fond et surface sous un texte (ceux de son test de contraste), texte sombre posé sur l'accent,
