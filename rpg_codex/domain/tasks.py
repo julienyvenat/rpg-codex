@@ -167,7 +167,9 @@ class TasksMixin:
         """Cartes à construire en 3D (DC-15) : chaque carte encore en 2D (dont la 2D de secours), chaque carte 3D dont le
         dernier paquet a été refusé, et chaque lieu d'une scène qu'aucune carte ne place. Une carte 3D reçue est prête."""
         items = []
-        placed = set(session.exec(select(MapPlace.location_id).where(MapPlace.universe_id == universe_id)))
+        placed = set(session.exec(select(MapPlace.location_id).join(
+            UniverseMap, (UniverseMap.universe_id == MapPlace.universe_id) & (UniverseMap.id == MapPlace.map_id))
+            .where(MapPlace.universe_id == universe_id, UniverseMap.level == "place")))  # carte de combat seulement (DC-16)
         for card in session.exec(select(UniverseMap).where(UniverseMap.universe_id == universe_id).order_by(UniverseMap.id)):
             rejected = (card.origin or {}).get("last_rejected")
             state = "error" if rejected else "ready" if card.way == "3d" else "todo"

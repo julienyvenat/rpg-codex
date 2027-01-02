@@ -21,7 +21,7 @@ from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, Identity
 from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain import maps3d
-from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, Map3DImport, Map3DOptions
+from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, FallbackMap, Map3DImport, Map3DOptions
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
@@ -1337,6 +1337,13 @@ async def receive_map_3d_upload(secret: Annotated[str, Path(pattern=r'^[A-Za-z0-
 @router.post('/universes/{slug}/maps/generate', status_code=201)
 def generate_map(slug: Slug, value: MapGenerate, who: Actor, service: Access, campaign_ref: Campaign = None, lang: Lang = 'en') -> dict:
     return service.generate_map(who, uid(slug), value, campaign_ref=campaign_ref, lang=lang)
+
+
+@router.put('/universes/{slug}/fallback-maps/{location_slug}')
+def store_fallback_map(slug: Slug, location_slug: Slug, value: FallbackMap, who: Actor, service: Maps3D) -> dict:
+    """Carte 2D de secours d'un lieu de scène sans carte (DC-16) ; agent de préparation seulement (scope codex:prepare).
+    Ne remplace jamais rien : `skipped` (`location_has_map`, `map_exists`) sans écriture."""
+    return service.as_author('ai').store_fallback_map(who, uid(slug), 'location/' + location_slug, value)
 
 
 @router.get('/universes/{slug}/maps/{map_slug}')

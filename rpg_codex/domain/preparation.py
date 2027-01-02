@@ -29,7 +29,7 @@ from sqlmodel import select
 
 from rpg_codex.core.observability import bind
 
-from .models import (Entity, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
+from .models import (Entity, MapPlace, UniverseMap, Improvisation, PreparationRequest, PreparedElement, ScenarioUsage, Universe, UniverseVersion,
                      utc_now)
 from .repository import DomainError, current_version_in_session, snapshot
 from .schemas import SENSITIVE_THEMES, SLUG, LocalId, Localized, SensitiveThemeId, StrictModel
@@ -482,6 +482,13 @@ class PreparationMixin:
                               act=entity_material(act),
                               encounters=[entity_material(row) for row in encounters_of(session, scene)],
                               scenario=entity_material(get(act.data.get("scenario_id")) if act is not None else None))
+                # Carte qui place le lieu de la scène (Cartes 3D, lot 3) : sans elle, la préparation écrit une 2D de secours.
+                place = result["location"] and current_version_in_session(session) >= 23 and session.exec(
+                    select(MapPlace.map_id).join(UniverseMap, (UniverseMap.universe_id == MapPlace.universe_id)
+                                                 & (UniverseMap.id == MapPlace.map_id))
+                    .where(MapPlace.universe_id == universe_id, MapPlace.location_id == result["location"]["id"],
+                           UniverseMap.level == "place")).first()
+                result["location_map"] = place or None
                 # Voix confirmées des PNJ présents (identité des PNJ) : leurs répliques s'enregistrent avec elles.
                 result["identities"] = {npc_id: self._identity_material(session, universe_id, npc_id)
                                         for npc_id in scene.data.get("npc_ids", []) if get(npc_id)}
