@@ -798,7 +798,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         return await invoke(ctx, lambda service, who: service.random_table_rules_context(who, universe_id, table_id,
                                                                                          campaign_ref=campaign_ref))
 
-    @server.tool(description='Créer une table aléatoire dans l’univers. Écrite par l’IA (service, passerelle) : origine ai, statut proposed ; par une personne : origine gm, statut corrected. Lignes : poids OU plage du dé de la table, renvoi random-table/<slug> ou rules:random_table/<slug>. Écriture codex:write.', annotations=WRITE)
+    @server.tool(description='Créer une table aléatoire dans l’univers. Écrite par l’IA (service, passerelle) : origine ai, statut proposed ; par une personne : origine gm, statut corrected. Lignes : poids OU plage du dé de la table, renvoi random-table/<slug> ou rules:random_table/<slug>. personal=true (avec campaign_ref, par une personne) : table personnelle du MJ, visible de lui seul dans cette campagne, jamais partagée ni copiée. Écriture codex:write.', annotations=WRITE)
     async def create_random_table(universe_id: LocalId, table: RandomTableCreate, ctx: Context,
                                   campaign_ref: CampaignRef | None = None) -> RandomTableResult:
         return await invoke(ctx, lambda service, who: service.create_random_table(who, universe_id, table, campaign_ref=campaign_ref))

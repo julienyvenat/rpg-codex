@@ -11,6 +11,10 @@ rpg-rules ; le codex range les tables de l'univers :
   statut `corrected` ; toute modification par une personne passe la table à `corrected`, par l'IA à `proposed` ;
 - écrire : ceux qui écrivent dans l'univers (créateur, co-créateurs, MJ délégué `can_edit`, service autorisé) ;
 - lire : la vue MJ seule. Un joueur ne lit jamais une table (TA-11, sécurité §7) ;
+- table personnelle (TA-13, v1.1) : écrite par une personne dans sa campagne (`personal`), elle n'existe que pour son
+  auteur dans cette campagne et pour les services de cette campagne, qui la tirent pour lui sans l'écrire. Les autres
+  tables sont celles de l'univers : elles se partagent et se copient avec lui (sharing.py), sauf celles qui nomment un
+  élément d'un scénario que le membre n'a pas reçu, qui n'existent pas pour lui ;
 - tirer : le codex ne tire rien. `rules_context` donne la table et ses tables liées au format `action.table` /
   `action.tables` de l'action `roll_table` ; rpg-rules tire, la table de jeu note le tirage au journal.
 
@@ -28,12 +32,13 @@ import secrets
 from typing import Annotated, Literal, get_args
 
 from pydantic import Field, StringConstraints, model_validator
-from sqlalchemy import case
+from sqlalchemy import and_, case, false, or_, true
 from sqlmodel import select
 
 from .house_rules import iso
 from .models import Entity, RandomTable, utc_now
 from .repository import DomainError, current_version_in_session
+from .sharing import WITHHELD
 from .schemas import SENSITIVE_THEMES, SLUG, Localized, SensitiveThemeId, StrictModel
 from .tasks import request_task, task_view, tasks_schema
 
@@ -103,6 +108,7 @@ class RandomTableCreate(StrictModel):
     category: Category = "other"
     dice: Dice | None = None
     rows: list[Row] = Field(default_factory=list, max_length=MAX_ROWS)
+    personal: bool = False  # table personnelle du MJ, dans sa campagne (TA-13)
 
     @model_validator(mode="after")
     def bounded(self):
@@ -169,6 +175,7 @@ def dumped(rows):
 def view(table: RandomTable) -> dict:
     return {"id": table.id, "universe_id": table.universe_id, "name": table.name, "category": table.category,
             "dice": table.dice, "rows": table.rows, "origin": table.origin, "status": table.status,
+            "personal": table.campaign_ref is not None, "campaign_ref": table.campaign_ref,
             "author_sub": table.author_sub, "updated_by": table.updated_by, "revision": table.revision,
             "created_at": iso(table.created_at), "updated_at": iso(table.updated_at)}
 
@@ -198,12 +205,39 @@ class RandomTablesMixin:
         return universe
 
     @staticmethod
-    def _random_table(session, universe_id, table_id):
+    def _seen(actor, campaign_ref):
+        """Tables qui existent pour l'acteur : celles de l'univers, et les tables personnelles de la campagne lue, à lui ou,
+        pour un service de cette campagne, à son MJ (TA-13)."""
+        if campaign_ref is None:
+            personal = false()
+        else:
+            personal = and_(RandomTable.campaign_ref == campaign_ref,
+                            true() if actor.token_use == "service" else RandomTable.author_sub == actor.sub)
+        return or_(RandomTable.campaign_ref.is_(None), personal)
+
+    @staticmethod
+    def _withheld_table(session, table):
+        """Une table qui nomme un élément d'un scénario non reçu n'existe pas pour ce membre, comme les lignes de HIDDEN_BY."""
+        hidden = session.info.get(WITHHELD, {}).get(table.universe_id)
+        return bool(hidden) and any(row.get("ref", "").removeprefix("codex:") in hidden for row in table.rows)
+
+    def _tables(self, session, query, seen):
+        return [table for table in session.exec(query.where(seen)) if not self._withheld_table(session, table)]
+
+    def _random_table(self, session, universe_id, table_id, seen):
         if not isinstance(table_id, str) or not re.fullmatch(rf"random-table/{SLUG}", table_id):
             raise DomainError("validation_error")
-        table = session.get(RandomTable, (table_id, universe_id))
-        if table is None:
+        found = self._tables(session, select(RandomTable).where(RandomTable.universe_id == universe_id,
+                                                                RandomTable.id == table_id), seen)
+        if not found:
             raise DomainError("not_found")
+        return found[0]
+
+    def _writable_table(self, session, actor, universe_id, table_id, campaign_ref):
+        """Une table personnelle ne s'écrit que par son auteur ; les services de sa campagne la lisent seulement."""
+        table = self._random_table(session, universe_id, table_id, self._seen(actor, campaign_ref))
+        if table.campaign_ref is not None and (ai_actor(actor) or actor.sub != table.author_sub):
+            raise DomainError("forbidden")
         return table
 
     def list_random_tables(self, actor, universe_id, *, campaign_ref=None, category=None, status=None, limit=50, offset=0,
@@ -219,27 +253,34 @@ class RandomTablesMixin:
                 query = query.where(RandomTable.category == category)
             if status is not None:
                 query = query.where(RandomTable.status == status)
-            values = [view(table) for table in session.exec(query.order_by(RandomTable.category, RandomTable.id))]
+            values = [view(table) for table in self._tables(session, query.order_by(RandomTable.category, RandomTable.id),
+                                                            self._seen(actor, campaign_ref))]
             return self._page(values, limit, offset, lang)
 
     def get_random_table(self, actor, universe_id, table_id, *, campaign_ref=None):
         self._actor(actor, "read")
         with self.repository.transaction() as session:
             self._gm_tables(session, actor, universe_id, campaign_ref, "read")
-            return view(self._random_table(session, universe_id, table_id))
+            return view(self._random_table(session, universe_id, table_id, self._seen(actor, campaign_ref)))
 
     def create_random_table(self, actor, universe_id, value: RandomTableCreate, *, campaign_ref=None):
         self._actor(actor, "write")
         dice = value.dice.model_dump() if value.dice else None
         rows = checked(value.id, dice, dumped(value.rows))
+        if value.personal and campaign_ref is None:
+            raise DomainError("validation_error")  # sans campagne, aucun MJ ne la tirerait
         with self.repository.transaction() as session:
             self._gm_tables(session, actor, universe_id, campaign_ref, "write")
+            ai = ai_actor(actor)
+            if value.personal and ai:
+                raise DomainError("forbidden")  # l'IA propose des tables de l'univers, jamais une table personnelle
+            # Un id pris, même par une table personnelle : conflit. Seuls ceux qui écrivent l'univers peuvent le constater.
             if session.get(RandomTable, (value.id, universe_id)) is not None:
                 raise DomainError("conflict")
-            ai = ai_actor(actor)
             table = RandomTable(id=value.id, universe_id=universe_id, name=value.name.model_dump(exclude_none=True),
                                 category=value.category, dice=dice, rows=rows, origin="ai" if ai else "gm",
-                                status="proposed" if ai else "corrected", author_sub=actor.sub, updated_by=actor.sub)
+                                status="proposed" if ai else "corrected", author_sub=actor.sub, updated_by=actor.sub,
+                                campaign_ref=campaign_ref if value.personal else None)
             session.add(table)
             session.flush()
             return view(table)
@@ -250,7 +291,7 @@ class RandomTablesMixin:
             raise DomainError("validation_error")
         with self.repository.transaction() as session:
             self._gm_tables(session, actor, universe_id, campaign_ref, "write")
-            table = self._random_table(session, universe_id, table_id)
+            table = self._writable_table(session, actor, universe_id, table_id, campaign_ref)
             if table.revision != patch.expected_revision:
                 raise DomainError("conflict")
             dice = None if patch.no_dice else patch.dice.model_dump() if patch.dice else table.dice
@@ -272,7 +313,7 @@ class RandomTablesMixin:
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             self._gm_tables(session, actor, universe_id, campaign_ref, "write")
-            table = self._random_table(session, universe_id, table_id)
+            table = self._writable_table(session, actor, universe_id, table_id, campaign_ref)
             if table.revision != expected_revision:
                 raise DomainError("conflict")
             session.delete(table)
@@ -295,7 +336,8 @@ class RandomTablesMixin:
         """Lore de l'univers (fiches du monde, extraits bornés) et tables existantes, pour la proposition de l'IA."""
         entities = session.exec(select(Entity).where(Entity.universe_id == universe_id, Entity.type.in_(LORE_TYPES))
                                 .order_by(case((Entity.type == "npc", 0), else_=1), Entity.id).limit(MAX_LORE))  # PNJ d'abord
-        tables = session.exec(select(RandomTable).where(RandomTable.universe_id == universe_id).order_by(RandomTable.id))
+        tables = session.exec(select(RandomTable).where(RandomTable.universe_id == universe_id, RandomTable.campaign_ref.is_(None))
+                              .order_by(RandomTable.id))  # jamais une table personnelle d'un MJ
         return {"lore": [{"id": entity.id, "type": entity.type, "name": entity.name, "body": excerpt(entity.body),
                           "tags": entity.tags} for entity in entities],
                 "random_tables": [view(table) for table in tables]}
@@ -305,6 +347,8 @@ class RandomTablesMixin:
         proposition, origine `ai`, statut `proposed`. Une table corrigée par une personne n'est jamais réécrite."""
         self._preparer(actor)
         proposal = RandomTableProposal.model_validate(proposal.model_dump())
+        if any(value.personal for value in proposal.tables):
+            raise DomainError("validation_error")
         written, skipped = [], []
         with self.repository.transaction() as session:
             self.repository._universe(session, universe_id)
@@ -315,6 +359,8 @@ class RandomTablesMixin:
                 dice = value.dice.model_dump() if value.dice else None
                 rows = checked(value.id, dice, dumped(value.rows))
                 table = session.get(RandomTable, (value.id, universe_id))
+                if table is not None and table.campaign_ref is not None:
+                    continue  # id pris par la table personnelle d'un MJ : écartée sans la nommer à l'IA
                 if table is not None and table.status == "corrected":
                     skipped.append(value.id)
                     continue
@@ -353,18 +399,21 @@ class RandomTablesMixin:
         self._actor(actor, "read")
         with self.repository.transaction() as session:
             universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
-            return self._rules_context(session, universe, table_id)
+            return self._rules_context(session, universe, table_id, self._seen(actor, campaign_ref))
 
-    def _rules_context(self, session, universe, table_id):
+    def _rules_context(self, session, universe, table_id, seen):
         universe_id = universe.id
-        start = self._random_table(session, universe_id, table_id)
+        start = self._random_table(session, universe_id, table_id, seen)
         linked, todo = {}, [start]
         while todo:
             for row in todo.pop().rows:
                 target = row.get("table", "")
                 if target.startswith("random-table/") and target != start.id and target not in linked:
-                    found = session.get(RandomTable, (target, universe_id))
-                    if found is None or len(linked) + 1 >= MAX_TABLES:
+                    try:  # une table personnelle d'un autre, ou retenue, n'existe pas plus qu'une table supprimée
+                        found = self._random_table(session, universe_id, target, seen)
+                    except DomainError:
+                        raise DomainError("conflict") from None
+                    if len(linked) + 1 >= MAX_TABLES:
                         raise DomainError("conflict")
                     linked[target] = found
                     todo.append(found)
@@ -388,7 +437,7 @@ class RandomTablesMixin:
         self._lang(lang)
         with self.repository.transaction() as session:
             universe = self._gm_tables(session, actor, universe_id, campaign_ref, "read")
-            context = self._rules_context(session, universe, table_id)
+            context = self._rules_context(session, universe, table_id, self._seen(actor, campaign_ref))
         seed = secrets.randbelow(2**53) if seed is None else seed
         action = {"kind": "roll_table", "table": context["table"], "tables": context["tables"], "seed": seed,
                   **({"party": party.model_dump()} if party else {}), **({"difficulty": difficulty} if difficulty else {})}

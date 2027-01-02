@@ -264,7 +264,7 @@ def test_migration_24_adds_the_library(engine):  # noqa: F811
     from sqlalchemy import inspect
     assert migrate(engine, target_version=23) == 23
     assert "codex_music_track" not in inspect(engine).get_table_names()
-    assert migrate(engine) == 35 and current_version(engine) == 35 and migrate(engine) == 35
+    assert migrate(engine) == 36 and current_version(engine) == 36 and migrate(engine) == 36
     assert {"codex_music_track", "codex_music_request"} <= set(inspect(engine).get_table_names())
 
 

@@ -12,7 +12,7 @@
 Lot 1 (PU-13 à PU-16) :
 - Le créateur est crédité partout (``creator_sub``) : sur l'univers, dans la campagne qui le joue, sur une copie.
 - Si le créateur l'autorise (``copy_allowed``), qui reçoit l'univers s'en fait une **copie à soi**, sans les scénarios qu'il
-  n'a pas reçus ; l'original n'est jamais touché. La copie garde, par élément, le contenu de l'original qu'elle a vu en
+  n'a pas reçus, avec les tables aléatoires de l'univers (jamais les tables personnelles d'un MJ, TA-13) ; l'original n'est jamais touché. La copie garde, par élément, le contenu de l'original qu'elle a vu en
   dernier : ce que le créateur améliore ensuite lui est **proposé**, comme aux campagnes, jamais appliqué d'office.
 - Retirer le partage ou la permission ne reprend rien : copies et campagnes commencées restent telles quelles.
 - Bibliothèque publique (lot 4, PU-22) : tout membre lit la fiche d'aperçu des univers `public` et de leurs scénarios
@@ -30,7 +30,7 @@ from sqlmodel import select
 
 from .dashboard import MAX_LEVEL, challenge
 from .models import (DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
-                     PreparationRequest, PreparedElement, Provenance, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
+                     PreparationRequest, PreparedElement, Provenance, RandomTable, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
                      ShareRecipient, SharedCampaign, Song, Universe, UniverseCopy, UniverseTask, WriteJournal, CopyBaseline, HistoryEntry,
                      utc_now)
 from .preparation import enqueue
@@ -270,6 +270,10 @@ class SharingMixin:
                 session.add(CopyBaseline(universe_id=new_id, resource_id=row.id, kind="entity", content=content(row)))
             for row in session.exec(select(Relation).where(Relation.universe_id == new_id)):
                 session.add(CopyBaseline(universe_id=new_id, resource_id=row.id, kind="relation", content=content(row)))
+            # Les tables de l'univers se copient avec lui (TA-13) ; jamais une table personnelle d'un MJ ni une table retenue.
+            for row in session.exec(select(RandomTable).where(RandomTable.universe_id == universe_id, RandomTable.campaign_ref.is_(None))):
+                if not self._withheld_table(session, row):
+                    session.add(RandomTable(**{**row.model_dump(), "universe_id": new_id}))
             # La copie se prépare comme un univers enregistré au Studio : stock de textes d'attente, puis ses scènes.
             for owner_id in (new_id, *(row.id for row in entities if row.type == "scene")):
                 enqueue(session, new_id, owner_id, "copy")
