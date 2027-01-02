@@ -54,6 +54,8 @@ def test_creator_adds_changes_and_removes_a_precision_on_an_npc_a_place_and_a_sc
             if nav is None:
                 continue
             opened(nav, name)
+            if element == 'scene/storm':  # la suite de la page (rencontres, indices) s'affiche encore après la précision
+                expect(page.locator('#content').get_by_role('heading', name='Rencontres', exact=True)).to_be_visible()
             expect(page.get_by_role('button', name='Retirer la précision', exact=True)).to_have_count(0)
             text.fill('Cicatrice <b>"l\'ancien"</b>')
             page.evaluate("document.getElementById('status').textContent = ''")  # le message précédent reste affiché
