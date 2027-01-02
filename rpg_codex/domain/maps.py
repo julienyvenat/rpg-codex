@@ -809,7 +809,7 @@ class MapsMixin:
                 if target is not None and target.visibility == "players":
                     item["map_id"] = child
             view["areas"].append(item)
-        # Carte 3D : ambiances et calques montrables seulement (ni scène, ni calque MJ, ni porte secrète, ni rapport).
+        # Carte 3D : grille et nom des ambiances seulement (aucun fichier, aucun calque, ni scène ni rapport).
         return {**self._localize(view, lang), "scene3d": self._scene3d_view(card, False), "lang": lang}
 
     @staticmethod
@@ -1053,7 +1053,8 @@ class MapsMixin:
 
     def map_image(self, actor, universe_id, map_id, *, campaign_ref=None, projection=None, size=None):
         """Image d'une carte, éventuellement réduite (``size`` : côté le plus long, 512, 1024 ou 2048 px). Un joueur reçoit
-        l'image voilée hors des terres qu'il connaît quand la carte a des zones (MO-2). Rend (contenu, type, empreinte)."""
+        l'image voilée hors des terres qu'il connaît quand la carte a des zones (MO-2) ; l'image d'une carte 3D sans zone,
+        jamais : seule la table, qui tient son brouillard, la lui sert (YVE-563). Rend (contenu, type, empreinte)."""
         self._actor(actor, "read")
         if size is not None and size not in IMAGE_SIZES:
             raise DomainError("validation_error", [detail("size", "size", "size is 512, 1024 or 2048.")])
@@ -1065,7 +1066,7 @@ class MapsMixin:
             clear = None
             if mode != "full":
                 view = self._map_view(session, card, mode, campaign_ref, "en")
-                if view is None:
+                if view is None or card.scene3d and not card.areas:
                     raise DomainError("not_found")
                 if card.areas:
                     clear = [area["c"] for area in view["areas"] if area["state"] in ("known", "visited")]

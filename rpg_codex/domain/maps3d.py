@@ -620,41 +620,29 @@ def file_url(card, path):
     return "/api/v1/universes/%s/maps/%s/files/%s" % (card.universe_id.split("/", 1)[1], card.id.split("/", 1)[1], path)
 
 
-def player_paths(scene3d):
-    """Fichiers qu'un joueur peut recevoir : les ambiances et les calques ``all`` non secrets."""
-    paths = {ambiance["file"] for ambiance in scene3d["ambiances"]}
-    for layer in scene3d["layers"]:
-        if layer["visibility"] == "all" and not layer["secret"]:
-            paths |= {ref["file"] for ref in layer["files"].values()}
-    return paths
-
-
 def scene3d_view(card, full):
-    """Partie 3D de la vue d'une carte : complète pour le créateur et le MJ, projection joueur sinon."""
+    """Partie 3D de la vue d'une carte : complète pour le créateur et le MJ, projection joueur sinon. Un joueur n'a ni
+    fichier ni calque : l'image complète montre le non-exploré et ce qui est derrière une porte secrète, et les calques
+    placent les portes et éléments d'une pièce inconnue ; la table, qui tient le brouillard, lui sert ce qu'il voit."""
     data = card.scene3d
     if not data:
         return None
+    if not full:
+        return {"grid": data["grid"], "image": data["image"],
+                "ambiances": [{key: item[key] for key in ("name", "width", "height")} for item in data["ambiances"]]}
 
     def ref(value):
         return {"url": file_url(card, value["file"]), "sha256": value["sha256"]}
 
     ambiances = [{"name": item["name"], **ref(item), "width": item["width"], "height": item["height"]}
                  for item in data["ambiances"]]
-    layers = []
-    for layer in data["layers"]:
-        if not full and (layer["visibility"] != "all" or layer["secret"]):
-            continue
-        item = {key: layer[key] for key in ("element", "kind", "id", "state", "initial", "bbox")}
-        if full:
-            item.update(visibility=layer["visibility"], secret=layer["secret"])
-        item["files"] = {name: ref(value) for name, value in layer["files"].items()}
-        layers.append(item)
-    view = {"grid": data["grid"], "image": data["image"], "ambiances": ambiances, "layers": layers}
-    if full:
-        view.update(kit=data["kit"], scene={**ref(data["scene"]), "size": data["scene"]["size"]},
-                    control_render=ref(data["control_render"]), rights=data["rights"], report=data["report"])
-        if data.get("region"):
-            view["region"] = data["region"]
+    layers = [{**{key: layer[key] for key in ("element", "kind", "id", "state", "initial", "bbox", "visibility", "secret")},
+               "files": {name: ref(value) for name, value in layer["files"].items()}} for layer in data["layers"]]
+    view = {"grid": data["grid"], "image": data["image"], "ambiances": ambiances, "layers": layers, "kit": data["kit"],
+            "scene": {**ref(data["scene"]), "size": data["scene"]["size"]}, "control_render": ref(data["control_render"]),
+            "rights": data["rights"], "report": data["report"]}
+    if data.get("region"):
+        view["region"] = data["region"]
     return view
 
 
@@ -1020,8 +1008,9 @@ class Maps3DMixin:
         session.flush()
 
     def map_file(self, actor, universe_id, map_id, path, *, campaign_ref=None, projection=None):
-        """Fichier d'une carte 3D (version courante). Un joueur ne reçoit que les ambiances et les calques ``all`` non
-        secrets ; la scène, le rendu de contrôle et les calques MJ lui répondent ``not_found``. Rend (contenu, type, sha256)."""
+        """Fichier d'une carte 3D (version courante), pour le créateur, le MJ et les services délégués seulement : un
+        joueur (ou ``projection=players``) reçoit ``not_found`` pour tout fichier, ambiances et calques compris. L'image
+        brute montre ce que le brouillard de la table lui cache (YVE-563). Rend (contenu, type, sha256)."""
         self._actor(actor, "read")
         if not isinstance(path, str) or not safe_path(path) or len(path) > 200:
             raise DomainError("not_found")
@@ -1029,14 +1018,10 @@ class Maps3DMixin:
             mode = self._map_mode(session, actor, universe_id, campaign_ref, projection)
             card = self._pinned_card(session, self._map(session, universe_id, map_id),
                                      self._pins(session, universe_id, campaign_ref))
-            if card is None:
+            if card is None or mode != "full":
                 raise DomainError("not_found")
-            if mode != "full":
-                if self._map_view(session, card, mode, campaign_ref, "en") is None or not card.scene3d \
-                        or path not in player_paths(card.scene3d):
-                    raise DomainError("not_found")
             row = session.get(MapFile, {"universe_id": universe_id, "map_id": map_id, "version": card.version, "path": path})
-            if row is None or mode != "full" and row.visibility != "all":
+            if row is None:
                 raise DomainError("not_found")
             return row.content, row.mime, row.sha256
 

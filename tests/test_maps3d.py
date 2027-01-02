@@ -205,21 +205,28 @@ def test_scene_control_render_and_gm_layers_never_reach_a_player(http, actors):
         assert len(view['scene3d']['layers']) == 7 and view['scene3d']['scene']['url'].endswith('/scene.blend')
         for path in GM_FILES:
             assert access.map_file(who, U, 'map/salle', path, campaign_ref='campaign/a' if who is not owner else None)[0]
-    # Joueur, par le domaine : ambiances et calques montrables seulement.
+    # Joueur, par le domaine : la grille et le nom des ambiances, aucun fichier. L'image complète montre le non-exploré
+    # et la pièce derrière la porte secrète ; seule la table, qui tient le brouillard, lui sert la carte (YVE-563).
     reader = player(actors)
     for view in (access.get_map(reader, U, 'map/salle', campaign_ref='campaign/a'),
                  access.list_maps(reader, U, campaign_ref='campaign/a')['items'][0],
                  access.get_map(gm, U, 'map/salle', campaign_ref='campaign/a', projection='players')):
-        assert {layer['element'] for layer in view['scene3d']['layers']} == {'door:porte', 'prop:coffre'}
-        assert set(view['scene3d']) == {'grid', 'image', 'ambiances', 'layers'}
+        assert set(view['scene3d']) == {'grid', 'image', 'ambiances'}
+        assert all(set(item) == {'name', 'width', 'height'} for item in view['scene3d']['ambiances'])
         dumped = json.dumps(view)
-        for word in ('scene.blend', 'controle', 'piege', 'secrete', 'report', 'rights', 'secret', 'walls', 'author'):
+        for word in ('scene.blend', 'controle', 'piege', 'secrete', 'report', 'rights', 'secret', 'walls', 'author',
+                     '/files/', 'porte', 'coffre'):
             assert word not in dumped, word
-    for path in GM_FILES | {'carte.json', '../scene.blend', 'calques/jour/../../scene.blend'}:
+    for path in GM_FILES | PLAYER_FILES | {'carte.json', '../scene.blend', 'calques/jour/../../scene.blend'}:
         with failure('not_found'):
             access.map_file(reader, U, 'map/salle', path, campaign_ref='campaign/a')
-    for path in PLAYER_FILES:
-        assert access.map_file(reader, U, 'map/salle', path, campaign_ref='campaign/a')[0] == kit_files()[path]
+        with failure('not_found'):
+            access.map_file(gm, U, 'map/salle', path, campaign_ref='campaign/a', projection='players')
+    with failure('not_found'):
+        access.map_image(reader, U, 'map/salle', campaign_ref='campaign/a')
+    with failure('not_found'):
+        access.map_image(gm, U, 'map/salle', campaign_ref='campaign/a', projection='players')
+    assert access.map_image(service, U, 'map/salle', campaign_ref='campaign/a')[0] == kit_files()['ambiances/jour.webp']
     # Joueur, en REST et en MCP.
     client.headers['Authorization'] = 'Bearer ' + token('user/player', campaigns={'campaign/a': 'player'})
     rest = client.get('/api/v1/universes/coast/maps/salle', params={'campaign_ref': 'campaign/a'}).json()
@@ -228,14 +235,12 @@ def test_scene_control_render_and_gm_layers_never_reach_a_player(http, actors):
     for view in (rest, mcp, listed):
         dumped = json.dumps(view)
         assert 'scene.blend' not in dumped and 'piege' not in dumped and 'secrete' not in dumped and 'controle' not in dumped
-    for path in GM_FILES:
+    for path in GM_FILES | PLAYER_FILES:
         answer = client.get('/api/v1/universes/coast/maps/salle/files/' + path, params={'campaign_ref': 'campaign/a'})
         assert answer.status_code == 404, path
-    for layer in rest['scene3d']['layers']:
-        for ref in layer['files'].values():
-            answer = client.get(ref['url'], params={'campaign_ref': 'campaign/a'})
-            assert answer.status_code == 200 and answer.headers['content-type'] == 'image/png'
-            assert answer.headers['x-content-type-options'] == 'nosniff'
+    for size in ({}, {'size': 512}):
+        answer = client.get('/api/v1/universes/coast/maps/salle/image', params={'campaign_ref': 'campaign/a', **size})
+        assert answer.status_code == 404, size
     # Une carte réservée au MJ : rien pour un joueur, pas même ses ambiances.
     access.update_map(owner, U, 'map/salle', MapPatch(expected_revision=1, visibility='gm'))
     assert client.get('/api/v1/universes/coast/maps/salle/files/ambiances/jour.webp',
@@ -574,8 +579,7 @@ def test_a_layer_that_would_show_a_secret_is_made_stricter_and_reported(setup, a
     assert layers[('gm:piege', None)]['visibility'] == 'gm' and layers[('door:secrete', 'open')]['secret'] is True
     access.link_campaign(owner, U, 'campaign/a')  # début de séance : la carte reçue prend effet (DC-17)
     reader = player(actors)
-    shown = access.get_map(reader, U, 'map/salle', campaign_ref='campaign/a')['scene3d']['layers']
-    assert {layer['element'] for layer in shown} == {'door:porte', 'prop:coffre'}
+    assert 'layers' not in access.get_map(reader, U, 'map/salle', campaign_ref='campaign/a')['scene3d']
     for path in ('calques/jour/gm.piege.png', 'calques/jour/door.secrete.open.png'):
         with failure('not_found'):
             access.map_file(reader, U, 'map/salle', path, campaign_ref='campaign/a')
