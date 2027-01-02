@@ -578,7 +578,7 @@ def add_improvised_element(slug: Slug, value: ImprovisedElementCreate, who: Acto
 @router.post('/universes/{slug}/prepared/merchants', status_code=201)
 def create_merchant(slug: Slug, value: MerchantCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     """Marchand préparé par la créatrice : corrigé à la main dès sa création, l'agent de préparation n'y touche jamais."""
-    return service.create_merchant(who, uid(slug), value, campaign_ref=campaign_ref)
+    return service.create_merchant(who, uid(slug), value, campaign_ref=campaign_ref)  # type: ignore[attr-defined]
 
 
 @router.get('/universes/{slug}/prepared/{element_slug}')
@@ -597,7 +597,8 @@ def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorr
 def delete_prepared_element(slug: Slug, element_slug: Slug, expected_revision: Annotated[int, Query(ge=1)], who: Actor,
                             service: Access, campaign_ref: Campaign = None) -> Response:
     """Supprime un marchand préparé par la créatrice ; tout autre élément préparé se corrige ou se regénère."""
-    service.delete_prepared_element(who, uid(slug), 'prepared/' + element_slug, expected_revision, campaign_ref=campaign_ref)
+    service.delete_prepared_element(who, uid(slug), 'prepared/' + element_slug, expected_revision,
+                                    campaign_ref=campaign_ref)  # type: ignore[attr-defined]
     return Response(status_code=204)
 
 

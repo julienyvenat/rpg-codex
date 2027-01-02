@@ -22,7 +22,7 @@ import hashlib
 import json
 import re
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
@@ -615,11 +615,16 @@ class PreparationMixin:
             raise DomainError("not_found")
         return row
 
-    def _element_of(self, session, universe_id, version, element_id_):
+    def _element_of(self: Any, session, universe_id, campaign_ref, element_id_):
         """L'élément de la base, sinon celui de la version de la campagne (marchand de la créatrice, improvisation)."""
+        version = self._route(universe_id, campaign_ref)
         if version != universe_id and isinstance(element_id_, str) and session.get(PreparedElement, (element_id_, universe_id)) is None:
             return self._element(session, version, element_id_)
         return self._element(session, universe_id, element_id_)
+
+    def _shown(self: Any, row, universe_id):
+        """Vue d'un élément de la version de la campagne, sous l'identifiant de l'univers de base."""
+        return self._unroute(view(row), row.universe_id, universe_id)
 
     def list_prepared_elements(self, actor, universe_id, *, campaign_ref=None, owner_id=None, kind=None, status=None,
                                improvised=None, limit=50, offset=0):
@@ -679,7 +684,7 @@ class PreparationMixin:
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            row = self._element_of(session, universe_id, self._route(universe_id, campaign_ref), element_id_)
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
             if row.revision != patch.expected_revision:
                 raise DomainError("conflict")
             if patch.text is not None:
@@ -699,7 +704,7 @@ class PreparationMixin:
             row.revision += 1
             row.updated_at = utc_now()
             session.add(row)
-            return self._unroute(view(row), row.universe_id, universe_id)
+            return self._shown(row, universe_id)
 
     def prepared_media_target(self, actor, universe_id, element_id_, expected_revision, mime, *, campaign_ref=None):
         """Avant l'envoi d'un fichier de remplacement à rpg-media : droit d'écriture, révision attendue, type d'élément et
@@ -717,7 +722,7 @@ class PreparationMixin:
             return view(row), kind
 
     @routed
-    def create_merchant(self, actor, universe_id, value: MerchantCreate, *, campaign_ref=None):
+    def create_merchant(self: Any, actor, universe_id, value: MerchantCreate, *, campaign_ref=None):
         """Marchand préparé par la créatrice (BU-15) : élément de la scène, clé `<n>` (premier numéro libre), corrigé à la
         main dès sa création, donc jamais réécrit ni retiré par l'agent de préparation (PS-6). Écrit dans la version de la
         campagne quand `campaign_ref` en désigne une."""
@@ -747,13 +752,13 @@ class PreparationMixin:
             session.flush()
             return view(row)
 
-    def delete_prepared_element(self, actor, universe_id, element_id_, expected_revision, *, campaign_ref=None):
+    def delete_prepared_element(self: Any, actor, universe_id, element_id_, expected_revision, *, campaign_ref=None):
         """Suppression par la créatrice d'un marchand qu'elle a préparé ; les autres éléments se corrigent ou se regénèrent."""
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            row = self._element_of(session, universe_id, self._route(universe_id, campaign_ref), element_id_)
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
             if row.kind != "merchant" or row.origin != "creator" or row.improvised_session is not None:
                 raise DomainError("validation_error")
             if row.revision != expected_revision:
@@ -766,7 +771,7 @@ class PreparationMixin:
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            row = self._element_of(session, universe_id, self._route(universe_id, campaign_ref), element_id_)
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
             if row.kind == "merchant" and row.origin == "creator":
                 raise DomainError("validation_error")  # le marchand de la créatrice n'a pas de matière d'IA à refaire
             if row.revision != request.expected_revision or row.improvised_session is not None:
