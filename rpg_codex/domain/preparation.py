@@ -22,7 +22,7 @@ import hashlib
 import json
 import re
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
@@ -113,6 +113,11 @@ class MerchantData(StrictModel):
         if not self.stock and (self.kind is None or self.settlement is None):
             raise ValueError("A merchant needs a stock, or a kind and a settlement to generate one")
         return self
+
+
+class MerchantCreate(MerchantData):
+    """Marchand préparé par la créatrice au Studio (BU-15) : les données d'un marchand et la scène où il se tient."""
+    owner_id: LocalId
 
 
 ELEMENT_DATA = {"loot": LootData, "merchant": MerchantData}
@@ -610,6 +615,17 @@ class PreparationMixin:
             raise DomainError("not_found")
         return row
 
+    def _element_of(self: Any, session, universe_id, campaign_ref, element_id_):
+        """L'élément de la base, sinon celui de la version de la campagne (marchand de la créatrice, improvisation)."""
+        version = self._route(universe_id, campaign_ref)
+        if version != universe_id and isinstance(element_id_, str) and session.get(PreparedElement, (element_id_, universe_id)) is None:
+            return self._element(session, version, element_id_)
+        return self._element(session, universe_id, element_id_)
+
+    def _shown(self: Any, row, universe_id):
+        """Vue d'un élément de la version de la campagne, sous l'identifiant de l'univers de base."""
+        return self._unroute(view(row), row.universe_id, universe_id)
+
     def list_prepared_elements(self, actor, universe_id, *, campaign_ref=None, owner_id=None, kind=None, status=None,
                                improvised=None, limit=50, offset=0):
         """`status` : in_progress, ready, error, ou corrected (corrigés à la main)."""
@@ -635,16 +651,18 @@ class PreparationMixin:
                 query = query.where(PreparedElement.improvised_session.is_not(None) if improvised
                                     else PreparedElement.improvised_session.is_(None))
             values = [view(row) for row in session.exec(query)]
-            if version != universe_id and improvised is not False:
-                live = select(PreparedElement).where(PreparedElement.universe_id == version,
-                                                     PreparedElement.improvised_session.is_not(None))
+            if version != universe_id:
+                live = select(PreparedElement).where(PreparedElement.universe_id == version)
                 if owner_id is not None:
                     live = live.where(PreparedElement.owner_id == (version if owner_id == universe_id else owner_id))
                 if kind is not None:
                     live = live.where(PreparedElement.kind == kind)
-                if status not in (None, "ready"):
-                    live = live.where(False)
-                values += [self._unroute(view(row), version, universe_id) for row in session.exec(live)]
+                for row in session.exec(live):  # improvisations en direct et marchands de la créatrice, propres à la campagne
+                    if improvised is not None and (row.improvised_session is not None) != improvised:
+                        continue
+                    if status == "corrected" and not row.corrected or status in STATUSES and row.status != status:
+                        continue
+                    values.append(self._unroute(view(row), version, universe_id))
             values.sort(key=lambda item: (item["owner_id"], item["kind"], item["position"], item["key"]))
             return self._page(values, limit, offset, "en")
 
@@ -666,7 +684,7 @@ class PreparationMixin:
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            row = self._element(session, universe_id, element_id_)
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
             if row.revision != patch.expected_revision:
                 raise DomainError("conflict")
             if patch.text is not None:
@@ -686,7 +704,7 @@ class PreparationMixin:
             row.revision += 1
             row.updated_at = utc_now()
             session.add(row)
-            return view(row)
+            return self._shown(row, universe_id)
 
     def prepared_media_target(self, actor, universe_id, element_id_, expected_revision, mime, *, campaign_ref=None):
         """Avant l'envoi d'un fichier de remplacement à rpg-media : droit d'écriture, révision attendue, type d'élément et
@@ -703,13 +721,59 @@ class PreparationMixin:
                 raise DomainError("validation_error")
             return view(row), kind
 
+    @routed
+    def create_merchant(self: Any, actor, universe_id, value: MerchantCreate, *, campaign_ref=None):
+        """Marchand préparé par la créatrice (BU-15) : élément de la scène, clé `<n>` (premier numéro libre), corrigé à la
+        main dès sa création, donc jamais réécrit ni retiré par l'agent de préparation (PS-6). Écrit dans la version de la
+        campagne quand `campaign_ref` en désigne une."""
+        self._actor(actor, "write")
+        value = MerchantCreate.model_validate(value.model_dump())
+        data = bounded(loot_data("merchant", value.model_dump(exclude={"owner_id"})))
+        with self.repository.transaction() as session:
+            prepared_schema(session)
+            loot_schema(session, "merchant")
+            self._full(session, actor, universe_id, campaign_ref, "write")
+            scene = session.get(Entity, {"id": value.owner_id, "universe_id": universe_id})
+            if scene is None and not value.owner_id.startswith("universe/"):
+                raise DomainError("not_found")
+            if scene is None or scene.type != "scene":  # le stock de l'univers ne porte pas de marchand
+                raise DomainError("validation_error")
+            rows = session.exec(select(PreparedElement).where(
+                PreparedElement.universe_id == universe_id, PreparedElement.owner_id == value.owner_id,
+                PreparedElement.kind == "merchant")).all()
+            taken = {row.key for row in rows}
+            key = next((str(number) for number in range(1, 1000) if str(number) not in taken), None)
+            if key is None:
+                raise DomainError("validation_error")
+            row = PreparedElement(id=element_id(value.owner_id, "merchant", key), universe_id=universe_id,
+                                  owner_id=value.owner_id, kind="merchant", key=key, position=min(len(rows), MAX_POSITION),
+                                  data=data, origin="creator", status="ready", corrected=True, author_sub=actor.sub)
+            session.add(row)
+            session.flush()
+            return view(row)
+
+    def delete_prepared_element(self: Any, actor, universe_id, element_id_, expected_revision, *, campaign_ref=None):
+        """Suppression par la créatrice d'un marchand qu'elle a préparé ; les autres éléments se corrigent ou se regénèrent."""
+        self._actor(actor, "write")
+        with self.repository.transaction() as session:
+            prepared_schema(session)
+            self._full(session, actor, universe_id, campaign_ref, "write")
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
+            if row.kind != "merchant" or row.origin != "creator" or row.improvised_session is not None:
+                raise DomainError("validation_error")
+            if row.revision != expected_revision:
+                raise DomainError("conflict")
+            session.delete(row)
+
     def regenerate_prepared_element(self, actor, universe_id, element_id_, request: PreparedRegenerate, *, campaign_ref=None):
         """Seule voie de regénération d'un élément corrigé : la demande explicite du créateur (PS-6)."""
         self._actor(actor, "write")
         with self.repository.transaction() as session:
             prepared_schema(session)
             self._full(session, actor, universe_id, campaign_ref, "write")
-            row = self._element(session, universe_id, element_id_)
+            row = self._element_of(session, universe_id, campaign_ref, element_id_)
+            if row.kind == "merchant" and row.origin == "creator":
+                raise DomainError("validation_error")  # le marchand de la créatrice n'a pas de matière d'IA à refaire
             if row.revision != request.expected_revision or row.improvised_session is not None:
                 raise DomainError("conflict")
             row.corrected, row.status, row.error_code, row.source_hash = False, "in_progress", None, None
