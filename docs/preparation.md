@@ -130,6 +130,21 @@ marchand répond `schema_not_initialized`.
 - **MJ seul** : comme tout élément préparé ; un joueur ne voit le marchand qu'à travers l'étal de la table, sans stock
   caché ni difficulté. Improvisé en partie (`add_improvised_element`, `kind: merchant`), il va dans la version de la
   campagne, comme un butin.
+- **Préparé par la créatrice au Studio** (BU-15, écart de la recette du lot 5) : `POST /universes/{slug}/prepared/merchants`
+  (corps : `owner_id` de la scène et les données ci-dessus ; `?campaign_ref=` pour la version de la campagne) crée un
+  marchand de la scène, clé `<n>` (premier numéro libre de la scène), `origin: creator`, `corrected: true`, `ready`
+  dès sa création : l'agent de préparation ne l'écrit ni ne le retire jamais (PS-6), même par un `retire` visant sa clé.
+  Droit : celui de la correction (`codex:write`, vue MJ complète) ; un joueur reçoit 403 et ne le lit jamais. Avec
+  `campaign_ref`, il est écrit dans la version de la campagne (pas dans la base) et `GET /prepared?kind=merchant&campaign_ref=…`
+  le rend. Données invalides, ou propriétaire qui n'est pas une scène (le stock de l'univers non plus) : `validation_error`,
+  rien n'est écrit ; scène inconnue : `not_found`. Il se corrige (`PATCH`, `expected_revision`) et se supprime
+  (`DELETE /universes/{slug}/prepared/{element}?expected_revision=…`, 204) ; il ne se regénère pas
+  (`regenerate` : `validation_error`, il n'y a pas de matière d'IA à refaire). Seul un marchand de la créatrice se supprime ;
+  tout autre élément préparé : `validation_error`. Pas d'outil MCP : la proposition de marchands par l'agent de préparation
+  reste à faire côté rpg-gm-agents.
+- **Studio** : écran Préparation d'une scène, « Ajouter un marchand » ouvre un formulaire (nom fr/en, type de marchand,
+  taille du lieu, marchandises avec prix en po, quantité et « cachée », difficulté de marchandage, rachat) ; la carte
+  « Marchand » s'ouvre dans le même formulaire pour modification et propose « Supprimer ».
 
 ## Ambiance préparée d'une scène (CDC Pupitre d'ambiance, lot 2 : PA-1, PA-2)
 

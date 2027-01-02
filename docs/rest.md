@@ -70,6 +70,15 @@ levé l'erreur, ex. `rpg_codex.api.routes:prepared_media` quand CODEX_MEDIA_ORIG
 manque) et `cause` (type de l'exception d'origine, ex. `ConnectError`). Jamais
 son message ni une valeur reçue.
 
+## Marchand préparé par la créatrice (CDC Butin, BU-15)
+
+| Route | Rôle |
+|---|---|
+| `POST /universes/{slug}/prepared/merchants` | Corps : `owner_id` (une scène) et les données d'un marchand (`name`, `kind`, `settlement`, `stock`, `haggle_dc`, `buys`). 201 : élément `merchant` `ready`, `origin: creator`, `corrected: true`. `?campaign_ref=` : écrit dans la version de la campagne. `codex:write`, vue MJ ; 403 pour un joueur. |
+| `DELETE /universes/{slug}/prepared/{element}?expected_revision=N` | Supprime un marchand de la créatrice (204) ; 409 si la révision est périmée ; `validation_error` pour tout autre élément. |
+
+`PATCH /prepared/{element}` le corrige ; `POST /prepared/{element}/regenerate` répond `validation_error`. Voir [préparation](preparation.md).
+
 ## Capacités d'univers (`ability`)
 
 `GET /api/v1/universes/{slug}/entities/ability/{slug}?campaign_ref=campaign/a`

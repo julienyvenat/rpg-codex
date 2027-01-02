@@ -25,7 +25,7 @@ from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, FallbackMap, Map3DImport,
 from rpg_codex.domain.maps import (AreasUpdate, FoundryImport, KnowledgeSet, MapGenerate, MapImport, MapPatch, PlacesUpdate,
                                    UvttImport, WallsUpdate)
 from rpg_codex.domain.preparation import (ImprovisationMark, ImprovisedElementCreate, PreparationSubmit, PreparedCorrection,
-                                         PreparedRegenerate, UsageRecord)
+                                         PreparedRegenerate, UsageRecord, MerchantCreate)
 from rpg_codex.domain.pending import PendingDecision, UndoRequest
 from rpg_codex.domain import live
 from rpg_codex.domain.cocreation import HistoryRestore, PresenceUpdate
@@ -575,6 +575,12 @@ def add_improvised_element(slug: Slug, value: ImprovisedElementCreate, who: Acto
     return service.add_improvised_element(who, uid(slug), value, campaign_ref=campaign_ref)
 
 
+@router.post('/universes/{slug}/prepared/merchants', status_code=201)
+def create_merchant(slug: Slug, value: MerchantCreate, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
+    """Marchand préparé par la créatrice : corrigé à la main dès sa création, l'agent de préparation n'y touche jamais."""
+    return service.create_merchant(who, uid(slug), value, campaign_ref=campaign_ref)
+
+
 @router.get('/universes/{slug}/prepared/{element_slug}')
 def prepared_element(slug: Slug, element_slug: Slug, who: Actor, service: Access, campaign_ref: Campaign = None) -> dict:
     return service.get_prepared_element(who, uid(slug), 'prepared/' + element_slug, campaign_ref=campaign_ref)
@@ -585,6 +591,14 @@ def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorr
                              campaign_ref: Campaign = None) -> dict:
     """Correction à la main : l'élément ne sera plus jamais regénéré automatiquement."""
     return service.correct_prepared_element(who, uid(slug), 'prepared/' + element_slug, patch, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/prepared/{element_slug}', status_code=204)
+def delete_prepared_element(slug: Slug, element_slug: Slug, expected_revision: Annotated[int, Query(ge=1)], who: Actor,
+                            service: Access, campaign_ref: Campaign = None) -> Response:
+    """Supprime un marchand préparé par la créatrice ; tout autre élément préparé se corrige ou se regénère."""
+    service.delete_prepared_element(who, uid(slug), 'prepared/' + element_slug, expected_revision, campaign_ref=campaign_ref)
+    return Response(status_code=204)
 
 
 @router.post('/universes/{slug}/prepared/{element_slug}/regenerate')
