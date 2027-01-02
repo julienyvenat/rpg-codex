@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 
 from . import live
 from .database import current_version, index_job_id
-from .models import (Entity, HistoryEntry, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+from .models import (Entity, HistoryEntry, StylePrecision, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
                      Provenance, TextOnlyWait, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
                       UniverseCreate, UniversePatch, editions_issue, rules_system_issue)
@@ -488,6 +488,9 @@ class Repository:
             if slot is not None:
                 session.delete(slot)
                 session.flush()
+            precision = session.get(StylePrecision, (universe_id, entity_id)) if current_version_in_session(session) >= 37 else None
+            if precision is not None:  # la précision de style suit son élément (direction artistique, lot 3)
+                session.delete(precision)
             before = snapshot(resource)
             self._revision(resource, expected_revision)
             self._unplace(session, universe_id, entity_id)

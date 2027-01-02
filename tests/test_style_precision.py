@@ -2,6 +2,7 @@
 import pytest
 
 from rpg_codex.domain.art_direction import StylePrecisionSet
+from rpg_codex.domain.models import StylePrecision
 from rpg_codex.domain.repository import DomainError
 from tests.test_access import actors, engine, player, setup, visible  # noqa: F401 - fixtures partagées
 from tests.test_art_direction import COAST, art
@@ -44,6 +45,14 @@ def test_a_precision_is_added_changed_and_removed_on_npcs_places_and_scenes(elem
         assert access.get_style_precision(owner, COAST, element)["revision"] is None
         with pytest.raises(DomainError, match="^not_found$"):
             access.delete_style_precision(owner, COAST, element)
+
+
+def test_deleting_an_element_removes_its_precision(elements):
+    access, _, owner = elements
+    access.set_style_precision(owner, COAST, "npc/sailor", precise())
+    access.delete_entity(owner, COAST, "npc/sailor", 1)
+    with access.repository.transaction() as session:
+        assert session.get(StylePrecision, (COAST, "npc/sailor")) is None
 
 
 def test_only_npcs_places_and_scenes_that_exist_take_a_precision(elements):
@@ -191,3 +200,18 @@ def test_a_shared_campaign_never_receives_the_precision_of_a_withheld_scene(engi
     media = actors("service/media", campaigns={}, scopes=["codex:read"])
     seen = access.art_direction_for_generation(media, U, campaign_ref=FRIEND, subject_ref="codex:scene/vault")
     assert seen["precision"] is None and SECRET not in str(seen)
+
+
+def test_a_copy_of_a_received_universe_never_takes_the_precision_of_a_withheld_scene(engine, actors):  # noqa: F811
+    """Copie à soi d'un univers reçu (PU-14) : la précision d'un élément reçu suit, celle d'une scène retenue jamais."""
+    from tests.test_sharing import U, realm
+    access, owner = realm.__wrapped__(engine, actors)
+    access.set_style_precision(owner, U, "scene/vault", precise())
+    access.set_style_precision(owner, U, "npc/king", precise(text={"en": "Golden crown"}))
+    friend = actors("user/friend", campaigns={})
+    access.set_sharing(owner, U, "people", copy_allowed=True)
+    access.add_share_recipient(owner, U, "user/friend")
+    access.copy_universe(friend, U, "universe/mine")
+    assert access.get_style_precision(friend, "universe/mine", "npc/king")["text"]["en"] == "Golden crown"
+    with access.repository.transaction() as session:
+        assert session.get(StylePrecision, ("universe/mine", "scene/vault")) is None

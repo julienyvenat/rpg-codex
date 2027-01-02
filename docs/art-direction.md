@@ -110,7 +110,8 @@ précision (§7). Aucune vue joueur, aucun outil MCP ne la rend.
 - Écrire une précision ne relance aucune génération : elle s'applique à la prochaine image de l'élément (relance des
   identités ou de l'élément préparé). Le choix des images à regénérer vient au lot 4.
 - Version de campagne : comme la fiche, elle part des précisions de son origine à sa création, puis garde les siennes.
-  Une campagne partagée ne reçoit pas celles des éléments retenus. L'archive d'univers ne les contient pas.
+  Une campagne partagée ne reçoit pas celles des éléments retenus, ni la copie à soi d'un univers reçu (PU-14), qui
+  reprend celles des éléments reçus. L'archive d'univers ne les contient pas. Supprimer l'élément supprime sa précision.
 
 rpg-media la reçoit en lisant la fiche pour générer : `GET …/art-direction/generation?subject_ref=codex:npc/<slug>`
 (aussi `location/…` et `scene/…`) ajoute `precision` à la réponse, lue dans la version de la campagne s'il y en a une :
