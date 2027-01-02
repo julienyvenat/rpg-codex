@@ -329,6 +329,7 @@ function editEffectsStyle(style){const node=content('Style des effets de l’uni
 const precisionModes=[['complete','Compléter la fiche de l’univers'],['replace','Remplacer ses « Images »']];
 async function stylePrecision(node,id){const path=base()+'/style-precisions/'+id;const current=await api(path+query());const section=el('section');section.id='style-precision';section.append(el('h3','Précision de style'));node.append(section);
  section.append(el('p','Pour les images de cet élément seulement, jamais montrée aux joueurs. Elle servira à sa prochaine image.','muted'));
+ if(S.context.campaign_version)section.append(el('p','Version de campagne : cette précision ne sert qu’aux images demandées en partie (MJ, MJ IA). Les images préparées de l’univers et les identités suivent la précision de l’univers de base.','warning'));
  const form=el('form');section.append(form);const text=localized('Précision de style',current.text,form);const mode=select(precisionModes,current.mode||'complete',false);field('Effet de la précision',mode,form);
  if(!S.context.can_edit){for(const control of form.querySelectorAll('textarea,select'))control.disabled=true;return;}
  formEnd(form,async()=>{const value=text();if(!value){status('Écrivez la précision en français ou en anglais, ou retirez-la.',true);return;}const body={mode:mode.value,text:value};if(current.revision)body.expected_revision=current.revision;
@@ -340,6 +341,7 @@ async function showArtDirection(){const node=content('Direction artistique'),gen
  node.append(el('p','Le style de l’univers, une partie par type de média. Il s’ajoute à la charte commune ; une partie vide la laisse telle quelle. Les joueurs ne voient que l’accent et la police de l’interface.','muted'));
  node.append(el('p',artStates[art.status]+(art.revision?' · révision '+art.revision:''),'badge'+(art.status==='modified'?' kept':'')));
  artBoard(node,art,edit);
+ await artImages(node,edit,generation);if(generation!==screen)return;
  const form=el('form');node.append(form);const part=title=>{const box=el('section');box.append(el('h3',title));form.append(box);return box;};
  const images=part('Images');const style=localized('Style des images',art.images.style,images),avoid=localized('À éviter',art.images.avoid,images);
  const refs=el('textarea');refs.value=art.images.references.join('\n');field('Images de référence (une par ligne, media:asset/…)',refs,images);
@@ -357,6 +359,34 @@ async function showArtDirection(){const node=content('Direction artistique'),gen
  formEnd(form,async()=>{const value={images:{style:style()??null,references:refs.value.split('\n').map(v=>v.trim()).filter(Boolean),palette:palette.map(p=>p.control.value),avoid:avoid()??null},sound:{music:music()??null,effects:noises()??null},voice:{tone:tone()??null},interface:{accent:own.checked?accent.value:null,title_font:font.value.trim()||null},gm_notes:notes()??null};
   if(art.revision)value.expected_revision=art.revision;await api(path+query(),{method:'PUT',json:value});clean();await showArtDirection();status('Direction artistique enregistrée.');});
 }
+// Changement de style (lot 4, DAU-13 à DAU-15) : images de l'univers de base, repère « style précédent », choix des images
+// à regénérer ou « Tout regénérer » (nombre et temps estimé avant confirmation). Une image corrigée à la main ne repart que cochée.
+const restyleKinds={npc_portrait:'Portrait',location_image:'Lieu',scene_image:'Scène',map:'Carte'};
+const restyleStates={queued:'Regénération en file',in_progress:'Regénération en cours',error:'Dernière génération en échec',to_confirm:'Nouveau portrait à confirmer (écran Identités)'};
+function aboutMinutes(seconds){return 'environ '+Math.max(1,Math.round(seconds/60))+' min';}
+async function artImages(node,edit,generation){const section=el('section');section.id='restyle';section.append(el('h3','Images de l’univers'));node.append(section);
+ if(S.campaign){section.append(el('p','Les images de l’univers suivent la fiche et les précisions de style de l’univers de base ; celles de cette campagne ne servent qu’aux images demandées en partie (MJ, MJ IA). Le choix des images à regénérer se fait dans l’univers de base.','muted'));return;}
+ const list=await api(base()+'/art-direction/images');if(generation!==screen)return;
+ section.append(el('p','Après un changement de la fiche, cochez les images à regénérer : elles repartent par la file de génération, de préférence hors partie. Une image corrigée à la main ne repart que cochée. Les portraits des joueurs ne sont pas regénérés ici : chaque joueur choisira pour le sien.','muted'));
+ if(!list.revisions_known)section.append(el('p','rpg-media n’a pas pu dire avec quelle fiche chaque image a été faite : aucun repère « style précédent ».','warning'));
+ if(!list.items.length){section.append(el('p','Aucune image générée dans cet univers.','empty'));return;}
+ const grid=el('div',undefined,'grid');section.append(grid);const boxes=[];
+ for(const item of list.items){const card=el('article');card.dataset.id=item.id;const name=restyleKinds[item.kind]+' · '+title(item)+(item.detail&&item.detail!=='main'?' · '+item.detail:'');card.append(el('h4',name));
+  const img=el('img',undefined,'prepared-image');img.src=base()+'/'+item.image;img.alt=name;img.loading='lazy';card.append(img);
+  if(item.previous_style)card.append(el('span','Style précédent','badge warning'));if(item.precision_changed)card.append(el('span','Précision modifiée','badge warning'));
+  if(item.previous_style===false&&!item.precision_changed)card.append(el('span','Style actuel','badge kept'));if(item.corrected)card.append(el('span','Corrigée à la main','badge'));
+  if(item.state)card.append(el('span',restyleStates[item.state],'badge'));
+  const label=el('label',undefined,'check');const box=el('input');box.type='checkbox';box.value=item.id;box.disabled=!edit||['queued','in_progress'].includes(item.state);label.append(box,document.createTextNode(' Regénérer cette image'));card.append(label);boxes.push(box);grid.append(card);}
+ if(!edit)return;
+ const actions=el('div',undefined,'actions');section.append(actions);
+ const send=async(body,done)=>{for(const b of actions.querySelectorAll('button'))b.disabled=true;try{const result=await api(base()+'/art-direction/regenerate',{method:'POST',json:body});
+   status(done(result.launched.length)+(result.skipped.length?' '+result.skipped.length+' écartée(s) (déjà en cours ou introuvable).':''));await showArtDirection();}finally{for(const b of actions.querySelectorAll('button'))b.disabled=false;}};
+ actions.append(button('Regénérer la sélection',async()=>{const ids=boxes.filter(b=>b.checked).map(b=>b.value);if(!ids.length){status('Cochez au moins une image.',true);return;}
+  await send({ids},n=>n+' image(s) relancée(s).');}));
+ const all=list.all_previous;actions.append(button('Tout regénérer ('+all.count+')',async()=>{const checked=boxes.filter(b=>b.checked).map(b=>b.value);const chosen=new Set([...list.items.filter(i=>i.selected_by_all).map(i=>i.id),...checked]);
+  if(!chosen.size){status('Aucune image au style précédent à regénérer.',true);return;}
+  if(!window.confirm('Regénérer '+chosen.size+' image(s) ? Temps estimé : '+aboutMinutes(chosen.size*all.seconds_per_image)+', par la file de génération, de préférence hors partie. Les images corrigées à la main ne repartent que cochées.'))return;
+  await send({ids:checked,all_previous:true},n=>n+' image(s) relancée(s) : elles arriveront au fil de la file.');},'primary'));}
 // Planche de référence (lot 2, DAU-9 à DAU-11) : un PNJ, un lieu, un objet, un extrait de musique et l'aperçu de l'interface.
 // Jamais bloquante : la génération de l'univers continue sans elle. Vue MJ seulement, comme la fiche.
 const boardStates={todo:'Pas encore de planche',queued:'Planche en file : l’IA la prépare, rien ne l’attend',in_progress:'Planche en cours de génération',ready:'Planche prête',error:'Planche en échec'};

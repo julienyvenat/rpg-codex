@@ -19,6 +19,7 @@ from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
 from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet, StylePrecisionSet
+from rpg_codex.domain.restyle import Regenerate
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain import maps3d
 from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, FallbackMap, Map3DImport, Map3DOptions
@@ -1510,6 +1511,35 @@ def art_direction_board_file(slug: Slug, item: Annotated[str, Path(pattern=r'^(n
                              request: Request, who: Actor, service: Styles, campaign_ref: Campaign = None):
     """Fichier de la planche de référence (lot 2, DAU-9), relayé depuis rpg-media après contrôle de la vue MJ complète."""
     ref = service.art_direction_board_asset(who, uid(slug), item, campaign_ref=campaign_ref)
+    content, mime = prepared_media(request).file(ref, uid(slug))
+    return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                                                       'Content-Disposition': 'inline'})
+
+
+# ---------- Changement de style : choix des images à regénérer (lot 4, DAU-13 à DAU-15) ----------
+def art_direction_revisions(request: Request):
+    """Révisions de fiche par image, lues auprès de rpg-media ; sans media configuré, inconnues."""
+    media = getattr(request.app.state, 'prepared_media', None)
+    return media.art_directions if media is not None else None
+
+
+@router.get('/universes/{slug}/art-direction/images')
+def art_direction_images(slug: Slug, request: Request, who: Actor, service: Styles, campaign_ref: Campaign = None) -> dict:
+    return service.art_direction_images(who, uid(slug), revisions=art_direction_revisions(request), campaign_ref=campaign_ref)
+
+
+@router.post('/universes/{slug}/art-direction/regenerate')
+def regenerate_art_direction_images(slug: Slug, value: Regenerate, request: Request, who: Actor, service: Styles,
+                                    campaign_ref: Campaign = None) -> dict:
+    return service.regenerate_art_direction_images(who, uid(slug), value, revisions=art_direction_revisions(request),
+                                                   campaign_ref=campaign_ref)
+
+
+@router.get('/universes/{slug}/art-direction/images/location_image/location/{name}/file')
+def art_direction_location_image(slug: Slug, name: Slug, request: Request, who: Actor, service: Styles,
+                                 campaign_ref: Campaign = None):
+    """Image d'un lieu (résultat de sa tâche), relayée depuis rpg-media après contrôle de la vue MJ complète."""
+    ref = service.art_direction_image_asset(who, uid(slug), 'location_image', f'location/{name}', campaign_ref=campaign_ref)
     content, mime = prepared_media(request).file(ref, uid(slug))
     return Response(content, media_type=mime, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                                                        'Content-Disposition': 'inline'})

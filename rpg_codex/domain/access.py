@@ -30,6 +30,7 @@ from .world import WorldMixin
 from .tasks import TasksMixin, request_task
 from .identities import IdentitiesMixin
 from .art_direction import ArtDirectionMixin
+from .restyle import RestyleMixin
 from .visual_effects import VisualEffectsMixin
 from .models import RulesEditionSeen, TextOnlyWait, utc_now
 from .models import CampaignUniverse, Entity, PlaceKnowledge, SharedCampaign, Relation, Revelation, ReservedId, ScenarioUsage, Universe, UniverseCopy, UniverseGMGrant, UniverseMap, UniverseServiceGrant, UniverseVersion
@@ -39,7 +40,7 @@ from .schemas import (DATA_SCHEMAS, PREGEN_REFS, TEXT_ONLY_EDITION, EntityCreate
 
 
 class AccessService(HouseRulesMixin, RandomTablesMixin, MapsMixin, Maps3DMixin, VersionsMixin, PreparationMixin, DashboardMixin, TasksMixin, PendingMixin,
-                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, MusicMixin, SharingMixin,
+                    IdentitiesMixin, VisualEffectsMixin, ArtDirectionMixin, RestyleMixin, MusicMixin, SharingMixin,
                     WorldMixin, CoCreationMixin):
     def __init__(self, repository: Repository, membership=None, rules=None, embeddings=None, media=None):
         if current_version(repository.engine) not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37):

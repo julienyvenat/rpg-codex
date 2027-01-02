@@ -212,6 +212,29 @@ class PreparedMedia:
         except Exception:
             raise DomainError("service_unavailable") from None
 
+    def art_directions(self, universe_id, refs) -> dict:
+        """Révision de fiche avec laquelle chaque image a été faite (DAU-8), en une requête (changement de style, lot 4) :
+        `{ref: {revision, source, precision_revision} | None}` ; un asset d'un autre univers ou inconnu n'y est pas."""
+        assets = {"asset/" + uuid_of(ref, "media:asset/"): ref for ref in refs}
+        try:
+            with self._client() as client:
+                response = client.post(f"{self.origin}/api/v1/assets/art-directions", headers=self._headers(),
+                                       json={"universe_ref": "codex:" + universe_id, "asset_ids": list(assets)})
+            if response.status_code != 200 or len(response.content) > 262144:
+                raise DomainError("service_unavailable")
+            items = response.json().get("items")
+            if not isinstance(items, dict):
+                raise DomainError("service_unavailable")
+        except DomainError:
+            raise
+        except Exception:
+            raise DomainError("service_unavailable") from None
+        number = lambda value: value if type(value) is int else None
+        return {assets[ident]: None if not isinstance(used, dict) else {
+            "revision": number(used.get("revision")), "source": used.get("source") if used.get("source") in (
+                "universe", "campaign") else None, "precision_revision": number(used.get("precision_revision"))}
+            for ident, used in items.items() if ident in assets}
+
     def music_asset(self, ident, universe_id) -> dict:
         """Modèle, licence et durée d'une version (§9). La durée vient de l'en-tête du WAV : seuls ses premiers octets
         sont lus. Un asset d'un autre univers ou qui n'est pas une musique : `not_found`."""
@@ -275,6 +298,12 @@ class UnavailableMedia:
     def detect_walls(self, owner_sub, universe_id, image):
         raise DomainError("service_unavailable")
 
+    def submit_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en", style_id="style/world-map"):
+        raise DomainError("service_unavailable")
+
+    def map_result(self, owner_sub, universe_id, job_ref):
+        raise DomainError("service_unavailable")
+
 
 class MediaMaps:
     def __init__(self, origin, token, *, development=False, transport=None, timeout=10, wait_seconds=25.0,
@@ -330,6 +359,32 @@ class MediaMaps:
             return httpx.Response(200, content=bytes(content)).json()
         except Exception:
             raise DomainError("service_unavailable") from None
+
+    def submit_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en", style_id="style/world-map"):
+        """Job de carte sans attendre son image (changement de style, lot 4) : rend sa référence ``media:job/…``."""
+        body = {"owner_sub": owner_sub, "universe_ref": "codex:" + universe_id, "style_id": style_id,
+                "image": {"type": "map", "prompt": prompt, "width": width, "height": height, "lang": lang}}
+        with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+            job = self._call(client, "/api/v1/universe-maps/jobs", body)
+        return "media:job/" + uuid_of(job.get("id") if isinstance(job, dict) else None, "job/")
+
+    def map_result(self, owner_sub, universe_id, job_ref):
+        """État d'un job de ``submit_map`` : None tant qu'il tourne, ``{status: failed}``, ou l'image finie."""
+        identity = {"owner_sub": owner_sub, "universe_ref": "codex:" + universe_id}
+        ident = uuid_of(job_ref, "media:job/")
+        with httpx.Client(timeout=self.timeout, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+            job = self._call(client, f"/api/v1/universe-maps/jobs/{ident}/status", identity)
+            if not isinstance(job, dict) or job.get("status") in ("queued", "running"):
+                return None
+            if job.get("status") != "done":
+                return {"status": "failed"}
+            assets = job.get("asset_ids")
+            if not isinstance(assets, list) or len(assets) != 1 or not isinstance(assets[0], str):
+                return {"status": "failed"}
+            asset = uuid_of(assets[0], "asset/")
+            content, _ = self._call(client, f"/api/v1/universe-maps/jobs/{ident}/assets/{asset}/file", identity, binary=True)
+        return {"status": "done", "content": content, "asset_ref": "media:asset/" + asset,
+                "provider": job.get("provider"), "model": job.get("model")}
 
     def generate_map(self, owner_sub, universe_id, prompt, *, width, height, lang="en", style_id="style/world-map"):
         """``style_id`` : préréglage de rpg-media selon le niveau de la carte (monde vu de dessus, région en vue oblique
