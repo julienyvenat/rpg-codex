@@ -60,8 +60,8 @@ def test_the_accent_is_normalised_to_lower_case():
 def test_the_title_font_list_is_the_checked_ofl_list():
     """DAU-20 : Cinzel (charte) en tête, polices libres dont les fichiers sont servis par les interfaces."""
     assert TITLE_FONTS[0] == "Cinzel"
-    assert TITLE_FONTS == ("Cinzel", "Cormorant SC", "IM Fell English SC", "MedievalSharp", "Uncial Antiqua", "Pirata One",
-                           "Orbitron", "Exo 2")
+    assert TITLE_FONTS == ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "New Rocker",
+                           "Tektur", "Exo 2")
 
 
 def test_an_empty_interface_gives_the_charter():
@@ -70,9 +70,9 @@ def test_an_empty_interface_gives_the_charter():
 
 
 def test_the_theme_gives_the_variables_of_the_interfaces():
-    seen = theme({"accent": "#22D3EE", "title_font": "Orbitron"})
+    seen = theme({"accent": "#22D3EE", "title_font": "Tektur"})
     applied, _ = conform("#22d3ee")
-    assert seen["accent"] == applied and seen["title_font"] == "Orbitron" and seen["on_accent"] == ON_ACCENT
+    assert seen["accent"] == applied and seen["title_font"] == "Tektur" and seen["on_accent"] == ON_ACCENT
     assert seen["accent_soft"] == applied + "26"
     # Variante claire (survol, focus) : plus claire, même famille, toujours lisible.
     assert seen["accent_strong"] != applied and contrast(seen["accent_strong"], BACKGROUND) > contrast(applied, BACKGROUND)
@@ -82,7 +82,7 @@ def test_the_theme_gives_the_variables_of_the_interfaces():
 
 @pytest.mark.parametrize("interface", [
     {"accent": "gold", "title_font": "Comic Sans MS"}, {"accent": "#12345", "title_font": "x; } body { color: red"},
-    {"accent": 12, "title_font": ["Orbitron"]}, "interface"])
+    {"accent": 12, "title_font": ["Tektur"]}, "interface"])
 def test_an_invalid_interface_gives_the_charter(interface):
     """Fiche invalide (ancienne valeur, police hors liste) : la charte commune."""
     assert theme(interface)["accent"] is None and theme(interface)["title_font"] is None

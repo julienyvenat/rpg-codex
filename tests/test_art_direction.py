@@ -408,7 +408,7 @@ def test_migration_33_admits_the_art_direction_task(engine, actors):  # noqa: F8
 from rpg_codex.domain.interface_theme import TITLE_FONTS, conform  # noqa: E402
 
 CHARTER = {"accent": None, "accent_strong": None, "accent_soft": None, "on_accent": None, "title_font": None}
-SCIFI = {"accent": "#22d3ee", "title_font": "Orbitron"}  # cyan de l'architecte factice, trop proche du cyan « bonus »
+SCIFI = {"accent": "#22d3ee", "title_font": "Tektur"}  # cyan de l'architecte factice, trop proche du cyan « bonus »
 
 
 def test_a_confusing_accent_is_replaced_by_its_neighbour_in_the_sheet(setup):  # noqa: F811
@@ -416,9 +416,9 @@ def test_a_confusing_accent_is_replaced_by_its_neighbour_in_the_sheet(setup):  #
     access, _, owner = setup
     applied, _ = conform("#22d3ee")
     saved = access.set_art_direction(owner, COAST, art(interface=SCIFI))
-    assert saved["interface"] == {"accent": applied, "title_font": "Orbitron"}
+    assert saved["interface"] == {"accent": applied, "title_font": "Tektur"}
     assert saved["adjusted"] == {"accent": {"requested": "#22d3ee", "applied": applied, "reasons": ["meaning:bonus"]}}
-    assert saved["theme"]["accent"] == applied and saved["theme"]["title_font"] == "Orbitron"
+    assert saved["theme"]["accent"] == applied and saved["theme"]["title_font"] == "Tektur"
     read = access.get_art_direction(owner, COAST)
     assert "adjusted" not in read and read["interface"]["accent"] == applied
     # Une fiche déjà conforme n'est pas retouchée et ne porte pas `adjusted`.
@@ -426,7 +426,7 @@ def test_a_confusing_accent_is_replaced_by_its_neighbour_in_the_sheet(setup):  #
     assert "adjusted" not in again and again["interface"] == read["interface"]
 
 
-@pytest.mark.parametrize("font", ["Comic Sans MS", "Cinzel Decorative", "orbitron"])
+@pytest.mark.parametrize("font", ["Comic Sans MS", "Cinzel Decorative", "tektur", "Orbitron"])
 def test_the_creator_only_picks_a_listed_title_font(font):
     """DAU-20 : une police hors de la liste des polices libres est refusée."""
     with pytest.raises(ValueError, match="title_font must be one of"):
@@ -488,10 +488,10 @@ def test_the_theme_follows_the_campaign_version(setup, actors):  # noqa: F811
     table = actors("service/table", campaigns={}, scopes=["codex:read"])
     access.set_art_direction(owner, COAST, art())
     access.link_campaign(gm, COAST, "campaign/v", version_from="base")
-    access.set_art_direction(gm, COAST, art(interface={"accent": "#ff9f1c", "title_font": "Pirata One"}, expected_revision=1),
+    access.set_art_direction(gm, COAST, art(interface={"accent": "#ff9f1c", "title_font": "Grenze Gotisch"}, expected_revision=1),
                              campaign_ref="campaign/v")
     for reader in (table, actors("user/player", campaigns={"campaign/v": "player"})):
-        assert access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"] == "Pirata One"
+        assert access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"] == "Grenze Gotisch"
     assert access.art_direction_theme(table, COAST, campaign_ref="campaign/a")["theme"]["title_font"] == "Cormorant SC"
 
 

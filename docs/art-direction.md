@@ -129,9 +129,10 @@ du lot 1 ne change pas. Une précision s'applique même quand la fiche est vide.
 La partie `interface` remplace, dans les parties jouées dans l'univers, l'accent de la charte (l'or) et sa police de
 titres (Cinzel) (DAU-17). Tout le reste de la charte est commun à tous les univers (DAU-18).
 
-- **Police des titres** (DAU-20) : `Cinzel` (charte), `Cormorant SC`, `IM Fell English SC`, `MedievalSharp`,
-  `Uncial Antiqua`, `Pirata One`, `Orbitron` ou `Exo 2`. Ces polices sont libres (SIL OFL 1.1 vérifiée) et couvrent les
-  lettres accentuées du français, œ et æ compris ; Ÿ manque, comme pour Cinzel. Les fichiers sont servis par rpg-table,
+- **Police des titres** (DAU-20) : `Cinzel` (charte), `Cormorant SC`, `IM Fell English SC`, `Grenze Gotisch`,
+  `Texturina`, `New Rocker`, `Tektur` ou `Exo 2`. Ces polices sont libres (SIL OFL 1.1 vérifiée, sans nom de police
+  réservé, comme la charte). Elles couvrent les lettres accentuées du français, œ et æ compris ; Ÿ manque à
+  Cormorant SC, IM Fell English SC et Exo 2, comme à Cinzel. Les fichiers sont servis par rpg-table,
   rpg-characters et rpg-hub (`title-fonts.css`), sans CDN. Une autre valeur est refusée (`PUT` : 422). Dans une
   proposition de l'architecte, elle est remplacée par la police de la charte, pour que la planche se fasse quand même.
 - **Accent** (DAU-19) : il doit avoir un contraste d'au moins 4,5:1 sur le fond (#16161a) et sur la surface (#1f1f25)
@@ -151,7 +152,7 @@ titres (Cinzel) (DAU-17). Tout le reste de la charte est commun à tous les univ
 
 ```json
 {"accent": "#5fedff", "accent_strong": "#d1f9ff", "accent_soft": "#5fedff26", "on_accent": "#16161a",
- "title_font": "Orbitron"}
+ "title_font": "Tektur"}
 ```
 
   Les interfaces posent `--da-gold`, `--da-gold-strong`, `--da-gold-soft`, `--da-on-gold` et `--da-font-title`. Une

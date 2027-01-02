@@ -47,7 +47,7 @@ def test_creator_fills_reopens_and_empties_the_sheet(tmp_path):
         page.get_by_label('Couleur d’accent', exact=True).fill('#22d3ee')  # trop proche du cyan « bonus » (lot 6)
         fonts = page.get_by_label('Police des titres', exact=True)
         assert fonts.locator('option').all_inner_texts() == ['Celle de la charte (Cinzel)', *TITLE_FONTS]
-        fonts.select_option('Orbitron')
+        fonts.select_option('Tektur')
         assert page.get_by_label('Couleur 1', exact=True).bounding_box()['height'] >= 44  # couleur visible et cliquable
         if shots:
             page.screenshot(path=shots + '/art-direction.png', full_page=True)
@@ -63,7 +63,7 @@ def test_creator_fills_reopens_and_empties_the_sheet(tmp_path):
         expect(page.get_by_label('Style des images · Français', exact=True)).to_have_value('Gravure sombre')
         expect(page.get_by_label('Couleur 1', exact=True)).to_have_value('#112233')
         expect(page.get_by_label('Couleur d’accent', exact=True)).to_have_value(applied)
-        expect(page.get_by_label('Police des titres', exact=True)).to_have_value('Orbitron')
+        expect(page.get_by_label('Police des titres', exact=True)).to_have_value('Tektur')
         page.get_by_label('Style des images · Français', exact=True).fill('')
         page.get_by_role('button', name='Retirer la couleur 1', exact=True).click()
         page.get_by_label('Accent propre à l’univers', exact=False).uncheck()

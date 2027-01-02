@@ -15,11 +15,12 @@ import math
 import re
 from functools import lru_cache
 
-# Polices libres (SIL OFL 1.1 vérifiée) dont le sous-ensemble latin couvre les lettres accentuées du français, œ et æ
-# compris (Ÿ n'y est pas, comme pour Cinzel de la charte). Même liste dans `title-fonts.css` de rpg-table, rpg-characters
+# Polices libres (SIL OFL 1.1 vérifiée, sans nom de police réservé, comme la charte) dont le sous-ensemble latin couvre
+# les lettres accentuées du français, œ et æ compris (Ÿ manque à Cormorant SC, IM Fell English SC et Exo 2, comme à
+# Cinzel de la charte). Même liste dans `title-fonts.css` de rpg-table, rpg-characters
 # et rpg-hub, qui servent les fichiers : la modifier dans les quatre dépôts.
-TITLE_FONTS = ("Cinzel", "Cormorant SC", "IM Fell English SC", "MedievalSharp", "Uncial Antiqua", "Pirata One",
-               "Orbitron", "Exo 2")
+TITLE_FONTS = ("Cinzel", "Cormorant SC", "IM Fell English SC", "Grenze Gotisch", "Texturina", "New Rocker", "Tektur",
+               "Exo 2")
 
 # Charte (DA-1, DA-5) : fond et surface sous un texte (ceux de son test de contraste), texte sombre posé sur l'accent,
 # couleurs de sens.
