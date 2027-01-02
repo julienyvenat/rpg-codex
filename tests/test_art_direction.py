@@ -495,6 +495,18 @@ def test_the_theme_follows_the_campaign_version(setup, actors):  # noqa: F811
     assert access.art_direction_theme(table, COAST, campaign_ref="campaign/a")["theme"]["title_font"] == "Cormorant SC"
 
 
+def test_the_table_and_the_players_see_the_same_theme_in_a_version_without_its_own_sheet(setup, actors):  # noqa: F811
+    """Version créée avant la fiche de base : elle prend celle de la base, pour la table comme pour le hub (jeton joueur)."""
+    access, _, owner = setup
+    gm = actors(campaigns={"campaign/a": "gm", "campaign/b": "gm", "campaign/v": "gm"})
+    access.link_campaign(gm, COAST, "campaign/v", version_from="base")  # version sans fiche
+    access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    table = actors("service/table", campaigns={}, scopes=["codex:read"])
+    seen = {access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"]
+            for reader in (table, actors("user/player", campaigns={"campaign/v": "player"}), gm)}
+    assert seen == {"Tektur"}
+
+
 def test_an_invalid_stored_interface_gives_the_charter(setup, actors):  # noqa: F811
     """Fiche écrite avant le lot 6 avec une police hors liste et un accent illisible : police de la charte, accent voisin."""
     from rpg_codex.domain.models import ArtDirection

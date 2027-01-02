@@ -355,7 +355,9 @@ async function showArtDirection(){const node=content('Direction artistique'),gen
  const tone=localized('Ton général des voix',art.voice.tone,part('Voix'));
  const ui=part('Interface');const own=check('Accent propre à l’univers (sinon l’or de la charte)',Boolean(art.interface.accent),ui),accent=input('Couleur d’accent',art.interface.accent||'#c9a227',ui,'color');const toggle=()=>{accent.disabled=!own.checked;};own.addEventListener('change',toggle);toggle();
  ui.append(el('small','L’accent doit se lire sur le fond sombre (4,5:1) et ne pas se confondre avec une couleur de sens ; sinon, la fiche garde la teinte voisine qui respecte ces règles.','muted'));
- const font=field('Police des titres',select([['','Celle de la charte (Cinzel)'],...titleFonts.map(f=>[f,f])],art.interface.title_font||'',false),ui);
+ const oldFont=art.interface.title_font&&!titleFonts.includes(art.interface.title_font)?art.interface.title_font:null;
+ const font=field('Police des titres',select([['','Celle de la charte (Cinzel)'],...titleFonts.map(f=>[f,f])],oldFont?'':art.interface.title_font||'',false),ui);
+ if(oldFont)ui.append(el('p','La police « '+oldFont+' » n’est pas dans la liste des polices libres : les parties gardent celle de la charte. Choisissez-en une dans la liste.','warning'));
  const notes=localized('Notes du MJ (jamais montrées aux joueurs)',art.gm_notes,part('Notes'));
  const fx=part('Effets visuels');fx.append(el('p','Rendu appliqué : '+fxRenders[art.effects.applied]+'. '+(S.context.campaign_version?'Les effets sont ceux de l’univers de base.':'Il se règle dans l’écran « Effets visuels ».'),'muted'));
  if(!edit){for(const control of form.querySelectorAll('input,textarea,select,button'))control.disabled=true;return;}

@@ -143,9 +143,14 @@ def conform(accent):
 
 
 def _strong(accent):
-    """Variante claire de l'accent (survol, contour de focus), comme `--da-gold-strong` pour l'or."""
+    """Variante claire de l'accent (survol, contour de focus), comme `--da-gold-strong` pour l'or : la plus claire jusqu'à
+    +0,08 de luminosité qui reste conforme, elle aussi ; sinon l'accent lui-même."""
     lightness, chroma, hue = _oklch(accent)
-    return _hex_of_oklch(min(lightness + 0.08, 0.97), chroma, hue)
+    for step in range(8, 0, -1):
+        candidate = _hex_of_oklch(min(lightness + step / 100, max(lightness, 0.97)), chroma, hue)
+        if candidate != accent and not check(candidate):
+            return candidate
+    return accent
 
 
 def theme(interface):

@@ -322,18 +322,20 @@ class ArtDirectionMixin:
     def art_direction_theme(self, actor, universe_id, *, campaign_ref=None):
         """Thème d'une partie de l'univers (lot 6, DAU-17) : accent vérifié et police des titres, rien d'autre de la fiche.
 
-        Tout lecteur de l'univers dans ce contexte (un joueur compris, version de la campagne suivie) ; `service/table` et
-        `service/characters` le lisent sans grant, comme rpg-media la partie « images ». Sans fiche ou fiche invalide :
-        chaque valeur à `null`, la charte commune."""
+        Tout lecteur de l'univers dans ce contexte (un joueur compris) ; `service/table` et `service/characters` le lisent
+        sans grant, comme rpg-media la partie « images ». `universe_id` est l'univers de base ; avec `campaign_ref`, la
+        fiche de la version de la campagne si elle en a une remplie, sinon celle de la base (même règle que
+        `/generation`). Sans fiche ou fiche invalide : chaque valeur à `null`, la charte commune."""
         self._actor(actor, "read")
-        if actor.token_use == "service" and actor.sub in THEME_SERVICES:
-            if campaign_ref is not None:
-                self._campaign(campaign_ref)
-            with self.repository.transaction() as session:
-                row, _, _ = self._service_sheet(session, universe_id, campaign_ref)
-                interface = row.interface if row is not None and row.status is not None else None
-        else:
-            interface = self.get_art_direction(actor, universe_id, campaign_ref=campaign_ref)["interface"]
+        if not (actor.token_use == "service" and actor.sub in THEME_SERVICES):
+            self.get_art_direction(actor, universe_id, campaign_ref=campaign_ref)  # droits de lecture du lecteur
+        if campaign_ref is not None:
+            self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            # Même fiche pour tous les lecteurs d'une partie : une version de campagne sans fiche prend celle de la base,
+            # comme pour rpg-media ; la table et le hub montrent donc le même thème.
+            row, _, _ = self._service_sheet(session, universe_id, campaign_ref)
+            interface = row.interface if row is not None and row.status is not None else None
         return {"universe_id": universe_id, "campaign_ref": campaign_ref, "theme": theme(interface)}
 
     # ---- précisions de style par élément (lot 3, DAU-12), vue MJ seulement ----

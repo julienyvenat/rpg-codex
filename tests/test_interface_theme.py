@@ -86,3 +86,11 @@ def test_the_theme_gives_the_variables_of_the_interfaces():
 def test_an_invalid_interface_gives_the_charter(interface):
     """Fiche invalide (ancienne valeur, police hors liste) : la charte commune."""
     assert theme(interface)["accent"] is None and theme(interface)["title_font"] is None
+
+
+@pytest.mark.parametrize("accent", [GOLD, "#ff0000", "#3c5fd7", "#829868", "#22d3ee", "#000000", "#210657", "#ffffff"])
+def test_the_light_variant_is_compliant_too(accent):
+    """Survol et focus : la variante claire ne se confond pas non plus avec une couleur de sens (DAU-19)."""
+    seen = theme({"accent": accent})
+    assert check(seen["accent"]) == [] and check(seen["accent_strong"]) == []
+    assert contrast(seen["accent_strong"], BACKGROUND) >= contrast(seen["accent"], BACKGROUND)
