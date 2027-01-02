@@ -30,6 +30,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicRequestCreate, SongLyrics
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, TableId
 from rpg_codex.domain.identities import IdentityPatch, IdentityProposal, LinesSubmit
+from rpg_codex.domain.interface_theme import TITLE_FONTS
 from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet, ImagesPart, InterfacePart, SoundPart, StyleText, VoicePart
 from rpg_codex.domain.visual_effects import MAX_ELEMENTS, Color, EffectElement, EffectOverride, EffectsStyle, Family, Render, Theme
 from rpg_codex.domain.pending import UndoRequest
@@ -42,6 +43,8 @@ from rpg_codex.domain.repository import RELATION_TYPES, DomainError, detail
 from rpg_codex.domain.schemas import (DATA_SCHEMAS, EditionId, EntityPatch, EntityType, LocalId, Localized,
                                       RelationCreate, RelationPatch, ReorderRequest, RulesSystemName, Source, UniverseCreate,
                                       UniversePatch)
+
+FONTS = ', '.join(TITLE_FONTS)  # polices de titres admises (direction artistique, lot 6)
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=200)]
 Offset = Annotated[int, Field(strict=True, ge=0)]
@@ -967,11 +970,11 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
         value = EffectsStyle(description=description, render=render, colors=colors or {}, expected_revision=expected_revision)
         return await invoke(ctx, lambda service, who: service.set_visual_effects_style(who, universe_id, value, campaign_ref=campaign_ref))
 
-    @server.tool(description='Fiche « direction artistique » de l’univers (ou de la version de la campagne avec campaign_ref) : images (style, références, palette, à éviter), son (musique, bruitages), voix (ton), interface (accent, police des titres), notes du MJ, style des effets visuels, status none/proposed/modified et révision. Un joueur ne reçoit que la partie interface. Aucune écriture.', annotations=READ)
+    @server.tool(description='Fiche « direction artistique » de l’univers (ou de la version de la campagne avec campaign_ref) : images (style, références, palette, à éviter), son (musique, bruitages), voix (ton), interface (accent, police des titres), notes du MJ, style des effets visuels, status none/proposed/modified, révision et theme (accent vérifié et police appliqués par les interfaces des parties). Un joueur ne reçoit que la partie interface et theme. Aucune écriture.', annotations=READ)
     async def get_art_direction(universe_id: LocalId, ctx: Context, campaign_ref: CampaignRef | None = None) -> OpenResult:
         return await invoke(ctx, lambda service, who: service.get_art_direction(who, universe_id, campaign_ref=campaign_ref))
 
-    @server.tool(description='Remplacer la fiche « direction artistique » d’un bloc : une partie absente est vidée, donc relire la fiche avant. Textes en FR et EN ; références : media:asset/… ; couleurs #rrggbb. proposed=true pour une proposition de l’IA : refusée (conflict) si le créateur a déjà modifié la fiche. expected_revision : absent si la révision lue est vide, sinon la révision lue. Les effets visuels se règlent avec set_visual_effects_style. Écriture codex:write.', annotations=UPDATE)
+    @server.tool(description='Remplacer la fiche « direction artistique » d’un bloc : une partie absente est vidée, donc relire la fiche avant. Textes en FR et EN ; références : media:asset/… ; couleurs #rrggbb. Interface : accent remplacé par une teinte voisine lisible et distincte des couleurs de sens si besoin (adjusted dans la réponse) ; title_font parmi ' + FONTS + '. proposed=true pour une proposition de l’IA : refusée (conflict) si le créateur a déjà modifié la fiche. expected_revision : absent si la révision lue est vide, sinon la révision lue. Les effets visuels se règlent avec set_visual_effects_style. Écriture codex:write.', annotations=UPDATE)
     async def set_art_direction(universe_id: LocalId, ctx: Context, images: ImagesPart | None = None, sound: SoundPart | None = None,
                                 voice: VoicePart | None = None, interface: InterfacePart | None = None,
                                 gm_notes: StyleText | None = None, proposed: bool = False,
@@ -982,7 +985,7 @@ def create_mcp(settings=None, *, transport='stdio', identity=None, access_provid
                                 expected_revision=expected_revision)
         return await invoke(ctx, lambda service, who: service.set_art_direction(who, universe_id, value, campaign_ref=campaign_ref))
 
-    @server.tool(description='Proposer la fiche « direction artistique » tirée du lore (tâche art_direction de la file) : images, son, voix, interface ; statut proposed, notes du MJ gardées. Refusée (conflict) si le créateur a modifié la fiche. expected_revision : révision lue dans get_task_material. Architecte seulement (scope codex:prepare).', annotations=UPDATE)
+    @server.tool(description='Proposer la fiche « direction artistique » tirée du lore (tâche art_direction de la file) : images, son, voix, interface (title_font parmi ' + FONTS + ', sinon celle de la charte ; accent ajusté au besoin, voir adjusted) ; statut proposed, notes du MJ gardées. Refusée (conflict) si le créateur a modifié la fiche. expected_revision : révision lue dans get_task_material. Architecte seulement (scope codex:prepare).', annotations=UPDATE)
     async def propose_art_direction(universe_id: LocalId, ctx: Context, images: ImagesPart | None = None,
                                     sound: SoundPart | None = None, voice: VoicePart | None = None,
                                     interface: InterfacePart | None = None,

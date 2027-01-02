@@ -1469,6 +1469,12 @@ def art_direction_for_generation(slug: Slug, who: Actor, service: Styles, campai
     return service.art_direction_for_generation(who, uid(slug), campaign_ref=campaign_ref, subject_ref=subject_ref)
 
 
+@router.get('/universes/{slug}/art-direction/theme')
+def art_direction_theme(slug: Slug, who: Actor, service: Styles, campaign_ref: Campaign = None) -> dict:
+    """Thème d'une partie (lot 6) : accent vérifié et police des titres, pour rpg-table, rpg-characters et rpg-hub."""
+    return service.art_direction_theme(who, uid(slug), campaign_ref=campaign_ref)
+
+
 PrecisionType = Annotated[str, Path(pattern=r'^(npc|location|scene)$')]
 
 

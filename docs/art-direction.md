@@ -3,7 +3,7 @@
 Chaque univers porte une fiche de style, une partie par type de média. Elle s'ajoute à la charte commune de l'application :
 une partie vide laisse la charte telle quelle. Le lot 0 stocke la fiche et la rend modifiable ; rpg-media applique sa partie
 « images » depuis le lot 1 (ci-dessous) ; l'IA la propose et génère sa planche de référence depuis le lot 2 (ci-dessous).
-Interface des parties : lot 6.
+Les interfaces des parties prennent l'accent et la police de titres de la fiche depuis le lot 6 (ci-dessous).
 
 | REST | MCP |
 | --- | --- |
@@ -15,14 +15,14 @@ Interface des parties : lot 6.
             "palette": ["#112233"], "avoid": {"fr": "Couleurs vives"}},
  "sound": {"music": {"fr": "Orgue et cordes"}, "effects": {"fr": "Bois qui grince"}},
  "voice": {"tone": {"fr": "Grave et lent"}},
- "interface": {"accent": "#8fd8ff", "title_font": "Cormorant SC"},
+ "interface": {"accent": "#a8c8ff", "title_font": "Cormorant SC"},
  "gm_notes": {"fr": "La crypte est sous le phare."}, "expected_revision": 1}
 ```
 
 - `PUT` remplace la fiche d'un bloc : une partie absente est vidée. `expected_revision` est absent tant que la révision lue
   est vide, puis vaut la révision lue (sinon `conflict`).
 - Textes en FR et EN, 2000 caractères au plus ; 8 images de référence et 8 couleurs au plus. L'existence des images de
-  référence n'est pas vérifiée. Le contraste de l'accent (DAU-19) et la liste des polices libres (DAU-20) viennent au lot 6.
+  référence n'est pas vérifiée. L'accent est vérifié et la police des titres vient d'une liste fermée (lot 6, ci-dessous).
 - `status` : `none` (aucune fiche), `proposed` (IA, `proposed: true`) ou `modified`. Une proposition est refusée
   (`conflict`) si le créateur a déjà modifié la fiche.
 - `effects` est rendu en lecture : il se règle par `/visual-effects/style` ([effets visuels](visual-effects.md)). Les deux
@@ -123,6 +123,52 @@ rpg-media la reçoit en lisant la fiche pour générer : `GET …/art-direction/
 
 `precision` vaut `null` sans précision, ou pour un élément inconnu (la fiche reste lue) ; sans `subject_ref`, la réponse
 du lot 1 ne change pas. Une précision s'applique même quand la fiche est vide. `subject_ref` mal formé : `validation_error`.
+
+## Interface des parties (lot 6)
+
+La partie `interface` remplace, dans les parties jouées dans l'univers, l'accent de la charte (l'or) et sa police de
+titres (Cinzel) (DAU-17). Tout le reste de la charte est commun à tous les univers (DAU-18).
+
+- **Police des titres** (DAU-20) : `Cinzel` (charte), `Cormorant SC`, `IM Fell English SC`, `Grenze Gotisch`,
+  `Texturina`, `Sancreek`, `Tektur` ou `Exo 2`. Ces polices sont libres (SIL OFL 1.1 vérifiée, sans nom de police
+  réservé, comme la charte). Elles couvrent les lettres accentuées du français, œ et æ compris ; Ÿ manque à
+  Cormorant SC, IM Fell English SC et Exo 2, comme à Cinzel. Les fichiers sont servis par rpg-table,
+  rpg-characters et rpg-hub (`title-fonts.css`), sans CDN. Une autre valeur est refusée (`PUT` : 422). Dans une
+  proposition de l'architecte, elle est remplacée par la police de la charte, pour que la planche se fasse quand même.
+- **Accent** (DAU-19) : il doit avoir un contraste d'au moins 4,5:1 sur le fond (#16161a) et sur la surface (#1f1f25)
+  de la charte. Il doit aussi être à 0,10 au moins (distance OKLab) de chaque couleur de sens : danger, déplacement,
+  bonus, réaction, privé. Sinon, l'écriture garde la teinte voisine conforme la plus proche : même luminosité ou plus
+  claire, teinte décalée par pas de 5°. La réponse de l'écriture le signale (absent si rien n'a changé) :
+
+```json
+{"…": "fiche", "adjusted": {"accent": {"requested": "#22d3ee", "applied": "#5fedff", "reasons": ["meaning:bonus"]},
+                             "title_font": {"requested": "Comic Sans MS", "applied": null, "reasons": ["not_listed"]}}}
+```
+
+  `reasons` : `contrast`, puis `meaning:<danger|move|bonus|reaction|private>` ; `not_listed` pour la police (proposition
+  seulement).
+- **Thème** : chaque vue de la fiche (MJ et joueur) ajoute `theme`, tiré de la seule partie `interface`. Une fiche
+  absente, un accent mal formé ou une police hors liste écrite avant ce lot donnent `null`, c'est-à-dire la charte :
+
+```json
+{"accent": "#5fedff", "accent_strong": "#d1f9ff", "accent_soft": "#5fedff26", "on_accent": "#16161a",
+ "title_font": "Tektur"}
+```
+
+  Les interfaces posent `--da-gold`, `--da-gold-strong`, `--da-gold-soft`, `--da-on-gold` et `--da-font-title`. Une
+  valeur `null` garde celle de la charte.
+
+`GET /api/v1/universes/{slug}/art-direction/theme` (`campaign_ref` facultatif) rend
+`{"universe_id", "campaign_ref", "theme"}`, rien d'autre de la fiche :
+
+- pour tout lecteur de l'univers dans ce contexte, un joueur compris : c'est ainsi que rpg-hub le lit, avec le jeton de
+  l'utilisateur ;
+- pour `service/table` et `service/characters` (scope `codex:read`), sans grant par univers, comme rpg-media pour
+  `/generation`.
+
+`slug` est l'univers de base. Avec `campaign_ref` (campagne liée, sinon `not_found`), la fiche de la version de la
+campagne si elle en a une remplie, sinon celle de la base. La règle est la même pour tous les lecteurs et pour le `theme`
+des vues : la table, le hub et l'aperçu du Studio montrent le même thème.
 
 ## Stockage
 

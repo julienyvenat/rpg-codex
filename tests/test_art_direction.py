@@ -2,6 +2,7 @@
 import pytest
 
 from rpg_codex.domain.art_direction import ArtDirectionSet
+from rpg_codex.domain.interface_theme import theme
 from rpg_codex.domain.repository import DomainError
 from rpg_codex.domain.visual_effects import EffectsStyle
 from tests.test_access import actors, engine, player, setup  # noqa: F401 - fixtures partagées
@@ -13,7 +14,7 @@ GOTHIC = {"images": {"style": {"fr": "Gravure sombre, brume.", "en": "Dark engra
                      "palette": ["#112233", "#AABBCC"], "avoid": {"fr": "Couleurs vives"}},
           "sound": {"music": {"fr": "Orgue et cordes"}, "effects": {"fr": "Bois qui grince"}},
           "voice": {"tone": {"fr": "Grave et lent"}},
-          "interface": {"accent": "#8fd8ff", "title_font": "Cormorant SC"},
+          "interface": {"accent": "#a8c8ff", "title_font": "Cormorant SC"},
           "gm_notes": {"fr": "La crypte est sous le phare."}}
 
 
@@ -61,7 +62,7 @@ def test_players_only_read_the_interface(setup, actors):  # noqa: F811
     access, _, owner = setup
     access.set_art_direction(owner, COAST, art())
     seen = access.get_art_direction(player(actors), COAST, campaign_ref="campaign/a")
-    assert seen == {"universe_id": COAST, "interface": GOTHIC["interface"]}
+    assert seen == {"universe_id": COAST, "interface": GOTHIC["interface"], "theme": theme(GOTHIC["interface"])}
     with pytest.raises(DomainError, match="^forbidden$"):
         access.set_art_direction(player(actors), COAST, art(expected_revision=1), campaign_ref="campaign/a")
     with pytest.raises(DomainError, match="^not_found$"):
@@ -401,3 +402,137 @@ def test_migration_33_admits_the_art_direction_task(engine, actors):  # noqa: F8
     with engine.begin() as connection:
         connection.execute(insert, {"u": "universe/old", "k": "art_direction", "t": "universe/old"})
         assert connection.execute(text("SELECT count(*) FROM codex_universe_task")).scalar() == 2
+
+
+# ---------- Lot 6 : interface de l'univers (DAU-17 à DAU-20) ----------
+from rpg_codex.domain.interface_theme import TITLE_FONTS, conform  # noqa: E402
+
+CHARTER = {"accent": None, "accent_strong": None, "accent_soft": None, "on_accent": None, "title_font": None}
+SCIFI = {"accent": "#22d3ee", "title_font": "Tektur"}  # cyan de l'architecte factice, trop proche du cyan « bonus »
+
+
+def test_a_confusing_accent_is_replaced_by_its_neighbour_in_the_sheet(setup):  # noqa: F811
+    """DAU-19 : la fiche garde la teinte voisine conforme ; la réponse dit ce qui a été remplacé et pourquoi."""
+    access, _, owner = setup
+    applied, _ = conform("#22d3ee")
+    saved = access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    assert saved["interface"] == {"accent": applied, "title_font": "Tektur"}
+    assert saved["adjusted"] == {"accent": {"requested": "#22d3ee", "applied": applied, "reasons": ["meaning:bonus"]}}
+    assert saved["theme"]["accent"] == applied and saved["theme"]["title_font"] == "Tektur"
+    read = access.get_art_direction(owner, COAST)
+    assert "adjusted" not in read and read["interface"]["accent"] == applied
+    # Une fiche déjà conforme n'est pas retouchée et ne porte pas `adjusted`.
+    again = access.set_art_direction(owner, COAST, art(interface=read["interface"], expected_revision=1))
+    assert "adjusted" not in again and again["interface"] == read["interface"]
+
+
+@pytest.mark.parametrize("font", ["Comic Sans MS", "Cinzel Decorative", "tektur", "Orbitron"])
+def test_the_creator_only_picks_a_listed_title_font(font):
+    """DAU-20 : une police hors de la liste des polices libres est refusée."""
+    with pytest.raises(ValueError, match="title_font must be one of"):
+        art(interface={"accent": None, "title_font": font})
+    for listed in TITLE_FONTS:
+        assert art(interface={"accent": None, "title_font": listed}).interface.title_font == listed
+
+
+def test_an_unlisted_font_proposed_by_the_architect_gives_the_charter(setup, actors):  # noqa: F811
+    """La proposition de l'IA n'échoue pas pour une police hors liste : la charte, et la réponse le signale."""
+    access, _, owner = setup
+    agent = preparer(actors)
+    done = access.propose_art_direction(agent, COAST, proposal(interface={"accent": "#1e3a8a", "title_font": "Comic Sans MS"}))
+    assert done["interface"]["title_font"] is None and done["theme"]["title_font"] is None
+    assert done["adjusted"]["title_font"] == {"requested": "Comic Sans MS", "applied": None, "reasons": ["not_listed"]}
+    assert done["adjusted"]["accent"]["reasons"] == ["contrast"] and done["interface"]["accent"] == conform("#1e3a8a")[0]
+
+
+def test_players_read_the_theme_and_nothing_else_of_the_sheet(setup, actors):  # noqa: F811
+    access, _, owner = setup
+    assert access.art_direction_theme(player(actors), COAST, campaign_ref="campaign/a") == {
+        "universe_id": COAST, "campaign_ref": "campaign/a", "theme": CHARTER}
+    access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    seen = access.art_direction_theme(player(actors), COAST, campaign_ref="campaign/a")
+    assert set(seen) == {"universe_id", "campaign_ref", "theme"} and seen["theme"] == theme(SCIFI)
+    assert "crypte" not in str(seen) and "Gravure" not in str(seen)
+    with pytest.raises(DomainError, match="^not_found$"):
+        access.art_direction_theme(actors("user/stranger", campaigns={}), COAST)
+    with pytest.raises(DomainError, match="^not_found$"):
+        access.art_direction_theme(player(actors), "universe/island", campaign_ref="campaign/a")
+
+
+@pytest.mark.parametrize("who", ["service/table", "service/characters"])
+def test_the_interfaces_read_the_theme_without_a_grant(setup, actors, who):  # noqa: F811
+    access, _, owner = setup
+    interface = actors(who, campaigns={}, scopes=["codex:read"])
+    assert access.art_direction_theme(interface, COAST)["theme"] == CHARTER
+    access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    assert access.art_direction_theme(interface, COAST, campaign_ref="campaign/a") == {
+        "universe_id": COAST, "campaign_ref": "campaign/a", "theme": theme(SCIFI)}
+    for universe, campaign in (("universe/missing", None), (COAST, "campaign/unlinked")):
+        with pytest.raises(DomainError, match="^not_found$"):
+            access.art_direction_theme(interface, universe, campaign_ref=campaign)
+    with pytest.raises(DomainError, match="^forbidden$"):
+        access.art_direction_theme(actors(who, campaigns={}, scopes=["codex:write"]), COAST)
+
+
+@pytest.mark.parametrize("who", ["service/media", "service/gm-agents", "service/hub"])
+def test_other_services_need_their_usual_rights_for_the_theme(setup, actors, who):  # noqa: F811
+    access, _, owner = setup
+    access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    with pytest.raises(DomainError, match="^not_found$"):
+        access.art_direction_theme(actors(who, campaigns={}, scopes=["codex:read"]), COAST)
+
+
+def test_the_theme_follows_the_campaign_version(setup, actors):  # noqa: F811
+    access, _, owner = setup
+    gm = actors(campaigns={"campaign/a": "gm", "campaign/b": "gm", "campaign/v": "gm"})
+    table = actors("service/table", campaigns={}, scopes=["codex:read"])
+    access.set_art_direction(owner, COAST, art())
+    access.link_campaign(gm, COAST, "campaign/v", version_from="base")
+    access.set_art_direction(gm, COAST, art(interface={"accent": "#ff9f1c", "title_font": "Grenze Gotisch"}, expected_revision=1),
+                             campaign_ref="campaign/v")
+    for reader in (table, actors("user/player", campaigns={"campaign/v": "player"})):
+        assert access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"] == "Grenze Gotisch"
+    assert access.art_direction_theme(table, COAST, campaign_ref="campaign/a")["theme"]["title_font"] == "Cormorant SC"
+
+
+def test_the_table_and_the_players_see_the_same_theme_in_a_version_without_its_own_sheet(setup, actors):  # noqa: F811
+    """Version créée avant la fiche de base : elle prend celle de la base, pour la table comme pour le hub (jeton joueur)."""
+    access, _, owner = setup
+    gm = actors(campaigns={"campaign/a": "gm", "campaign/b": "gm", "campaign/v": "gm"})
+    access.link_campaign(gm, COAST, "campaign/v", version_from="base")  # version sans fiche
+    access.set_art_direction(owner, COAST, art(interface=SCIFI))
+    table = actors("service/table", campaigns={}, scopes=["codex:read"])
+    seen = {access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"]
+            for reader in (table, actors("user/player", campaigns={"campaign/v": "player"}), gm)}
+    # Les vues de la fiche disent la même chose (aperçu du Studio, vue joueur).
+    seen |= {access.get_art_direction(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"]
+             for reader in (actors("user/player", campaigns={"campaign/v": "player"}), gm)}
+    assert seen == {"Tektur"}
+
+
+def test_an_invalid_stored_interface_gives_the_charter(setup, actors):  # noqa: F811
+    """Fiche écrite avant le lot 6 avec une police hors liste et un accent illisible : police de la charte, accent voisin."""
+    from rpg_codex.domain.models import ArtDirection
+    access, _, owner = setup
+    access.set_art_direction(owner, COAST, art())
+    with access.repository.transaction() as session:
+        row = session.get(ArtDirection, COAST)
+        row.interface = {"accent": "#000000", "title_font": "Comic Sans MS"}
+        session.add(row)
+    seen = access.art_direction_theme(player(actors), COAST, campaign_ref="campaign/a")["theme"]
+    assert seen["title_font"] is None and seen["accent"] == conform("#000000")[0]
+
+
+def test_theme_route(http):  # noqa: F811
+    client, token, *_ = http
+    path = "/api/v1/universes/coast/art-direction"
+    assert client.put(path, json=GOTHIC | {"interface": SCIFI}).status_code == 200
+    table = {"Authorization": "Bearer " + token("service/table", scopes=["codex:read"], campaigns={})}
+    seen = client.get(path + "/theme", params={"campaign_ref": "campaign/a"}, headers=table)
+    assert seen.status_code == 200 and seen.json() == {"universe_id": COAST, "campaign_ref": "campaign/a", "theme": theme(SCIFI)}
+    assert "crypte" not in seen.text and "Gravure" not in seen.text
+    assert client.get(path + "/theme").json()["theme"] == theme(SCIFI)  # le créateur le lit aussi
+    media = {"Authorization": "Bearer " + token("service/media", scopes=["codex:read"], campaigns={})}
+    assert client.get(path + "/theme", headers=media).status_code == 404
+    refused = client.put(path, json=GOTHIC | {"interface": {"title_font": "Comic Sans MS"}, "expected_revision": 1})
+    assert refused.status_code == 422

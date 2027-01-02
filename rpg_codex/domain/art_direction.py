@@ -13,6 +13,10 @@ la tâche, rendu ici dans la vue MJ seulement.
 Lot 3 (DAU-12) : précision de style d'un PNJ, d'un lieu ou d'une scène, dans sa propre table (jamais dans les données de
 l'élément, qu'un joueur lit une fois révélé). Vue MJ seulement ; rpg-media la reçoit avec la partie « images » quand il
 génère l'élément (`subject_ref`). Une version de campagne a les siennes, copiées à sa création comme la fiche.
+
+Lot 6 (DAU-17 à DAU-20) : l'accent écrit est vérifié et, au besoin, remplacé par sa teinte voisine conforme ; la police
+des titres vient d'une liste fermée (domain/interface_theme.py). Chaque vue ajoute `theme`, tiré de l'interface seule, et
+`…/art-direction/theme` le rend aux interfaces des parties (rpg-table, rpg-characters, rpg-hub).
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
 from .identities import MediaRef
+from .interface_theme import TITLE_FONTS, conform, theme
 from .models import ArtDirection, CampaignUniverse, Entity, StylePrecision, UniverseTask, UniverseVersion, utc_now
 from .repository import DomainError, current_version_in_session
 from .schemas import SLUG, Localized, StrictModel
@@ -42,10 +47,12 @@ BOARD_ITEM = re.compile(r"^(npc|place|item|music-[0-7])$")
 ASSET_REF = re.compile(r"^media:asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # Seul compte qui lit la fiche pour générer (lot 1, DAU-5) : il n'en reçoit que la partie « images ».
 MEDIA_SERVICE = "service/media"
+# Interfaces qui lisent le thème d'une partie avec leur jeton de service, sans grant par univers (lot 6) : le thème seul.
+THEME_SERVICES = ("service/table", "service/characters")
 # Éléments qui prennent une précision de style (lot 3, DAU-12) : ceux dont rpg-media génère l'image.
 PRECISION_ELEMENT = re.compile(rf"^(npc|location|scene)/{SLUG}$")
 SUBJECT_REF = re.compile(rf"^codex:((?:npc|location|scene)/{SLUG})$")
-# Nom de police seul : il finira dans une règle CSS (lot 6, qui fixera la liste des polices libres, DAU-20).
+# Nom de police seul : il finit dans une règle CSS. L'écriture du créateur n'admet que la liste du lot 6 (DAU-20).
 FontName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$", max_length=60)]
 
 
@@ -92,6 +99,12 @@ class ArtDirectionSet(StrictModel):
     proposed: bool = False
     expected_revision: int | None = Field(default=None, ge=1)
 
+    @model_validator(mode="after")
+    def listed_font(self):
+        if self.interface.title_font is not None and self.interface.title_font not in TITLE_FONTS:
+            raise ValueError("title_font must be one of: " + ", ".join(TITLE_FONTS))
+        return self
+
 
 class ArtDirectionProposal(StrictModel):
     """Fiche proposée par l'architecte (lot 2, DAU-3) : jamais les notes du MJ, qui restent celles du créateur."""
@@ -113,13 +126,28 @@ class StylePrecisionSet(StrictModel):
 EMPTY = ArtDirectionSet().model_dump()
 
 
+def conform_interface(values):
+    """Accent remplacé par sa teinte voisine conforme (DAU-19), police hors liste retirée (proposition de l'IA) : ce qui
+    a changé, pour la réponse de l'écriture (`adjusted`, absent si rien n'a changé)."""
+    interface, adjusted = values["interface"], {}
+    if interface.get("accent") is not None:
+        applied, reasons = conform(interface["accent"])
+        if reasons:
+            adjusted["accent"] = {"requested": interface["accent"], "applied": applied, "reasons": reasons}
+        interface["accent"] = applied
+    if interface.get("title_font") is not None and interface["title_font"] not in TITLE_FONTS:
+        adjusted["title_font"] = {"requested": interface["title_font"], "applied": None, "reasons": ["not_listed"]}
+        interface["title_font"] = None
+    return {"adjusted": adjusted} if adjusted else {}
+
+
 def sheet(universe_id, row, effects_row):
     """Fiche complète ; une partie absente garde sa forme, vide : la charte commune s'applique."""
     style = style_view(effects_row)
     del style["revision"]
     parts = {part: (getattr(row, part) if row is not None else None) or EMPTY[part] for part in PARTS}
     return {"universe_id": universe_id, "status": (row.status if row is not None else None) or "none", **parts,
-            "effects": style, "revision": row.revision if row is not None else None}
+            "effects": style, "revision": row.revision if row is not None else None, "theme": theme(parts["interface"])}
 
 
 def board(session, universe_id):
@@ -174,10 +202,21 @@ class ArtDirectionMixin:
         with self.repository.transaction() as session:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             row = session.get(ArtDirection, universe_id)
+            shown = theme(self._theme_interface(session, universe_id, row))
             if mode != "full":
-                return {"universe_id": universe_id, "interface": (row.interface if row else None) or EMPTY["interface"]}
+                interface = (row.interface if row else None) or EMPTY["interface"]
+                return {"universe_id": universe_id, "interface": interface, "theme": shown}
             return {**sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id))),
-                    "board": board(session, universe_id)}
+                    "board": board(session, universe_id), "theme": shown}
+
+    def _theme_interface(self, session, universe_id, row):
+        """Interface d'où vient le thème : celle de la fiche, ou de la base pour une version de campagne sans fiche remplie
+        (même règle que `/theme` et `/generation`)."""
+        if row is None or row.status is None:
+            version = self._version_of(session, universe_id)
+            if version is not None:
+                row = session.get(ArtDirection, version.base_id)
+        return row.interface if row is not None and row.status is not None else None
 
     @routed
     def art_direction_board_asset(self, actor, universe_id, item, *, campaign_ref=None):
@@ -229,6 +268,7 @@ class ArtDirectionMixin:
                 row.updated_at = utc_now()
                 row.updated_by = actor.sub
             row.status = "proposed"
+            adjusted = conform_interface(values)  # police hors liste : celle de la charte, la planche se fait quand même
             for part in PARTS:
                 if part != "gm_notes":
                     setattr(row, part, values[part])
@@ -236,7 +276,7 @@ class ArtDirectionMixin:
             session.flush()
             view = sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id)))
             del view["gm_notes"]  # l'architecte ne lit jamais les notes du MJ
-            return {**view, "board": board(session, universe_id)}
+            return {**view, "board": board(session, universe_id), **adjusted}
 
     def art_direction_for_generation(self, actor, universe_id, *, campaign_ref=None, subject_ref=None):
         """Partie « images » et révision que rpg-media applique à chaque génération (lot 1, DAU-5 et DAU-8).
@@ -256,18 +296,7 @@ class ArtDirectionMixin:
         if campaign_ref is not None:
             self._campaign(campaign_ref)
         with self.repository.transaction() as session:
-            self.repository._universe(session, universe_id)
-            if self._version_of(session, universe_id) is not None:
-                raise DomainError("not_found")  # toujours l'univers de base, la version se trouve par la campagne
-            row, source, version = session.get(ArtDirection, universe_id), "universe", None
-            if campaign_ref is not None:
-                if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
-                    raise DomainError("not_found")
-                version = session.exec(select(UniverseVersion).where(
-                    UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
-                own = session.get(ArtDirection, version.universe_id) if version is not None else None
-                if own is not None and own.status is not None:
-                    row, source = own, "campaign"
+            row, source, version = self._service_sheet(session, universe_id, campaign_ref)
             filled = row is not None and row.status is not None
             sheet_view = {"universe_id": universe_id, "campaign_ref": campaign_ref, "source": source,
                           "status": row.status if filled else "none", "revision": row.revision if filled else None,
@@ -281,6 +310,43 @@ class ArtDirectionMixin:
             return {**sheet_view, "precision": None if own_precision is None else {
                 "element_id": element_id, "mode": own_precision.mode, "revision": own_precision.revision,
                 "text": own_precision.text}}
+
+    def _service_sheet(self, session, universe_id, campaign_ref):
+        """Fiche lue par un compte de service sans grant (media, interfaces) : `universe_id` est toujours l'univers de
+        base ; avec `campaign_ref` (campagne liée), celle de la version de la campagne si elle en a une remplie.
+        Rend (ligne, source, version)."""
+        self.repository._universe(session, universe_id)
+        if self._version_of(session, universe_id) is not None:
+            raise DomainError("not_found")  # toujours l'univers de base, la version se trouve par la campagne
+        row, source, version = session.get(ArtDirection, universe_id), "universe", None
+        if campaign_ref is not None:
+            if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
+                raise DomainError("not_found")
+            version = session.exec(select(UniverseVersion).where(
+                UniverseVersion.base_id == universe_id, UniverseVersion.campaign_ref == campaign_ref)).first()
+            own = session.get(ArtDirection, version.universe_id) if version is not None else None
+            if own is not None and own.status is not None:
+                row, source = own, "campaign"
+        return row, source, version
+
+    def art_direction_theme(self, actor, universe_id, *, campaign_ref=None):
+        """Thème d'une partie de l'univers (lot 6, DAU-17) : accent vérifié et police des titres, rien d'autre de la fiche.
+
+        Tout lecteur de l'univers dans ce contexte (un joueur compris) ; `service/table` et `service/characters` le lisent
+        sans grant, comme rpg-media la partie « images ». `universe_id` est l'univers de base ; avec `campaign_ref`, la
+        fiche de la version de la campagne si elle en a une remplie, sinon celle de la base (même règle que
+        `/generation`). Sans fiche ou fiche invalide : chaque valeur à `null`, la charte commune."""
+        self._actor(actor, "read")
+        if not (actor.token_use == "service" and actor.sub in THEME_SERVICES):
+            self.get_art_direction(actor, universe_id, campaign_ref=campaign_ref)  # droits de lecture du lecteur
+        if campaign_ref is not None:
+            self._campaign(campaign_ref)
+        with self.repository.transaction() as session:
+            # Même fiche pour tous les lecteurs d'une partie : une version de campagne sans fiche prend celle de la base,
+            # comme pour rpg-media ; la table et le hub montrent donc le même thème.
+            row, _, _ = self._service_sheet(session, universe_id, campaign_ref)
+            interface = row.interface if row is not None and row.status is not None else None
+        return {"universe_id": universe_id, "campaign_ref": campaign_ref, "theme": theme(interface)}
 
     # ---- précisions de style par élément (lot 3, DAU-12), vue MJ seulement ----
     def _precision_element(self, session, universe_id, element_id):
@@ -339,6 +405,7 @@ class ArtDirectionMixin:
             if value.proposed and row is not None and row.status == "modified":
                 raise DomainError("conflict")
             values = value.model_dump(mode="json")
+            adjusted = conform_interface(values)
             before = {part: (getattr(row, part) if row is not None and row.status is not None else None) or EMPTY[part]
                       for part in BOARD_PARTS}
             if row is None:
@@ -357,4 +424,4 @@ class ArtDirectionMixin:
             session.add(row)
             session.flush()
             return {**sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id))),
-                    "board": board(session, universe_id)}
+                    "board": board(session, universe_id), **adjusted}

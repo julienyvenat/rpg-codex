@@ -7,6 +7,7 @@ if not os.environ.get('CODEX_TEST_HUB_ROOT'):
     pytest.skip('Set CODEX_TEST_HUB_ROOT for real Studio SSO browser checks', allow_module_level=True)
 
 from playwright.sync_api import expect, sync_playwright
+from rpg_codex.domain.interface_theme import TITLE_FONTS, conform
 from tests.studio_browser_harness import PASSWORD, live_fixture
 
 
@@ -43,18 +44,26 @@ def test_creator_fills_reopens_and_empties_the_sheet(tmp_path):
         page.get_by_role('button', name='Ajouter une couleur', exact=True).click()
         page.get_by_label('Couleur 1', exact=True).fill('#112233')
         page.get_by_label('Accent propre à l’univers', exact=False).check()
-        page.get_by_label('Couleur d’accent', exact=True).fill('#8fd8ff')
-        page.get_by_label('Police des titres', exact=False).fill('Cormorant SC')
+        page.get_by_label('Couleur d’accent', exact=True).fill('#22d3ee')  # trop proche du cyan « bonus » (lot 6)
+        fonts = page.get_by_label('Police des titres', exact=True)
+        assert fonts.locator('option').all_inner_texts() == ['Celle de la charte (Cinzel)', *TITLE_FONTS]
+        fonts.select_option('Tektur')
         assert page.get_by_label('Couleur 1', exact=True).bounding_box()['height'] >= 44  # couleur visible et cliquable
         if shots:
             page.screenshot(path=shots + '/art-direction.png', full_page=True)
         page.get_by_role('button', name='Enregistrer', exact=True).click()
         expect(page.get_by_text('Modifiée par le créateur · révision 1')).to_be_visible()
+        applied = conform('#22d3ee')[0]
+        expect(page.locator('#status')).to_contain_text(
+            'Accent #22d3ee trop proche de la couleur de sens « bonus » : remplacé par la teinte voisine ' + applied)
+        if shots:
+            page.screenshot(path=shots + '/art-direction-adjusted.png', full_page=True)
         page.get_by_role('button', name='Univers', exact=True).click()
         opened()
         expect(page.get_by_label('Style des images · Français', exact=True)).to_have_value('Gravure sombre')
         expect(page.get_by_label('Couleur 1', exact=True)).to_have_value('#112233')
-        expect(page.get_by_label('Couleur d’accent', exact=True)).to_have_value('#8fd8ff')
+        expect(page.get_by_label('Couleur d’accent', exact=True)).to_have_value(applied)
+        expect(page.get_by_label('Police des titres', exact=True)).to_have_value('Tektur')
         page.get_by_label('Style des images · Français', exact=True).fill('')
         page.get_by_role('button', name='Retirer la couleur 1', exact=True).click()
         page.get_by_label('Accent propre à l’univers', exact=False).uncheck()
