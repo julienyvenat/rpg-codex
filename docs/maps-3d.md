@@ -115,8 +115,8 @@ La vue d'une carte 3D porte `scene3d` :
 l'image : `no-store`, `ETag`, `nosniff` ; `scene.blend` en pièce jointe), au créateur, au MJ et aux services délégués.
 Un joueur (ou `projection=players`) reçoit `not_found` pour tout fichier, ambiances comprises : l'image complète montre le
 non-exploré et la pièce derrière une porte secrète. Pour la même raison, `GET …/image` d'une carte 3D lui répond
-`not_found`, sauf sur une carte à zones, voilée hors des terres connues comme une carte 2D (MO-2). Une carte 2D de combat
-n'a pas encore cette règle.
+`not_found` (son `image_url` reste dans la vue), sauf sur une carte de région ou du monde à zones, voilée hors des terres
+connues comme une carte 2D (MO-2). Une carte 2D de combat n'a pas encore cette règle.
 
 ## Droits sur les modèles et textures (DC-22)
 

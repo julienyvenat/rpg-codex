@@ -252,6 +252,18 @@ def test_scene_control_render_and_gm_layers_never_reach_a_player(http, actors):
         access.map_file(actors('user/stranger', campaigns={}), U, 'map/salle', 'ambiances/jour.webp')
 
 
+def test_zones_on_a_3d_combat_map_do_not_give_its_image_to_a_player(setup, actors):
+    """Une zone connue d'une carte de combat montrerait tout, pièce derrière une porte secrète comprise (YVE-563)."""
+    from rpg_codex.domain.maps import AreasUpdate
+    access, _, owner = setup
+    made = access.import_map_3d(owner, U, Map3DImport(**package(visibility='players')))
+    access.set_map_areas(owner, U, 'map/salle', AreasUpdate(expected_revision=made['revision'], areas=[
+        {'id': 'tout', 'c': [0, 0, 1, 0, 1, 1, 0, 1], 'known': True}]))
+    access.link_campaign(owner, U, 'campaign/a')
+    with failure('not_found'):
+        access.map_image(player(actors), U, 'map/salle', campaign_ref='campaign/a')
+
+
 def test_the_scene_file_downloads_as_an_attachment_for_the_creator(http):
     client, token, access, membership, owner = http
     client.post('/api/v1/universes/coast/maps/3d', json=package())
