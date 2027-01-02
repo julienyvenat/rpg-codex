@@ -108,7 +108,7 @@ télé) obtient la vue exacte des joueurs avec `projection=players` (REST) ou `v
 
 **Image** : un joueur reçoit, pour une carte qui a des zones, l'image **voilée côté serveur** hors des zones `known` et
 `visited` (réduction à 1/128 puis voile clair à 75 % : le détail des terres inconnues et entendues n'est jamais envoyé ;
-MO-2), côté le plus long borné à 2048 px ; une carte sans zone est servie entière. `?size=512|1024|2048` réduit le côté le plus long pour le téléphone (taille
+MO-2), côté le plus long borné à 2048 px ; une carte du monde ou de région sans zone est servie entière. L'image d'une carte de combat (niveau `place`, le niveau par défaut d'une carte importée), en 2D comme en 3D, n'est jamais servie à un joueur ni en `projection=players` (`not_found`, même avec des zones connues) : elle montre le non-exploré et la pièce derrière une porte secrète ; seule la table, qui tient le brouillard, la lui montre (YVE-563, YVE-564). La carte du monde de la table affiche alors ses lieux et zones sur un fond neutre. `?size=512|1024|2048` réduit le côté le plus long pour le téléphone (taille
 gardée si l'image est plus petite) ; l'`ETag` suit l'image servie. Les images calculées sont gardées en mémoire (64 Mio
 au plus), deux calculs à la fois au plus.
 

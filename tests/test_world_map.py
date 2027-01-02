@@ -103,6 +103,61 @@ def test_world_map_links_regions_and_players_see_only_known_lands(http, actors):
     assert [(area['id'], area['state']) for area in full['areas']] == [('royaume', 'known'), ('nord', 'visited')]
 
 
+def test_a_player_never_gets_the_image_of_a_2d_combat_map(http, actors):
+    """Carte 2D de combat (niveau « place ») : son image montre les pièces non explorées et celle derrière la porte
+    secrète. Seule la table, qui tient le brouillard, la sert au joueur ; le codex ne la donne qu'au MJ et à la table,
+    même ouverte depuis une terre connue ou couverte d'une zone connue (YVE-564)."""
+    from rpg_codex.domain.maps import WallsUpdate
+    client, token, access, membership, owner = http
+    world(access, owner)
+    access.create_entity(owner, visible('crypte', name={'en': 'Crypt', 'fr': 'Crypte'}, visibility='players'))
+    access.import_map(owner, U, MapImport(id='map/crypte', name={'fr': 'La crypte'}, image_base64=b64(painted()),
+                                          level='place', visibility='players'))
+    access.set_map_walls(owner, U, 'map/crypte', WallsUpdate(expected_revision=1, walls=[
+        {'id': 'd-1', 'kind': 'door', 'c': [0.5, 0, 0.5, 1], 'secret': True}]))
+    access.set_map_areas(owner, U, 'map/crypte', AreasUpdate(expected_revision=2, areas=[
+        {'id': 'tout', 'c': [0, 0, 1, 0, 1, 1, 0, 1], 'known': True}]))
+    access.set_map_areas(owner, U, 'map/royaume', AreasUpdate(expected_revision=1, areas=[
+        {'id': 'crypte', 'c': WEST, 'location_id': 'location/crypte', 'map_id': 'map/crypte', 'known': True}]))
+    reader = player(actors)
+    gm = actors('user/gm', campaigns={'campaign/a': 'gm'})
+    access.grant_gm(owner, U, 'user/gm', can_edit=False)
+    service = actors('service/table', campaigns={'campaign/a': 'gm'})
+    access.grant_service(owner, U, 'service/table', 'campaign/a', ['read'])
+    # Le joueur voit la carte (nom, lieux, zones), jamais ses murs ni son image.
+    seen = access.get_map(reader, U, 'map/crypte', campaign_ref='campaign/a')
+    assert seen['level'] == 'place' and seen['parent'] == {'map_id': 'map/royaume', 'area_id': 'crypte'}
+    assert 'walls' not in seen and 'secret' not in json.dumps(seen)
+    for size in (None, 512):
+        with failure('not_found'):
+            access.map_image(reader, U, 'map/crypte', campaign_ref='campaign/a', size=size)
+        with failure('not_found'):
+            access.map_image(gm, U, 'map/crypte', campaign_ref='campaign/a', projection='players', size=size)
+    # Le MJ et la table (jeton de service délégué) gardent l'image complète.
+    full = access.map_image(owner, U, 'map/crypte')[0]
+    assert access.map_image(gm, U, 'map/crypte', campaign_ref='campaign/a')[0] == full
+    assert access.map_image(service, U, 'map/crypte', campaign_ref='campaign/a')[0] == full
+    # Sans zone ni carte parente, même réponse ; les cartes du monde et de région restent servies (MO-2).
+    access.set_map_areas(owner, U, 'map/crypte', AreasUpdate(expected_revision=3, areas=[]))
+    access.set_map_areas(owner, U, 'map/royaume', AreasUpdate(expected_revision=2, areas=[]))
+    assert access.get_map(reader, U, 'map/crypte', campaign_ref='campaign/a')['parent'] is None
+    # Joueur, en REST (image, réduite ou non, et vue exacte des joueurs demandée par le MJ) et en MCP.
+    client.headers['Authorization'] = 'Bearer ' + token('user/player', campaigns={'campaign/a': 'player'})
+    for size in ({}, {'size': 512}, {'size': 2048}):
+        answer = client.get('/api/v1/universes/coast/maps/crypte/image', params={'campaign_ref': 'campaign/a', **size})
+        assert answer.status_code == 404, size
+    assert client.get('/api/v1/universes/coast/maps/royaume/image', params={'campaign_ref': 'campaign/a'}).status_code == 200
+    assert client.get('/api/v1/universes/coast/maps/monde/image', params={'campaign_ref': 'campaign/a'}).status_code == 200
+    mcp = ok(call(client, 'get_map', {'universe_id': U, 'map_id': 'map/crypte', 'campaign_ref': 'campaign/a'}))
+    assert 'walls' not in mcp and 'secret' not in json.dumps(mcp)
+    client.headers['Authorization'] = 'Bearer ' + token('user/gm', campaigns={'campaign/a': 'gm'})
+    answer = client.get('/api/v1/universes/coast/maps/crypte/image',
+                        params={'campaign_ref': 'campaign/a', 'projection': 'players'})
+    assert answer.status_code == 404
+    answer = client.get('/api/v1/universes/coast/maps/crypte/image', params={'campaign_ref': 'campaign/a'})
+    assert answer.status_code == 200 and answer.content == full
+
+
 def test_secret_places_are_never_sent_and_heard_places_are_approximate(http, actors):
     client, token, access, membership, owner = http
     world(access, owner)
