@@ -597,8 +597,8 @@ def correct_prepared_element(slug: Slug, element_slug: Slug, patch: PreparedCorr
 def delete_prepared_element(slug: Slug, element_slug: Slug, expected_revision: Annotated[int, Query(ge=1)], who: Actor,
                             service: Access, campaign_ref: Campaign = None) -> Response:
     """Supprime un marchand préparé par la créatrice ; tout autre élément préparé se corrige ou se regénère."""
-    service.delete_prepared_element(who, uid(slug), 'prepared/' + element_slug, expected_revision,
-                                    campaign_ref=campaign_ref)  # type: ignore[attr-defined]
+    service.delete_prepared_element(  # type: ignore[attr-defined]
+        who, uid(slug), 'prepared/' + element_slug, expected_revision, campaign_ref=campaign_ref)
     return Response(status_code=204)
 
 
