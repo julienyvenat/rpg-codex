@@ -218,7 +218,7 @@
      "title": {"fr": "Le pupitre d'ambiance", "en": "The ambiance desk"},
      "feature": {"fr": "L'hôte change la musique et lance un bruitage", "en": "The host changes the music and plays a sound effect"},
      "cdc": ["JDR 4.0 - CDC Pupitre d'ambiance"]},
-    {"id": "vision", "scene_id": "scene/la-porte", "enabled": true, "minutes": 2,
+    {"id": "vision", "scene_id": "scene/la-porte", "enabled": true, "minutes": 1,
      "title": {"fr": "Murs et lumière", "en": "Walls and light"},
      "feature": {"fr": "La porte bloque la vue, la lanterne n'éclaire qu'autour d'elle", "en": "The door blocks sight, the lantern only lights its surroundings"},
      "cdc": ["JDR 4.0 - CDC Murs, portes, vision et éclairage"]},
@@ -293,7 +293,11 @@
     {"id": "partage-univers", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
      "title": {"fr": "Un univers partagé", "en": "A shared universe"},
      "feature": {"fr": "Partage d'univers : « L'Archipel des Vents » (univers de test créé par la recette) partagé par un lien, sans le scénario que son créateur garde ; le créateur joueur chez l'ami n'y voit que la vue joueur ; partage retiré sans toucher la campagne en cours ; deux campagnes dans un même monde, conflit tranché par le créateur, nouvelle et rumeur chez l'autre ; un contributeur propose, la co-créatrice valide, historique et crédits", "en": "Universe sharing: “The Wind Archipelago” (test universe created by the acceptance run) shared through a link, without the scenario its creator keeps; the creator, a player at the friend's table, only gets the player view; sharing withdrawn without touching the running campaign; two campaigns in one world, a conflict settled by the creator, news and rumour on the other side; a contributor proposes, the co-creator accepts, history and credits"},
-     "cdc": ["JDR 4.0 - CDC Partage d'univers, monde partagé et co-création"]}
+     "cdc": ["JDR 4.0 - CDC Partage d'univers, monde partagé et co-création"]},
+    {"id": "cartes-3d", "scene_id": "scene/le-phare", "enabled": true, "minutes": 1,
+     "title": {"fr": "Des cartes en 3D", "en": "3D maps"},
+     "feature": {"fr": "Décors et cartes de combat en 3D : un créateur sans Blender a une carte 2D de secours avant la scène ; avec Claude et Blender, sa crypte arrive en 3D (murs, porte secrète, lumières tirés de la scène) ; à la table, la nuit affiche l'ambiance nuit et la porte secrète n'existe pour personne avant sa découverte ; une clairière découpée dans la carte de région en garde la géographie", "en": "3D scenery and combat maps: a creator without Blender gets a fallback 2D map before the scene; with Claude and Blender, their crypt arrives in 3D (walls, secret door, lights taken from the scene); at the table, night shows the night ambiance and the secret door exists for nobody before it is found; a glade cut out of the region map keeps its geography"},
+     "cdc": ["JDR 4.0 - CDC Décors et cartes de combat en 3D"]}
   ],
   "characters": [
     {"id": "guerriere-naine", "name": "Brunhild",
