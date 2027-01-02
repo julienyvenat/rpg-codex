@@ -106,13 +106,17 @@ La vue d'une carte 3D porte `scene3d` :
 - créateur, co-créateurs, MJ autorisé, comptes de service délégués (table, MJ IA) : `grid`, `image`, `ambiances`
   (`name`, `url`, `sha256`, taille), `layers` (élément, type, id, état, départ, emprise, visibilité, secret, fichier par
   ambiance), `kit`, `scene` (`url`, `sha256`, taille), `control_render`, `rights`, `report` ;
-- joueur (et `projection=players`) : `grid`, `image`, `ambiances` et les seuls calques `all` non secrets ; jamais la
-  scène, le rendu de contrôle, un calque MJ, un calque de porte secrète, le rapport, les droits ni l'auteur. La table
-  enverra le calque d'une porte secrète après sa découverte (lot 2).
+- joueur (et `projection=players`) : `grid`, `image` et le nom et la taille des `ambiances` ; aucune adresse de fichier,
+  aucun calque (leur emprise placerait les portes et éléments d'une pièce inexplorée), ni la scène, le rendu de contrôle,
+  le rapport, les droits ou l'auteur. La table, qui tient le brouillard, lui sert l'image et les calques qu'il voit
+  (`rpg-table/docs/maps-3d.md`, YVE-563).
 
 `GET /universes/{slug}/maps/{map_slug}/files/{chemin}` sert un fichier de la version courante (mêmes en-têtes que
-l'image : `no-store`, `ETag`, `nosniff` ; `scene.blend` en pièce jointe). Un joueur reçoit `not_found` pour tout fichier
-hors des ambiances et des calques montrables, et pour toute carte qu'il ne voit pas.
+l'image : `no-store`, `ETag`, `nosniff` ; `scene.blend` en pièce jointe), au créateur, au MJ et aux services délégués.
+Un joueur (ou `projection=players`) reçoit `not_found` pour tout fichier, ambiances comprises : l'image complète montre le
+non-exploré et la pièce derrière une porte secrète. Pour la même raison, `GET …/image` d'une carte 3D lui répond
+`not_found` (son `image_url` reste dans la vue), sauf sur une carte de région ou du monde à zones, voilée hors des terres
+connues comme une carte 2D (MO-2). Une carte 2D de combat n'a pas encore cette règle.
 
 ## Droits sur les modèles et textures (DC-22)
 

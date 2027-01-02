@@ -192,3 +192,19 @@ def test_a_region_link_sent_to_a_one_time_address_is_kept_and_checked(http):
     kept = client.get('/api/v1/universes/coast/maps/vallee').json()
     assert (kept['revision'], kept['level'], kept['version']) == (region['revision'], 'region', 1)
     assert kept['origin']['last_rejected']['problems'][0]['path'] == 'carte.json.region'
+
+
+def test_a_player_gets_the_region_image_veiled_by_known_lands_and_never_its_files(setup, actors):
+    """YVE-563 : une carte 3D à zones se voile comme une carte 2D (terres connues, MO-2) ; ses ambiances brutes jamais."""
+    from rpg_codex.domain.maps import AreasUpdate
+    access, _, owner = setup
+    made = access.import_map_3d(owner, U, package('vallee', visibility='players'))
+    access.set_map_areas(owner, U, 'map/vallee', AreasUpdate(expected_revision=made['revision'], areas=[
+        {'id': 'ouest', 'c': [0, 0, 0.5, 0, 0.5, 1, 0, 1], 'known': True},
+        {'id': 'est', 'c': [0.5, 0, 1, 0, 1, 1, 0.5, 1]}]))
+    access.link_campaign(owner, U, 'campaign/a')
+    full = access.map_image(owner, U, 'map/vallee')[0]
+    veiled, mime, _ = access.map_image(player(actors), U, 'map/vallee', campaign_ref='campaign/a')
+    assert veiled != full and mime.startswith('image/')
+    with failure('not_found'):
+        access.map_file(player(actors), U, 'map/vallee', 'ambiances/jour.webp', campaign_ref='campaign/a')
