@@ -462,6 +462,9 @@ class RandomTable(Versioned, table=True):
     status: str = Field(max_length=20)
     author_sub: str = Field(max_length=200)
     updated_by: str = Field(max_length=200)
+    # Table personnelle (TA-13) : sa campagne ; elle n'existe que pour son auteur et les services de cette campagne. Vide : table
+    # de l'univers, qui se partage et se copie avec lui.
+    campaign_ref: str | None = Field(default=None, max_length=200)
 
 
 class MusicRequest(Versioned, table=True):  # type: ignore[call-arg]

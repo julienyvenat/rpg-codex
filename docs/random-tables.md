@@ -19,6 +19,7 @@ Table `codex_random_table` (schéma **v21**, migration `rpg-codex migrate` ; v22
 | `rows` | 1000 au plus : `id`, `label {fr, en}`, `ref` (`codex:<type>/<slug>` ou `rules:<type>/<slug>`), `weight` **ou** `range [de, à]`, `table` (renvoi : `random-table/<slug>` de l'univers ou `rules:random_table/<slug>` de base), `levels {min, max}` (niveau du groupe), `themes` (thèmes sensibles de la ligne, liste de « Mes limites » de rpg-hub : une ligne dont un thème est sur la ligne d'un joueur n'est jamais tirée, rpg-rules l'écarte via `action.lines`) |
 | `origin` | `ai` (jeton de service ou passerelle Claude) ou `gm` (créateur, co-créateur, MJ) ; fixée à la création |
 | `status` | `proposed` (écrite par l'IA) ou `corrected` (écrite ou corrigée par une personne) |
+| `campaign_ref` | vide : **table de l'univers** ; renseigné : **table personnelle** du MJ auteur, dans cette campagne (schéma **v36**, TA-13). Exposé avec `personal` (booléen) |
 | `author_sub`, `updated_by`, `revision` | auteur, dernier éditeur, révision (`expected_revision` à chaque écriture) |
 
 Refusé dès l'écriture (`validation_error`), comme rpg-rules le refuserait : ligne sans texte, référence ni renvoi ; id de
@@ -34,6 +35,24 @@ enregistrable (brouillon) : au tirage, rpg-rules prévient le MJ (`table_empty`)
   écriture). Une personne qui modifie une table la passe à `corrected` ; l'IA qui la modifie, à `proposed`.
 - Les tables appartiennent à l'univers de base : une campagne qui joue sur sa propre version de l'univers lit celles de
   la base (avec `campaign_ref`).
+
+## Tables personnelles et partage (TA-13, v1.1)
+
+- **Table de l'univers** (par défaut) : elle se partage avec l'univers, au même niveau. La campagne du membre qui reçoit
+  l'univers la lit ; sa copie à soi l'emporte (mêmes lignes, origine, statut, auteur ; révision de départ gardée). Comme les
+  autres données de l'univers (`HIDDEN_BY`), une table dont une ligne nomme (`ref`) un élément d'un scénario qu'il n'a pas
+  reçu n'existe pas pour lui : ni lue, ni tirée, ni copiée.
+- **Table personnelle** : créée avec `"personal": true` **et** `campaign_ref` (sinon `validation_error`), par une personne
+  qui écrit les tables (jamais l'IA : `forbidden` ; une proposition de l'architecte qui en contient une : `validation_error`).
+  Elle n'existe que pour son auteur lisant avec sa campagne, et pour les services de cette campagne (table de jeu, MJ IA),
+  qui la lisent et la tirent pour lui sans l'écrire (`forbidden`). Pour tous les autres, créateur de l'univers compris :
+  `not_found` en lecture, écriture et tirage, absente des listes, de la matière de l'architecte et des copies ; un renvoi
+  vers elle se comporte comme un renvoi vers une table supprimée (`conflict`, rien n'est tiré). Un id déjà pris par une
+  table personnelle donne `conflict` à la création : seuls ceux qui écrivent l'univers peuvent le constater.
+- **Tables existantes** (avant la migration 36) : elles restent des tables de l'univers (`campaign_ref` vide). Rien n'est
+  supprimé ni caché : tous ceux qui lisent l'univers les lisaient déjà.
+- Une table ne change pas de nature après sa création. Le MJ d'une campagne qui joue un univers reçu n'écrit aucune table
+  sur l'univers de base, personnelle comprise.
 
 ## Tirage
 

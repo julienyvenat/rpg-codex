@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapFile, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -51,6 +51,7 @@ MIGRATION_TABLES = {
     33: (),  # direction artistique, lot 2 (DAU-9) : tâche « art_direction » (proposition de la fiche, planche de référence)
     34: ("codex_map_file",),  # cartes 3D, lot 1 (DC-1, DC-3 à DC-5) : voie, version, auteur, fichiers du paquet
     35: ("codex_campaign_maps", "codex_map_snapshot"),  # cartes 3D, lot 3 (DC-17) : versions épinglées par campagne
+    36: (),  # tables personnelles du MJ, CDC Tables aléatoires v1.1 (TA-13) : les tables existantes restent de l'univers
 }
 
 
@@ -674,6 +675,15 @@ def _maps_3d_v34(connection):
     connection.exec_driver_sql("DROP TABLE _backup_codex_map_place")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Migration 36 (CDC « Tables aléatoires » v1.1, TA-13) : campagne d'une table personnelle. Les tables existantes la gardent
+# vide : elles restent des tables de l'univers, lues comme avant par tous ceux qui lisent l'univers ; rien n'est caché.
+# ---------------------------------------------------------------------------------------------------------------------
+def _personal_tables_v36(connection):
+    if "campaign_ref" not in {value["name"] for value in inspect(connection).get_columns("codex_random_table")}:
+        connection.exec_driver_sql("ALTER TABLE codex_random_table ADD COLUMN campaign_ref VARCHAR(200)")
+
+
 def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
     if type(target_version) is not int or not 1 <= target_version <= SCHEMA_VERSION:
         raise ValueError("Unsupported target schema version")
@@ -736,6 +746,8 @@ def migrate(engine, *, target_version=SCHEMA_VERSION) -> int:
                 _task_kinds(connection)  # tâche « art_direction » (CDC Direction artistique par univers, lot 2)
             elif version == 34:
                 _maps_3d_v34(connection)
+            elif version == 36:
+                _personal_tables_v36(connection)
             else:
                 if version == 4:
                     if connection.dialect.name == "postgresql":

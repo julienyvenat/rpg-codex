@@ -661,7 +661,7 @@ async function showTables(){const node=content('Tables aléatoires'),generation=
  for(const [category,label]of Object.entries(tableCategories)){const items=rows.filter(row=>row.category===category);if(!items.length)continue;
   const group=el('section',undefined,'review-group');group.append(el('h3',label));const ul=el('ul',undefined,'list');
   for(const row of items){const li=el('li');const name=title(row);li.append(el('strong',name));
-   li.append(el('span',row.origin==='ai'?'IA':'MJ','badge'+(row.origin==='ai'?' gm':'')),el('span',tableStatuses[row.status],'badge'+(row.status==='corrected'?' kept':'')),
+   li.append(el('span',row.origin==='ai'?'IA':'MJ','badge'+(row.origin==='ai'?' gm':'')),...(row.personal?[el('span','Personnelle','badge')]:[]),el('span',tableStatuses[row.status],'badge'+(row.status==='corrected'?' kept':'')),
     el('span',row.rows.length+' ligne(s)'+(row.dice?' · d'+row.dice.faces:' · poids'),'muted'));
    const actions=el('div',undefined,'actions');actions.append(named(button('Essayer',()=>tryTable(row)),'Essayer · '+name));
    if(edit){actions.append(named(button('Modifier',()=>editTable(row)),'Modifier · '+name),
@@ -686,6 +686,9 @@ function editTable(row){const node=content(row?'Table · '+title(row):'Nouvelle 
  if(row?.origin==='ai'&&row.status==='proposed')node.append(el('p','Proposée par l’IA : enregistrer vos corrections la passe à « corrigée ».','muted'));
  const name=localized('Nom',row?.name,form,true);let slug=null;
  if(!row){slug=input('Identifiant','',form);advancedId(slug,form);}
+ // TA-13 : une table personnelle reste à vous, dans cette campagne ; les autres se partagent et se copient avec l'univers.
+ const personal=!row&&S.campaign?check('Table personnelle : pour moi seul, dans cette campagne (jamais partagée ni copiée avec l’univers)',false,form):null;
+ if(row?.personal)form.append(el('p','Table personnelle : vous seul la voyez, dans cette campagne.','muted'));
  const category=select(Object.entries(tableCategories),row?.category||'other',false);field('Catégorie',category,form);
  const mode=select([['weight','Poids de chaque ligne'],['dice','Plages d’un dé']],row?.dice?'dice':'weight',false);field('Tirage',mode,form);
  const faces=el('input');faces.type='number';faces.min='2';faces.max='1000';faces.value=row?.dice?.faces??6;field('Faces du dé',faces,form);
@@ -724,7 +727,7 @@ function editTable(row){const node=content(row?'Table · '+title(row):'Nouvelle 
    if(next<=dice.faces)problems.push('Les plages s’arrêtent à '+(next-1)+' : les faces '+next+' à '+dice.faces+' ne sont couvertes par aucune ligne.');}
   errors.replaceChildren(...problems.map(text=>el('li',text)));if(problems.length){status('Corrigez les points signalés sous les lignes.',true);return;}
   if(row)await api(base()+'/random-tables/'+tableSlug(row.id)+query(),{method:'PATCH',json:{expected_revision:row.revision,name:names,category:category.value,...(dice?{dice}:{no_dice:true}),rows:built}});
-  else{assignId(slug,names.fr||names.en);await api(base()+'/random-tables'+query(),{method:'POST',json:{id:'random-table/'+slug.value,name:names,category:category.value,...(dice?{dice}:{}),rows:built}});}
+  else{assignId(slug,names.fr||names.en);await api(base()+'/random-tables'+query(),{method:'POST',json:{id:'random-table/'+slug.value,name:names,category:category.value,...(dice?{dice}:{}),rows:built,...(personal?.checked?{personal:true}:{})}});}
   clean();status('Table enregistrée.');await navigate('tables');},'Enregistrer la table');}
 
 // ---------- Bibliothèque musicale de l'univers (CDC Musique générée en local, lot 2 : MG-4, MG-5, MG-10) ----------
