@@ -177,7 +177,8 @@ class RestyleMixin:
             current, views = self._restyle_view(session, universe_id, items, used)
         count = sum(view["selected_by_all"] for view in views)
         return {"universe_id": universe_id, "revision": current, "revisions_known": used is not None, "items": views,
-                "all_previous": {"count": count, "estimated_seconds": count * SECONDS_PER_IMAGE}}
+                "all_previous": {"count": count, "estimated_seconds": count * SECONDS_PER_IMAGE,
+                                 "seconds_per_image": SECONDS_PER_IMAGE}}
 
     def regenerate_art_direction_images(self, actor, universe_id, value: Regenerate, *, revisions=None, campaign_ref=None):
         """Relance les images cochées et, avec `all_previous`, celles au style précédent (DAU-13 à DAU-15)."""

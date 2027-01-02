@@ -125,7 +125,8 @@ def test_the_studio_lists_the_universe_images_with_their_previous_style_marker(u
     assert items["map:map/world"]["image"] == "maps/world/image"
     corrected = {key for key, item in items.items() if item["corrected"]}
     assert corrected == {"npc_portrait:npc/sailor", f"scene_image:{ids['encounter']}", "map:map/cave"}
-    assert seen["all_previous"] == {"count": 4, "estimated_seconds": 4 * SECONDS_PER_IMAGE}
+    assert seen["all_previous"] == {"count": 4, "estimated_seconds": 4 * SECONDS_PER_IMAGE,
+                                   "seconds_per_image": SECONDS_PER_IMAGE}
 
 
 def test_a_changed_precision_marks_the_image_of_its_element(universe):
