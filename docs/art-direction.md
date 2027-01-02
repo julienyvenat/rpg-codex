@@ -108,7 +108,7 @@ précision (§7). Aucune vue joueur, aucun outil MCP ne la rend.
   une première précision, sinon la révision lue (`conflict`).
 - L'élément doit exister (`not_found`). Un joueur reçoit `forbidden`, un membre sans lien avec l'univers `not_found`.
 - Écrire une précision ne relance aucune génération : elle s'applique à la prochaine image de l'élément (relance des
-  identités ou de l'élément préparé). Le choix des images à regénérer vient au lot 4.
+  identités ou de l'élément préparé, ou choix des images à regénérer, lot 4 ci-dessous).
 - Version de campagne : comme la fiche, elle part des précisions de son origine à sa création, puis garde les siennes.
   Une campagne partagée ne reçoit pas celles des éléments retenus, ni la copie à soi d'un univers reçu (PU-14), qui
   reprend celles des éléments reçus. L'archive d'univers ne les contient pas. Supprimer l'élément supprime sa précision.
@@ -123,6 +123,49 @@ rpg-media la reçoit en lisant la fiche pour générer : `GET …/art-direction/
 
 `precision` vaut `null` sans précision, ou pour un élément inconnu (la fiche reste lue) ; sans `subject_ref`, la réponse
 du lot 1 ne change pas. Une précision s'applique même quand la fiche est vide. `subject_ref` mal formé : `validation_error`.
+
+## Changement de style : choix des images à regénérer (lot 4)
+
+Après un changement de fiche, le Studio (écran « Direction artistique », section « Images de l'univers ») montre les images
+de l'univers de base et le créateur choisit celles à regénérer, ou lance « Tout regénérer » (DAU-13 à DAU-15).
+
+| REST (vue MJ de l'univers de base ; `campaign_ref` : `forbidden`) | |
+| --- | --- |
+| `GET /api/v1/universes/{slug}/art-direction/images` | images, repères, nombre et temps estimé de « Tout regénérer » |
+| `POST /api/v1/universes/{slug}/art-direction/regenerate` | `{"ids": ["npc_portrait:npc/keeper"], "all_previous": false}` |
+| `GET …/art-direction/images/location_image/location/{lieu}/file` | image d'un lieu, relayée depuis rpg-media |
+
+```json
+{"universe_id": "universe/brumes", "revision": 3, "revisions_known": true,
+ "all_previous": {"count": 2, "estimated_seconds": 120, "seconds_per_image": 60},
+ "items": [{"id": "npc_portrait:npc/keeper", "kind": "npc_portrait", "target_id": "npc/keeper", "name": {"fr": "Gardien"},
+            "detail": null, "image": "identities/npc/keeper/media/portrait/confirmed", "corrected": false, "state": null,
+            "revision": 2, "previous_style": true, "precision_changed": false, "selected_by_all": true}]}
+```
+
+- Images listées : portrait de chaque PNJ et type de créature (le confirmé, sinon le dernier candidat), image de chaque lieu
+  (résultat de sa tâche), images des scènes préparées et cartes de rencontre (hors improvisées), cartes générées. `image` :
+  chemin de son fichier sous `/api/v1/universes/{slug}/`. Hors liste : planche de référence (refaite à chaque changement
+  important), couverture, images de référence, portraits des prêts-à-jouer et des joueurs (proposés à chaque joueur au
+  lot 5, jamais regénérés d'ici).
+- `revision` : révision de la fiche avec laquelle rpg-media a fait l'image (DAU-8), lue en une requête
+  (`POST /api/v1/assets/art-directions` de rpg-media, réservée au compte `service/codex`). `previous_style` : ce n'est
+  plus la révision courante (une image faite sous la charte alors qu'une fiche existe l'est aussi) ; `precision_changed` :
+  la précision de style de son élément a changé depuis. rpg-media injoignable : `revisions_known: false`, repères à `null`,
+  rien n'est compté ni relancé par « Tout regénérer ».
+- `corrected` (DAU-15) : élément préparé corrigé à la main (PS-6), portrait confirmé importé par le créateur (sans prompt),
+  carte générée qui porte des murs ou des lumières. `all_previous` ne le relance jamais : seulement s'il est dans `ids`.
+- `state` : `queued` ou `in_progress` (déjà relancée : écartée avec la raison `pending`), `error` (dernière génération en
+  échec), sinon `null`. Réponse : `{"launched": [...], "skipped": [{"id": "...", "reason": "pending|not_found|..."}]}`.
+- Relances (§7 Coût et charge GPU) : portrait et lieu remettent leur tâche en file, une image de scène repasse comme
+  « Regénérer » de l'élément (PS-6), toutes avec la raison `restyle` ; rpg-gm-agents soumet alors ses images à rpg-media en
+  priorité `background`, servie après les autres et retenue pendant une partie sur le PC de calcul. Une carte repart en job
+  `universe-maps` pour le créateur (jeton utilisateur seulement) ; sa nouvelle image remplace l'ancienne à la lecture
+  suivante de la liste, avec ses lieux placés, murs et lumières ; job en échec : l'ancienne reste (`state: error`).
+- Temps estimé : 60 s par image, un ordre de grandeur du PC de calcul, affiché « environ ».
+- Version de campagne : les images de l'univers suivent la fiche et les précisions de l'univers de base (préparation et
+  identités ne passent pas la campagne à rpg-media) ; celles d'une version ne servent qu'aux images demandées en partie
+  (MJ, MJ IA). Le Studio le dit dans cet écran et sous « Précision de style ».
 
 ## Stockage
 
