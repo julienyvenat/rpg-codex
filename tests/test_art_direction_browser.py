@@ -56,6 +56,8 @@ def test_creator_fills_reopens_and_empties_the_sheet(tmp_path):
         applied = conform('#22d3ee')[0]
         expect(page.locator('#status')).to_contain_text(
             'Accent #22d3ee trop proche de la couleur de sens « bonus » : remplacé par la teinte voisine ' + applied)
+        if shots:
+            page.screenshot(path=shots + '/art-direction-adjusted.png', full_page=True)
         page.get_by_role('button', name='Univers', exact=True).click()
         opened()
         expect(page.get_by_label('Style des images · Français', exact=True)).to_have_value('Gravure sombre')
