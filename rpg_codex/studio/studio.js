@@ -259,9 +259,63 @@ const prepTones={calme:'Calme',tension:'Tension',mystere:'Mystère',victoire:'Vi
 function prepTone(row,card,name,owner){const data=row.data||{};if(!S.context.can_edit||row.status==='in_progress'){card.append(el('p','Ton : '+(prepTones[data.ambiance]||'selon le mode')+(S.context.can_edit?' · modifiable quand la musique est prête':''),'muted'));return;}
  const tone=select(Object.entries(prepTones),data.ambiance||'');tone.firstChild.textContent='Selon le mode (aucun ton)';field('Ton de l’ambiance',tone,card);
  card.append(named(button('Enregistrer le ton',async()=>{const value={...data};if(tone.value)value.ambiance=tone.value;else delete value.ambiance;const bank=row.origin==='sound_bank'&&row.license?{origin:'sound_bank',license:row.license}:{};await api(prepPath(row)+query(),{method:'PATCH',json:{expected_revision:row.revision,data:value,...bank}});status('Ton enregistré : il ne sera jamais écrasé par l’IA.');await showPreparedScene(owner);}),'Enregistrer le ton · '+name));}
+// Marchand préparé par la créatrice (CDC Butin, BU-15) : un formulaire, pas de JSON. Corrigé à la main dès sa création,
+// l'IA ne le modifie jamais. Le stock caché et la difficulté de marchandage restent MJ seul (jamais envoyés aux joueurs).
+const merchantKinds={blacksmith:'Forgeron',general_store:'Boutique générale',stable:'Écurie',alchemist:'Alchimiste',magic_shop:'Boutique magique'};
+const merchantSettlements={village:'Village',town:'Bourg',city:'Ville'};
+const MAX_MERCHANT_ITEMS=100;
+function localText(value){return value?(value[S.lang]||value.fr||value.en||Object.values(value).find(Boolean)||''):'';}
+function prepMerchant(row,card,name,owner){const data=row.data||{};
+ const summary=el('div');const facts=[merchantKinds[data.kind],merchantSettlements[data.settlement],data.haggle_dc?'marchandage DD '+data.haggle_dc:'',data.buys===false?'ne rachète pas':'rachète'].filter(Boolean);
+ summary.append(el('p',facts.join(' · '),'muted'));
+ if(data.stock?.length){const list=el('ul');for(const item of data.stock)list.append(el('li',(localText(item.name)||item.ref||'')+' × '+(item.quantity||1)+(item.price?.gp!==undefined?' · '+item.price.gp+' po':'')+(item.hidden?' (cachée)':'')));summary.append(list);}else summary.append(el('p','Stock généré à la table, à partir des règles et du lieu.','muted'));
+ card.append(summary);if(!S.context.can_edit)return;
+ const actions=el('div',undefined,'actions');
+ actions.append(named(button('Modifier le marchand',async()=>{summary.replaceWith(merchantForm(owner,row));actions.remove();}),'Modifier · '+name));
+ if(row.origin==='creator')actions.append(named(button('Supprimer',async()=>{if(!window.confirm('Supprimer ce marchand ?'))return;await api(prepPath(row)+query({expected_revision:row.revision}),{method:'DELETE'});status('Marchand supprimé.');await showPreparedScene(owner);}),'Supprimer · '+name));
+ card.append(actions);}
+function merchantForm(owner,row){const data=row?.data||{},form=el('form',undefined,'merchant-form');form.noValidate=true;watch(form);
+ form.append(el('h3',row?'Modifier le marchand':'Nouveau marchand'));
+ const nameFr=input('Nom du marchand (français)',data.name?.fr,form),nameEn=input('Nom du marchand (anglais)',data.name?.en,form);
+ const kind=select(Object.entries(merchantKinds),data.kind||'');field('Type de marchand',kind,form);
+ const settlement=select(Object.entries(merchantSettlements),data.settlement||'');field('Taille du lieu',settlement,form);
+ form.append(el('p','Sans marchandise, la table génère le stock à partir du type de marchand et de la taille du lieu.','muted'));
+ const items=(data.stock||[]).map(item=>{const shown=localText(item.name)||item.ref||'';return {orig:item,shown,name:shown,price:item.price?.gp??'',quantity:item.quantity??1,hidden:Boolean(item.hidden)};});
+ const lines=el('div');form.append(lines);
+ const read=()=>{lines.querySelectorAll('fieldset').forEach((box,index)=>{const [nameNode,priceNode,quantityNode,hiddenNode]=box.querySelectorAll('input');Object.assign(items[index],{name:nameNode.value,price:priceNode.value,quantity:quantityNode.value,hidden:hiddenNode.checked});});};
+ const draw=()=>{lines.replaceChildren();items.forEach((item,index)=>{const n=index+1,box=el('fieldset');box.append(el('legend','Marchandise '+n));
+  const nameNode=input('Marchandise '+n+' · nom',item.name,box);const priceNode=input('Marchandise '+n+' · prix en po',item.price,box,'number');priceNode.min=0;priceNode.step=1;
+  const quantityNode=input('Marchandise '+n+' · quantité',item.quantity,box,'number');quantityNode.min=1;quantityNode.step=1;const hiddenNode=check('Marchandise '+n+' · cachée',item.hidden,box);
+  box.append(named(button('Retirer',async()=>{read();items.splice(index,1);draw();S.dirty=true;}),'Retirer la marchandise '+n));lines.append(box);});};
+ draw();
+ form.append(button('Ajouter une marchandise',async()=>{read();if(items.length>=MAX_MERCHANT_ITEMS){status('Un marchand porte au plus '+MAX_MERCHANT_ITEMS+' marchandises.',true);return;}items.push({orig:null,shown:'',name:'',price:'',quantity:1,hidden:false});draw();S.dirty=true;}));
+ const haggle=input('Difficulté de marchandage (1 à 40, facultative)',data.haggle_dc,form,'number');haggle.min=1;haggle.max=40;haggle.step=1;
+ const buys=check('Rachète ce que les joueurs vendent',data.buys!==false,form);
+ const fail=text=>{status(text,true);return null;};
+ const collect=()=>{read();const fr=nameFr.value.trim(),en=nameEn.value.trim();if(!fr&&!en)return fail('Donnez un nom au marchand.');
+  const value={name:{...(data.name||{}),fr,en}};for(const lang of Object.keys(value.name))if(!value.name[lang])delete value.name[lang];
+  if(data.npc_id)value.npc_id=data.npc_id;if(kind.value)value.kind=kind.value;if(settlement.value)value.settlement=settlement.value;
+  if(items.length>MAX_MERCHANT_ITEMS)return fail('Un marchand porte au plus '+MAX_MERCHANT_ITEMS+' marchandises.');
+  const stock=[];for(const [index,item]of items.entries()){const n=index+1,text=item.name.trim(),keep=item.orig&&text===item.shown;
+   if(!text&&!item.orig?.ref)return fail('Marchandise '+n+' : donnez-lui un nom.');
+   if(item.price!==''&&!(/^\d+$/.test(String(item.price))))return fail('Marchandise '+n+' : le prix est un nombre entier de pièces d’or, sans signe.');
+   if(!/^\d+$/.test(String(item.quantity))||Number(item.quantity)<1||Number(item.quantity)>10000)return fail('Marchandise '+n+' : la quantité est un entier de 1 à 10 000.');
+   const out={...(item.orig||{})};if(!keep){if(text)out.name={...(out.name||{}),[S.lang]:text};else delete out.name;}
+   const price={...(out.price||{})};if(item.price!=='')price.gp=Number(item.price);else delete price.gp;if(Object.keys(price).length)out.price=price;else delete out.price;
+   out.quantity=Number(item.quantity);out.hidden=item.hidden;stock.push(out);}
+  if(!stock.length&&!(value.kind&&value.settlement))return fail('Ajoutez une marchandise, ou choisissez un type de marchand et la taille du lieu pour que la table génère le stock.');
+  value.stock=stock;
+  if(haggle.value!==''){if(!/^\d+$/.test(haggle.value)||Number(haggle.value)<1||Number(haggle.value)>40)return fail('La difficulté de marchandage est un entier de 1 à 40.');value.haggle_dc=Number(haggle.value);}
+  value.buys=buys.checked;return value;};
+ const actions=el('div',undefined,'actions');const submit=el('button','Enregistrer le marchand','primary');submit.type='submit';actions.append(submit,button('Annuler',async()=>{if(discard())await showPreparedScene(owner);}));form.append(actions);
+ let saving=false;
+ form.addEventListener('submit',event=>{event.preventDefault();guard(async()=>{if(saving)return;const value=collect();if(!value)return;saving=true;submit.disabled=true;
+  try{if(row)await api(prepPath(row)+query(),{method:'PATCH',json:{expected_revision:row.revision,data:value}});else await api(base()+'/prepared/merchants'+query(),{method:'POST',json:{owner_id:owner,...value}});}finally{saving=false;submit.disabled=false;}
+  clean();status('Marchand enregistré : l’IA ne le modifiera jamais.');await showPreparedScene(owner);});});
+ return form;}
 async function showPreparedScene(owner){const node=content('Préparation · '+prepName(owner)),generation=screen;const items=(await api(base()+'/prepared'+query({owner_id:owner,limit:200}))).items;if(generation!==screen)return;
- node.append(button('← Toutes les scènes',async()=>{await showPreparation();}));if(!items.length)node.append(el('p','Rien n’est encore préparé : la scène est dans la file de préparation.','empty'));
- for(const row of items){const card=el('article'),name=(prepKinds[row.kind]||row.kind)+(row.npc_id?' · '+prepName(row.npc_id):'')+(row.kind==='waiting_text'?' '+row.key:'')+(row.kind==='loot'&&!row.improvised?' · '+(/^\d+$/.test(row.key)?'cachette '+row.key:prepName(row.key)):'');card.append(el('h3',name));
+ node.append(button('← Toutes les scènes',async()=>{await showPreparation();}));if(S.context.can_edit&&owner!=='universe/'+S.slug){const add=button('Ajouter un marchand',async()=>{if(!node.querySelector('.merchant-form'))add.after(merchantForm(owner,null));node.querySelector('.merchant-form input').focus();});node.append(add);}if(!items.length)node.append(el('p','Rien n’est encore préparé : la scène est dans la file de préparation.','empty'));
+ for(const row of items){const card=el('article'),name=(prepKinds[row.kind]||row.kind)+(row.npc_id?' · '+prepName(row.npc_id):'')+(row.kind==='waiting_text'?' '+row.key:'')+(row.kind==='merchant'?' · '+localText(row.data?.name):'')+(row.kind==='loot'&&!row.improvised?' · '+(/^\d+$/.test(row.key)?'cachette '+row.key:prepName(row.key)):'');card.append(el('h3',name));
   const badges=el('p');badges.append(el('span',prepStatus[row.status]||row.status,'badge'+(row.status==='ready'?' kept':'')));if(row.corrected)badges.append(el('span','Corrigé à la main','badge'));if(row.improvised)badges.append(el('span','Improvisé en partie','badge'));if(row.error_code)badges.append(el('small',' '+row.error_code,'warning'));card.append(badges);
   const assets=Array.isArray(row.media?.assets)?row.media.assets:[];
   if(row.kind==='image'&&assets.length){const image=el('img',undefined,'prepared-image');image.src=prepPath(row,'/media/0')+query();image.alt='Image préparée · '+prepName(owner);card.append(image);}
@@ -270,10 +324,11 @@ async function showPreparedScene(owner){const node=content('Préparation · '+pr
   if(row.license){const licence=el('p','Banque de sons : '+[row.license.source,row.license.license,row.license.attribution].join(' · '),'muted prose');if(row.license.url){const link=el('a',' (source)');link.href=row.license.url;link.rel='noopener noreferrer';link.target='_blank';licence.append(link);}card.append(licence);}
   const lang=Object.keys(row.text||{})[0]||S.lang;
   if(row.kind==='loot')prepLoot(row,card,name,owner);
+  if(row.kind==='merchant')prepMerchant(row,card,name,owner);
   if(row.kind==='music')prepTone(row,card,name,owner);
   if(['narration','npc_line','waiting_text'].includes(row.kind)){if(S.context.can_edit){const area=el('textarea');area.rows=3;area.value=(row.text||{})[lang]||'';field('Texte ('+lang+')',area,card);card.append(named(button('Enregistrer la correction',async()=>{await api(prepPath(row)+query(),{method:'PATCH',json:{expected_revision:row.revision,text:{...(row.text||{}),[lang]:area.value}}});status('Correction enregistrée : elle ne sera jamais écrasée par l’IA.');await showPreparedScene(owner);}),'Corriger · '+name));}else card.append(el('p',(row.text||{})[lang]||'','prose'));}
   if(S.context.can_edit){const actions=el('div',undefined,'actions');if(prepFiles[row.kind]){const file=el('input');file.type='file';file.accept=prepFiles[row.kind];field('Remplacer le fichier',file,card);actions.append(named(button('Envoyer le fichier',async()=>{const chosen=file.files[0];if(!chosen){status('Choisissez d’abord un fichier.',true);return;}await api(prepPath(row,'/media')+query({expected_revision:row.revision}),{method:'POST',body:chosen,headers:{'Content-Type':chosen.type}});status('Fichier remplacé : il ne sera jamais regénéré automatiquement.');await showPreparedScene(owner);}),'Remplacer le fichier · '+name));}
-   if(!row.improvised)actions.append(named(button('Regénérer',async()=>{await api(prepPath(row,'/regenerate')+query(),{method:'POST',json:{expected_revision:row.revision}});status('Regénération demandée : l’IA repasse sur cette scène.');await showPreparedScene(owner);}),'Regénérer · '+name));card.append(actions);}
+   if(!row.improvised&&!(row.kind==='merchant'&&row.origin==='creator'))actions.append(named(button('Regénérer',async()=>{await api(prepPath(row,'/regenerate')+query(),{method:'POST',json:{expected_revision:row.revision}});status('Regénération demandée : l’IA repasse sur cette scène.');await showPreparedScene(owner);}),'Regénérer · '+name));card.append(actions);}
   node.append(card);}}
 // ---------- Identité des PNJ et des types de créatures (CDC Identité des PNJ, lots 2 et 4) ----------
 // L'architecte propose ; rien n'est définitif sans la confirmation du créateur (ID-3). Descriptions, prompts et répliques
