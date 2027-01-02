@@ -31,6 +31,7 @@ rpg_codex/domain/models.py:0: error: Unexpected keyword argument "table" for "__
 rpg_codex/domain/models.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_codex/domain/models.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_codex/domain/models.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
+rpg_codex/domain/models.py:0: error: Unexpected keyword argument "table" for "__init_subclass__" of "object"  [call-arg]
 rpg_codex/core/observability.py:0: error: "def wrapper(self: Any, request: Any, *args: Any, _send: Any = ..., **kwargs: Any) -> Any" has no attribute "_rpg_codex_request_id"  [attr-defined]
 rpg_codex/domain/repository.py:0: error: Need type annotation for "adjacency" (hint: "adjacency: dict[<type>, <type>] = ...")  [var-annotated]
 rpg_codex/domain/house_rules.py:0: error: "HouseRulesMixin" has no attribute "_actor"  [attr-defined]

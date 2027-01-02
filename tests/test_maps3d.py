@@ -105,7 +105,7 @@ def test_migration_34_keeps_existing_maps_in_2d(engine):
                                    "'[]', 1, '2026-01-01', '2026-01-01')")
         connection.exec_driver_sql("INSERT INTO codex_map_place (universe_id, map_id, location_id, x, y, known) "
                                    "VALUES ('universe/old', 'map/old', 'location/inn', 0.5, 0.5, false)")
-    assert migrate(engine) == 36 and current_version(engine) == 36 and migrate(engine) == 36
+    assert migrate(engine) == 37 and current_version(engine) == 37 and migrate(engine) == 37
     assert 'codex_map_file' in inspect(engine).get_table_names()
     with engine.connect() as connection:
         row = connection.execute(text("SELECT way, version, author, scene3d FROM codex_map WHERE id = 'map/old'")).one()

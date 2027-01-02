@@ -56,7 +56,8 @@ la version, l'auteur et la description 3D des cartes (les cartes existantes rest
 des fichiers des paquets ([cartes 3D](maps-3d.md)). La version 35 ajoute les tables `codex_campaign_maps` et
 `codex_map_snapshot` (versions de carte épinglées par campagne, prise d'effet à la séance suivante).
 La version 36 ajoute la colonne `campaign_ref` des tables aléatoires (table personnelle du MJ, TA-13) ; les tables
-existantes la gardent vide et restent des tables de l'univers ([tables aléatoires](random-tables.md)).
+existantes la gardent vide et restent des tables de l'univers ([tables aléatoires](random-tables.md)). La version 37 ajoute la table
+`codex_style_precision` (précisions de style par élément, [direction artistique](art-direction.md), lot 3).
 Elle ne modifie aucune table d'un autre service. Elle refuse une version
 inconnue, un schéma incomplet ou des tables codex non versionnées. Les tickets
 suivants ajouteront des migrations de version supérieure ; ne pas modifier

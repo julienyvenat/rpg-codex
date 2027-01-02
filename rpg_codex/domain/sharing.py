@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session, with_loader_criteria
 from sqlmodel import select
 
 from .dashboard import MAX_LEVEL, challenge
-from .models import (DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
+from .models import (StylePrecision, DocumentSegment, Entity, Improvisation, IndexJob, MusicRequest, MusicTrack, NpcIdentity, PendingChange,
                      PreparationRequest, PreparedElement, Provenance, RandomTable, Relation, ReservedId, ScenarioPosition, ScenarioUsage, Share,
                      ShareRecipient, SharedCampaign, Song, Universe, UniverseCopy, UniverseTask, WriteJournal, CopyBaseline, HistoryEntry,
                      utc_now)
@@ -48,7 +48,7 @@ HIDDEN_BY = (
     (DocumentSegment, ("resource_id",)), (Provenance, ("resource_id",)), (MusicRequest, ("scene_id",)),
     (MusicTrack, ("scene_id",)), (Song, ("scene_id",)), (PreparedElement, ("owner_id",)), (PreparationRequest, ("owner_id",)),
     (PendingChange, ("resource_id",)), (WriteJournal, ("resource_id",)), (HistoryEntry, ("resource_id",)), (Improvisation, ("resource_id",)),
-    (ScenarioUsage, ("scenario_id", "resource_id")), (UniverseTask, ("target_id",)), (NpcIdentity, ("owner_id",)),
+    (ScenarioUsage, ("scenario_id", "resource_id")), (UniverseTask, ("target_id",)), (NpcIdentity, ("owner_id",)), (StylePrecision, ("element_id",)),
     (IndexJob, ("resource_id",)), (ReservedId, ("id",)),  # une version copiée ne réserve pas leurs ids : aucun conflit ne trahit leur existence
 )
 

@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 
 from . import live
 from .database import current_version, index_job_id
-from .models import (Entity, HistoryEntry, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
+from .models import (Entity, HistoryEntry, StylePrecision, MapPlace, PlaceKnowledge, Relation, ReservedId, ScenarioPosition, SchemaVersion, DocumentSegment, IndexJob,
                      Provenance, TextOnlyWait, Universe, UniverseMap, UniverseVersion, WriteJournal, utc_now)
 from .schemas import (DATA_SCHEMAS, TEXT_ONLY_EDITION, EntityCreate, EntityPatch, RelationCreate, RelationPatch, ReorderRequest,
                       UniverseCreate, UniversePatch, editions_issue, rules_system_issue)
@@ -85,7 +85,7 @@ def detail(path, issue, message, **extra):
 
 class Repository:
     def __init__(self, engine):
-        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36):
+        if current_version(engine) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37):
             raise DomainError("schema_not_initialized")
         self.engine = engine
         self._session = ContextVar(f"codex_session_{id(self)}", default=None)
@@ -488,6 +488,9 @@ class Repository:
             if slot is not None:
                 session.delete(slot)
                 session.flush()
+            precision = session.get(StylePrecision, (universe_id, entity_id)) if current_version_in_session(session) >= 37 else None
+            if precision is not None:  # la précision de style suit son élément (direction artistique, lot 3)
+                session.delete(precision)
             before = snapshot(resource)
             self._revision(resource, expected_revision)
             self._unplace(session, universe_id, entity_id)

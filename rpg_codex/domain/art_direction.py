@@ -9,6 +9,10 @@ Lot 2 (DAU-3, DAU-9 à DAU-11) : la tâche `art_direction` de la liste de tâche
 création de l'univers et à chaque modification importante de la fiche par le créateur. L'architecte de rpg-gm-agents
 propose la fiche (`propose_art_direction`, scope `codex:prepare`) et rapporte la planche de référence dans le résultat de
 la tâche, rendu ici dans la vue MJ seulement.
+
+Lot 3 (DAU-12) : précision de style d'un PNJ, d'un lieu ou d'une scène, dans sa propre table (jamais dans les données de
+l'élément, qu'un joueur lit une fois révélé). Vue MJ seulement ; rpg-media la reçoit avec la partie « images » quand il
+génère l'élément (`subject_ref`). Une version de campagne a les siennes, copiées à sa création comme la fiche.
 """
 from __future__ import annotations
 
@@ -20,9 +24,9 @@ from pydantic import Field, StringConstraints, model_validator
 from sqlmodel import select
 
 from .identities import MediaRef
-from .models import ArtDirection, CampaignUniverse, UniverseTask, UniverseVersion, utc_now
+from .models import ArtDirection, CampaignUniverse, Entity, StylePrecision, UniverseTask, UniverseVersion, utc_now
 from .repository import DomainError, current_version_in_session
-from .schemas import Localized, StrictModel
+from .schemas import SLUG, Localized, StrictModel
 from .preparation import iso
 from .tasks import KIND_SCHEMA, request_task, state_of
 from .versions import routed
@@ -38,6 +42,9 @@ BOARD_ITEM = re.compile(r"^(npc|place|item|music-[0-7])$")
 ASSET_REF = re.compile(r"^media:asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # Seul compte qui lit la fiche pour générer (lot 1, DAU-5) : il n'en reçoit que la partie « images ».
 MEDIA_SERVICE = "service/media"
+# Éléments qui prennent une précision de style (lot 3, DAU-12) : ceux dont rpg-media génère l'image.
+PRECISION_ELEMENT = re.compile(rf"^(npc|location|scene)/{SLUG}$")
+SUBJECT_REF = re.compile(rf"^codex:((?:npc|location|scene)/{SLUG})$")
 # Nom de police seul : il finira dans une règle CSS (lot 6, qui fixera la liste des polices libres, DAU-20).
 FontName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$", max_length=60)]
 
@@ -95,6 +102,14 @@ class ArtDirectionProposal(StrictModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
+class StylePrecisionSet(StrictModel):
+    """Précision d'un élément (lot 3) : `complete` s'ajoute à la partie « images » de la fiche, `replace` la remplace pour
+    cet élément. `expected_revision` : absent pour une première précision, sinon la révision lue."""
+    mode: Literal["complete", "replace"]
+    text: StyleText
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
 EMPTY = ArtDirectionSet().model_dump()
 
 
@@ -119,11 +134,25 @@ def board(session, universe_id):
 
 
 def copy_to_version(session, origin_id, target_id):
-    """Une version de campagne part de la fiche de son origine (DAU-4), sans les effets, lus sur l'univers de base."""
+    """Une version de campagne part de la fiche de son origine (DAU-4), sans les effets, lus sur l'univers de base, et de
+    ses précisions de style (lot 3)."""
     row = session.get(ArtDirection, origin_id)
     if row is not None and row.status is not None:
         session.add(ArtDirection(universe_id=target_id, status=row.status, updated_by=row.updated_by,
                                  **{part: getattr(row, part) for part in PARTS}))
+    if current_version_in_session(session) >= 37:
+        copy_precisions(session, origin_id, target_id)
+
+
+def precision_view(universe_id, element_id, row):
+    return {"universe_id": universe_id, "element_id": element_id, "mode": row.mode if row else None,
+            "text": row.text if row else None, "revision": row.revision if row else None}
+
+
+def copy_precisions(session, origin_id, target_id):
+    """Une version de campagne part des précisions de son origine, puis les siennes évoluent seules (comme la fiche)."""
+    for row in session.exec(select(StylePrecision).where(StylePrecision.universe_id == origin_id)):
+        session.add(StylePrecision(**{**row.model_dump(), "universe_id": target_id}))
 
 
 class ArtDirectionMixin:
@@ -209,22 +238,28 @@ class ArtDirectionMixin:
             del view["gm_notes"]  # l'architecte ne lit jamais les notes du MJ
             return {**view, "board": board(session, universe_id)}
 
-    def art_direction_for_generation(self, actor, universe_id, *, campaign_ref=None):
+    def art_direction_for_generation(self, actor, universe_id, *, campaign_ref=None, subject_ref=None):
         """Partie « images » et révision que rpg-media applique à chaque génération (lot 1, DAU-5 et DAU-8).
 
         Réservée à `service/media`, sans grant par univers : rien d'autre que les images ne sort, ni notes du MJ, ni son,
         ni voix. Avec `campaign_ref`, la fiche de la version de la campagne ; vide (version créée avant la fiche de
-        base), celle de l'univers de base. `source` dit laquelle a été lue."""
+        base), celle de l'univers de base. `source` dit laquelle a été lue.
+
+        `subject_ref` (lot 3, `codex:npc|location|scene/<slug>`) : l'élément généré ; la réponse ajoute alors sa
+        précision (`null` sans précision ou pour un élément inconnu), lue dans la version de la campagne s'il y en a une."""
         self._actor(actor, "read")
         if actor.token_use != "service" or actor.sub != MEDIA_SERVICE:
             raise DomainError("not_found")
+        subject = SUBJECT_REF.match(subject_ref) if isinstance(subject_ref, str) else None
+        if subject_ref is not None and subject is None:
+            raise DomainError("validation_error")
         if campaign_ref is not None:
             self._campaign(campaign_ref)
         with self.repository.transaction() as session:
             self.repository._universe(session, universe_id)
             if self._version_of(session, universe_id) is not None:
                 raise DomainError("not_found")  # toujours l'univers de base, la version se trouve par la campagne
-            row, source = session.get(ArtDirection, universe_id), "universe"
+            row, source, version = session.get(ArtDirection, universe_id), "universe", None
             if campaign_ref is not None:
                 if session.get(CampaignUniverse, (campaign_ref, universe_id)) is None:
                     raise DomainError("not_found")
@@ -234,9 +269,63 @@ class ArtDirectionMixin:
                 if own is not None and own.status is not None:
                     row, source = own, "campaign"
             filled = row is not None and row.status is not None
-            return {"universe_id": universe_id, "campaign_ref": campaign_ref, "source": source,
-                    "status": row.status if filled else "none", "revision": row.revision if filled else None,
-                    "images": (row.images if filled else None) or EMPTY["images"]}
+            sheet_view = {"universe_id": universe_id, "campaign_ref": campaign_ref, "source": source,
+                          "status": row.status if filled else "none", "revision": row.revision if filled else None,
+                          "images": (row.images if filled else None) or EMPTY["images"]}
+            if subject is None:
+                return sheet_view
+            # Les précisions de la version lui appartiennent dès sa création (copiées) : jamais de repli sur la base.
+            holder, element_id = version.universe_id if version is not None else universe_id, subject.group(1)
+            own_precision = session.get(StylePrecision, (holder, element_id)) \
+                if session.get(Entity, {"id": element_id, "universe_id": holder}) is not None else None
+            return {**sheet_view, "precision": None if own_precision is None else {
+                "element_id": element_id, "mode": own_precision.mode, "revision": own_precision.revision,
+                "text": own_precision.text}}
+
+    # ---- précisions de style par élément (lot 3, DAU-12), vue MJ seulement ----
+    def _precision_element(self, session, universe_id, element_id):
+        if not isinstance(element_id, str) or not PRECISION_ELEMENT.match(element_id):
+            raise DomainError("validation_error")
+        self.repository._resource(session, Entity, universe_id, element_id)
+        return session.get(StylePrecision, (universe_id, element_id))
+
+    @routed
+    def get_style_precision(self, actor, universe_id, element_id, *, campaign_ref=None):
+        with self.repository.transaction() as session:
+            self._full(session, actor, universe_id, campaign_ref, "read")
+            return precision_view(universe_id, element_id, self._precision_element(session, universe_id, element_id))
+
+    @routed
+    def set_style_precision(self, actor, universe_id, element_id, value: StylePrecisionSet, *, campaign_ref=None):
+        """N'en relance aucune génération : elle s'applique à la prochaine image de l'élément (le choix est au lot 4)."""
+        value = StylePrecisionSet.model_validate(value.model_dump())
+        with self.repository.transaction() as session:
+            self._full(session, actor, universe_id, campaign_ref, "write")
+            row = self._precision_element(session, universe_id, element_id)
+            if (row.revision if row else None) != value.expected_revision:
+                raise DomainError("conflict")
+            text = value.text.model_dump(mode="json")
+            if row is None:
+                row = StylePrecision(universe_id=universe_id, element_id=element_id, mode=value.mode, text=text,
+                                     updated_by=actor.sub)
+            else:
+                row.mode, row.text, row.updated_by = value.mode, text, actor.sub
+                row.revision += 1
+                row.updated_at = utc_now()
+            session.add(row)
+            session.flush()
+            return precision_view(universe_id, element_id, row)
+
+    @routed
+    def delete_style_precision(self, actor, universe_id, element_id, *, expected_revision=None, campaign_ref=None):
+        with self.repository.transaction() as session:
+            self._full(session, actor, universe_id, campaign_ref, "write")
+            row = self._precision_element(session, universe_id, element_id)
+            if row is None:
+                raise DomainError("not_found")
+            if expected_revision is not None and row.revision != expected_revision:
+                raise DomainError("conflict")
+            session.delete(row)
 
     @routed
     def set_art_direction(self, actor, universe_id, value: ArtDirectionSet, *, campaign_ref=None):

@@ -91,8 +91,42 @@ Vue MJ : `GET …/art-direction` ajoute `board` (`state`, `error_code`, `result`
 planche ni ses fichiers (`forbidden`). L'aperçu de l'interface n'est pas un fichier : le Studio le dessine avec l'accent
 et la police de titres de la fiche.
 
+## Précisions de style par élément (lot 3)
+
+Un PNJ, un lieu ou une scène peut porter une précision de style (DAU-12), pour ses images seulement. Elle est rangée à
+part (`codex_style_precision`), jamais dans les données de l'élément : un joueur peut lire un élément révélé, jamais sa
+précision (§7). Aucune vue joueur, aucun outil MCP ne la rend.
+
+| REST (vue MJ, `campaign_ref` facultatif) | |
+| --- | --- |
+| `GET /api/v1/universes/{slug}/style-precisions/{npc\|location\|scene}/{élément}` | précision, champs `null` sans précision |
+| `PUT …` | `{"mode": "complete", "text": {"fr": "…", "en": "…"}, "expected_revision": 1}` |
+| `DELETE …?expected_revision=1` | retrait (204) |
+
+- `mode` : `complete` (s'ajoute à la partie « images » de la fiche) ou `replace` (la remplace pour cet élément ; les types
+  de vue des cartes restent ceux de la charte). Texte FR et/ou EN, 1 à 2 000 caractères. `expected_revision` absent pour
+  une première précision, sinon la révision lue (`conflict`).
+- L'élément doit exister (`not_found`). Un joueur reçoit `forbidden`, un membre sans lien avec l'univers `not_found`.
+- Écrire une précision ne relance aucune génération : elle s'applique à la prochaine image de l'élément (relance des
+  identités ou de l'élément préparé). Le choix des images à regénérer vient au lot 4.
+- Version de campagne : comme la fiche, elle part des précisions de son origine à sa création, puis garde les siennes.
+  Une campagne partagée ne reçoit pas celles des éléments retenus, ni la copie à soi d'un univers reçu (PU-14), qui
+  reprend celles des éléments reçus. L'archive d'univers ne les contient pas. Supprimer l'élément supprime sa précision.
+
+rpg-media la reçoit en lisant la fiche pour générer : `GET …/art-direction/generation?subject_ref=codex:npc/<slug>`
+(aussi `location/…` et `scene/…`) ajoute `precision` à la réponse, lue dans la version de la campagne s'il y en a une :
+
+```json
+{"…": "réponse du lot 1", "precision": {"element_id": "npc/keeper", "mode": "complete", "revision": 2,
+                                          "text": {"fr": "…", "en": "…"}}}
+```
+
+`precision` vaut `null` sans précision, ou pour un élément inconnu (la fiche reste lue) ; sans `subject_ref`, la réponse
+du lot 1 ne change pas. Une précision s'applique même quand la fiche est vide. `subject_ref` mal formé : `validation_error`.
+
 ## Stockage
 
 Schéma **v26** (`rpg-codex migrate`) : colonnes `status`, `images`, `sound`, `voice`, `interface` et `gm_notes` de
 `codex_art_direction`, vides au départ. Les réglages d'effets existants sont gardés. Schéma **v33** : le type de tâche
 `art_direction` (contrainte de `codex_universe_task` reconstruite) ; les univers existants n'ont pas de tâche en file.
+Schéma **v37** : table `codex_style_precision` (précisions de style par élément), vide au départ.
