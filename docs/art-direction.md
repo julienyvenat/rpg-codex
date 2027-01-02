@@ -161,11 +161,14 @@ titres (Cinzel) (DAU-17). Tout le reste de la charte est commun à tous les univ
 `GET /api/v1/universes/{slug}/art-direction/theme` (`campaign_ref` facultatif) rend
 `{"universe_id", "campaign_ref", "theme"}`, rien d'autre de la fiche :
 
-- pour tout lecteur de l'univers dans ce contexte, un joueur compris (version de la campagne suivie) : c'est ainsi que
-  rpg-hub le lit, avec le jeton de l'utilisateur ;
+- pour tout lecteur de l'univers dans ce contexte, un joueur compris : c'est ainsi que rpg-hub le lit, avec le jeton de
+  l'utilisateur ;
 - pour `service/table` et `service/characters` (scope `codex:read`), sans grant par univers, comme rpg-media pour
-  `/generation`. `slug` est alors l'univers de base ; avec `campaign_ref` (campagne liée, sinon `not_found`), la fiche de
-  la version de la campagne, si elle en a une.
+  `/generation`.
+
+`slug` est l'univers de base. Avec `campaign_ref` (campagne liée, sinon `not_found`), la fiche de la version de la
+campagne si elle en a une remplie, sinon celle de la base. La règle est la même pour tous les lecteurs et pour le `theme`
+des vues : la table, le hub et l'aperçu du Studio montrent le même thème.
 
 ## Stockage
 

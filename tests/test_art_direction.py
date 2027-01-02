@@ -504,6 +504,9 @@ def test_the_table_and_the_players_see_the_same_theme_in_a_version_without_its_o
     table = actors("service/table", campaigns={}, scopes=["codex:read"])
     seen = {access.art_direction_theme(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"]
             for reader in (table, actors("user/player", campaigns={"campaign/v": "player"}), gm)}
+    # Les vues de la fiche disent la même chose (aperçu du Studio, vue joueur).
+    seen |= {access.get_art_direction(reader, COAST, campaign_ref="campaign/v")["theme"]["title_font"]
+             for reader in (actors("user/player", campaigns={"campaign/v": "player"}), gm)}
     assert seen == {"Tektur"}
 
 

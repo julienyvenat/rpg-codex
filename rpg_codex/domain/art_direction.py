@@ -202,11 +202,21 @@ class ArtDirectionMixin:
         with self.repository.transaction() as session:
             _, mode = self._context(session, actor, universe_id, campaign_ref, "read")
             row = session.get(ArtDirection, universe_id)
+            shown = theme(self._theme_interface(session, universe_id, row))
             if mode != "full":
                 interface = (row.interface if row else None) or EMPTY["interface"]
-                return {"universe_id": universe_id, "interface": interface, "theme": theme(interface)}
+                return {"universe_id": universe_id, "interface": interface, "theme": shown}
             return {**sheet(universe_id, row, session.get(ArtDirection, self._effects_base(session, universe_id))),
-                    "board": board(session, universe_id)}
+                    "board": board(session, universe_id), "theme": shown}
+
+    def _theme_interface(self, session, universe_id, row):
+        """Interface d'où vient le thème : celle de la fiche, ou de la base pour une version de campagne sans fiche remplie
+        (même règle que `/theme` et `/generation`)."""
+        if row is None or row.status is None:
+            version = self._version_of(session, universe_id)
+            if version is not None:
+                row = session.get(ArtDirection, version.base_id)
+        return row.interface if row is not None and row.status is not None else None
 
     @routed
     def art_direction_board_asset(self, actor, universe_id, item, *, campaign_ref=None):
