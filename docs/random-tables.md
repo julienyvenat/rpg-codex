@@ -47,7 +47,8 @@ enregistrable (brouillon) : au tirage, rpg-rules prévient le MJ (`table_empty`)
   Elle n'existe que pour son auteur lisant avec sa campagne, et pour les services de cette campagne (table de jeu, MJ IA),
   qui la lisent et la tirent pour lui sans l'écrire (`forbidden`). Pour tous les autres, créateur de l'univers compris :
   `not_found` en lecture, écriture et tirage, absente des listes, de la matière de l'architecte et des copies ; un renvoi
-  vers elle se comporte comme un renvoi vers une table supprimée (`conflict`, rien n'est tiré). Un id déjà pris par une
+  vers elle se comporte comme un renvoi vers une table supprimée (`conflict`, rien n'est tiré). Une proposition de l'architecte sur
+  son id est écartée sans la nommer (ni écrite, ni dans `skipped_corrected`). Un id déjà pris par une
   table personnelle donne `conflict` à la création : seuls ceux qui écrivent l'univers peuvent le constater.
 - **Tables existantes** (avant la migration 36) : elles restent des tables de l'univers (`campaign_ref` vide). Rien n'est
   supprimé ni caché : tous ceux qui lisent l'univers les lisaient déjà.

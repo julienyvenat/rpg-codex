@@ -137,6 +137,9 @@ def test_the_architect_never_reads_a_personal_table(tables, actors):
     material = access.task_material(preparer(actors), U, "random_tables", U)
     assert {value["id"] for value in material["random_tables"]} == {
         "random-table/port-rumors", "random-table/vault", "random-table/linked"}
+    # Une proposition sur l'id d'une table personnelle ne la réécrit pas et ne la nomme pas.
+    stored = access.store_proposed_random_tables(preparer(actors), U, RandomTableProposal(tables=[table("random-table/helper-names")]))
+    assert stored == {"written": [], "skipped_corrected": []}
 
 
 def test_a_copy_takes_the_universe_tables_without_personal_or_withheld_ones(tables, actors):

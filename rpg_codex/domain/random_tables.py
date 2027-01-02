@@ -359,6 +359,8 @@ class RandomTablesMixin:
                 dice = value.dice.model_dump() if value.dice else None
                 rows = checked(value.id, dice, dumped(value.rows))
                 table = session.get(RandomTable, (value.id, universe_id))
+                if table is not None and table.campaign_ref is not None:
+                    continue  # id pris par la table personnelle d'un MJ : écartée sans la nommer à l'IA
                 if table is not None and table.status == "corrected":
                     skipped.append(value.id)
                     continue
