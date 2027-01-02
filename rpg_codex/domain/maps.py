@@ -163,9 +163,10 @@ class Area(StrictModel):
 
 
 def player_image(card):
-    """Le codex peut-il servir l'image à un joueur ? Pas celle d'une carte 3D, sauf voilée par ses zones hors d'une carte
-    de combat : une zone connue d'une carte de combat montrerait la pièce derrière une porte secrète (YVE-563)."""
-    return not card.scene3d or bool(card.areas) and card.level != "place"
+    """Le codex peut-il servir l'image à un joueur ? Jamais celle d'une carte de combat (niveau « place »), en 2D comme en
+    3D : elle montre le non-exploré et la pièce derrière une porte secrète, seule la table qui tient le brouillard la sert
+    (YVE-563, YVE-564). Celle d'une carte 3D du monde ou de région, seulement voilée par ses zones."""
+    return card.level != "place" and (not card.scene3d or bool(card.areas))
 
 
 class AreasUpdate(StrictModel):
@@ -1059,8 +1060,8 @@ class MapsMixin:
 
     def map_image(self, actor, universe_id, map_id, *, campaign_ref=None, projection=None, size=None):
         """Image d'une carte, éventuellement réduite (``size`` : côté le plus long, 512, 1024 ou 2048 px). Un joueur reçoit
-        l'image voilée hors des terres qu'il connaît quand la carte a des zones (MO-2) ; celle d'une carte 3D de combat ou
-        sans zone, jamais : seule la table, qui tient son brouillard, la lui sert (YVE-563). Rend (contenu, type, empreinte)."""
+        l'image voilée hors des terres qu'il connaît quand la carte a des zones (MO-2) ; celle d'une carte de combat ou d'une
+        carte 3D sans zone, jamais : seule la table, qui tient son brouillard, la lui sert (YVE-563, YVE-564). Rend (contenu, type, empreinte)."""
         self._actor(actor, "read")
         if size is not None and size not in IMAGE_SIZES:
             raise DomainError("validation_error", [detail("size", "size", "size is 512, 1024 or 2048.")])
