@@ -14,7 +14,7 @@ from rpg_codex.config import Settings
 from .models import (DEFAULT_WALL_HEIGHT, CopyBaseline, UniverseCopy, Entity, HistoryEntry, IndexJob, MapFile, MapPlace, NpcIdentity, PendingChange, PlaceKnowledge, PreparationRequest, PreparedElement, Provenance, Relation,
                      ReservedId, RulesEditionSeen, ScenarioPosition, SchemaVersion, Song, TextOnlyWait, Universe, UniverseMap, UniverseTask, WriteJournal, utc_now)
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 MIGRATION_TABLES = {
     1: ("codex_schema_version", "codex_reserved_id", "codex_universe", "codex_entity", "codex_relation"),
     2: ("codex_gm_grant", "codex_service_grant", "codex_campaign_universe", "codex_revelation"),
@@ -52,6 +52,7 @@ MIGRATION_TABLES = {
     34: ("codex_map_file",),  # cartes 3D, lot 1 (DC-1, DC-3 à DC-5) : voie, version, auteur, fichiers du paquet
     35: ("codex_campaign_maps", "codex_map_snapshot"),  # cartes 3D, lot 3 (DC-17) : versions épinglées par campagne
     36: (),  # tables personnelles du MJ, CDC Tables aléatoires v1.1 (TA-13) : les tables existantes restent de l'univers
+    37: ("codex_style_precision",),  # direction artistique, lot 3 (DAU-12) : précisions de style par élément
 }
 
 

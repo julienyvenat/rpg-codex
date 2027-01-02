@@ -18,7 +18,7 @@ from rpg_codex.domain.house_rules import HouseRuleCreate, HouseRuleDecision, Hou
 from rpg_codex.domain.music import MusicDecision, MusicMixin, MusicRequestCreate, SongCreate, SongDecision
 from rpg_codex.domain.random_tables import RandomTableCreate, RandomTablePatch, RandomTableProposal, RandomTableTry
 from rpg_codex.domain.identities import IdentityConfirm, IdentityPatch, IdentityProposal, LinesSubmit, PortraitToken
-from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet
+from rpg_codex.domain.art_direction import ArtDirectionProposal, ArtDirectionSet, StylePrecisionSet
 from rpg_codex.domain.visual_effects import EffectOverride, EffectsRequest, EffectsStyle
 from rpg_codex.domain import maps3d
 from rpg_codex.domain.maps3d import MAX_PACKAGE_BYTES, FallbackMap, Map3DImport, Map3DOptions
@@ -1462,9 +1462,35 @@ def art_direction(slug: Slug, who: Actor, service: Access, campaign_ref: Campaig
 
 
 @router.get('/universes/{slug}/art-direction/generation')
-def art_direction_for_generation(slug: Slug, who: Actor, service: Styles, campaign_ref: Campaign = None) -> dict:
-    """Partie « images » de la fiche pour rpg-media seulement (lot 1) : style appliqué à chaque génération."""
-    return service.art_direction_for_generation(who, uid(slug), campaign_ref=campaign_ref)
+def art_direction_for_generation(slug: Slug, who: Actor, service: Styles, campaign_ref: Campaign = None,
+                                 subject_ref: Annotated[str | None, Query(max_length=300)] = None) -> dict:
+    """Partie « images » de la fiche pour rpg-media seulement (lot 1) : style appliqué à chaque génération ; avec
+    `subject_ref` (lot 3), la précision de style de l'élément généré."""
+    return service.art_direction_for_generation(who, uid(slug), campaign_ref=campaign_ref, subject_ref=subject_ref)
+
+
+PrecisionType = Annotated[str, Path(pattern=r'^(npc|location|scene)$')]
+
+
+@router.get('/universes/{slug}/style-precisions/{type}/{element}')
+def style_precision(slug: Slug, type: PrecisionType, element: Slug, who: Actor, service: Styles,
+                    campaign_ref: Campaign = None) -> dict:
+    """Précision de style d'un PNJ, d'un lieu ou d'une scène (lot 3, DAU-12) ; vue MJ seulement, vide sans précision."""
+    return service.get_style_precision(who, uid(slug), f'{type}/{element}', campaign_ref=campaign_ref)
+
+
+@router.put('/universes/{slug}/style-precisions/{type}/{element}')
+def set_style_precision(slug: Slug, type: PrecisionType, element: Slug, value: StylePrecisionSet, who: Actor,
+                        service: Styles, campaign_ref: Campaign = None) -> dict:
+    return service.set_style_precision(who, uid(slug), f'{type}/{element}', value, campaign_ref=campaign_ref)
+
+
+@router.delete('/universes/{slug}/style-precisions/{type}/{element}', status_code=204)
+def delete_style_precision(slug: Slug, type: PrecisionType, element: Slug, who: Actor, service: Styles,
+                           expected_revision: Annotated[int | None, Query(ge=1)] = None, campaign_ref: Campaign = None):
+    service.delete_style_precision(who, uid(slug), f'{type}/{element}', expected_revision=expected_revision,
+                                   campaign_ref=campaign_ref)
+    return Response(status_code=204)
 
 
 @router.put('/universes/{slug}/art-direction')

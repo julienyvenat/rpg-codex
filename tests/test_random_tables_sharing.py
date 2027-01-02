@@ -172,7 +172,7 @@ def test_migration_36_keeps_existing_tables_as_universe_tables(engine, actors): 
                 "INSERT INTO codex_random_table (id, universe_id, name, category, rows, origin, status, author_sub, updated_by,"
                 " revision, created_at, updated_at) VALUES (:id, 'universe/old', '{\"fr\": \"t\"}', 'rumor', '[]', 'gm',"
                 " 'corrected', :author, :author, 1, '2026-01-01', '2026-01-01')"), {"id": table_id, "author": author})
-    assert migrate(engine) == 36 == current_version(engine) and migrate(engine) == 36
+    assert migrate(engine) == 37 == current_version(engine) and migrate(engine) == 37
     from rpg_codex.domain.access import AccessService
     from rpg_codex.domain.repository import Repository
     from tests.rules_fixture import RulesFixture

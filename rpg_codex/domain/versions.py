@@ -22,7 +22,7 @@ from uuid import uuid4
 from sqlmodel import select
 
 from .database import index_job_id
-from .models import (ArtDirection, CampaignUniverse, CopyBaseline, UniverseCopy, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
+from .models import (ArtDirection, StylePrecision, CampaignUniverse, CopyBaseline, UniverseCopy, DocumentSegment, EmbeddingConsent, Entity, Improvisation, IndexJob, PreparationRequest,
                      PreparedElement, Provenance, Relation, ReservedId, Revelation, ScenarioPosition, ScenarioUsage, Universe,
                      UniverseVersion, VersionBaseline)
 from .repository import DomainError, current_version_in_session
@@ -228,6 +228,8 @@ class VersionsMixin:
             models += (PreparedElement, PreparationRequest, Improvisation, ScenarioUsage)
         if current_version_in_session(session) >= 26:
             models += (ArtDirection,)
+        if current_version_in_session(session) >= 37:
+            models += (StylePrecision,)
         for model in models:
             for row in session.exec(select(model).where(model.universe_id == target)):
                 session.delete(row)

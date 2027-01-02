@@ -816,6 +816,20 @@ class ArtDirection(Versioned, table=True):
     gm_notes: dict | None = Field(default=None, sa_column=Column(JSON))
     updated_by: str = Field(max_length=200)
 
+class StylePrecision(Versioned, table=True):
+    """Précision de style d'un PNJ, d'un lieu ou d'une scène (CDC « Direction artistique par univers », lot 3, DAU-12).
+
+    À part des données de l'élément : un joueur peut lire un élément révélé, jamais sa précision (§7). `mode` :
+    `complete` (s'ajoute à la partie « images » de la fiche) ou `replace` (la remplace pour cet élément). Règles dans
+    domain/art_direction.py."""
+    __tablename__ = "codex_style_precision"
+    __table_args__ = (CheckConstraint("revision >= 1"), CheckConstraint("mode IN ('complete','replace')"))
+    universe_id: str = Field(primary_key=True, foreign_key="codex_universe.id", max_length=200)
+    element_id: str = Field(primary_key=True, max_length=200)
+    mode: str = Field(max_length=20)
+    text: dict = Field(sa_column=Column(JSON, nullable=False))
+    updated_by: str = Field(max_length=200)
+
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.types import TypeDecorator
 
